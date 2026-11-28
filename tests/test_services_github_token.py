@@ -162,3 +162,32 @@ def test_remote_refs_hand_the_file_token_to_git(
     assert repo.remote_refs([]) == set()  # no git for an empty list
     assert [e[TOKEN_ENV_VAR] for e in shell.envs] == [FIRST, SECOND]  # type: ignore[index]
     assert TOKEN_ENV_VAR not in os.environ
+
+
+def test_local_scan_pr_ref_calls_hand_gh_token_to_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local scan child holds GH_TOKEN, which git itself never reads."""
+    for var in ("GITHUB_TOKEN", TOKEN_ENV_VAR, TOKEN_FILE_ENV):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GH_TOKEN", FIRST)
+    repo = Repository(tmp_path)
+    shell = RecordingShell([None, {"refs/pull/1/head"}])
+    monkeypatch.setattr(repo, "_shell", shell)
+    repo.fetch_refs(["refs/pull/1/head:refs/whygraph/pull/1"])
+    assert repo.remote_refs(["refs/pull/1/head"]) == {"refs/pull/1/head"}
+    assert [e[TOKEN_ENV_VAR] for e in shell.envs] == [FIRST, FIRST]  # type: ignore[index]
+    assert TOKEN_ENV_VAR not in os.environ
+
+
+def test_pr_ref_calls_without_any_token_inherit_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for var in ("GH_TOKEN", "GITHUB_TOKEN", TOKEN_ENV_VAR, TOKEN_FILE_ENV):
+        monkeypatch.delenv(var, raising=False)
+    repo = Repository(tmp_path)
+    shell = RecordingShell([None, set()])
+    monkeypatch.setattr(repo, "_shell", shell)
+    repo.fetch_refs(["refs/pull/1/head:refs/whygraph/pull/1"])
+    repo.remote_refs(["refs/pull/1/head"])
+    assert all(e is None or TOKEN_ENV_VAR not in e for e in shell.envs)

@@ -321,6 +321,7 @@ def test_pr_ref_fetch_uses_the_token_helper_only_with_a_token(
     """Fix pass 2: a private clone's PR refs were fetched without credentials."""
     token = "ghp_fetchrefs_secret_1234"
     monkeypatch.delenv(TOKEN_ENV_VAR, raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
     plain = GitFetchRefsCmd("refs/pull/1/head:refs/whygraph/pull/1").argv()
     assert plain == [
         "git",
@@ -368,6 +369,7 @@ def test_ls_remote_refs_uses_the_token_helper_only_with_a_token(
 
     monkeypatch.delenv(TOKEN_ENV_VAR, raising=False)
     monkeypatch.delenv(TOKEN_FILE_ENV, raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
     refs = ("refs/pull/1/head", "refs/pull/2/head")
     assert GitLsRemoteRefsCmd(*refs).argv() == [
         "git",
@@ -385,6 +387,129 @@ def test_ls_remote_refs_uses_the_token_helper_only_with_a_token(
     monkeypatch.delenv(TOKEN_ENV_VAR)
     monkeypatch.setenv(TOKEN_FILE_ENV, str(tmp_path / "x.token"))
     assert GitLsRemoteRefsCmd(*refs).argv()[: 1 + len(config)] == ["git", *config]
+
+
+def test_local_scan_pr_ref_calls_append_only_the_token_helper(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A local scan child's PR-ref fetch was anonymous: git never reads GH_TOKEN."""
+    from whygraph.services.git.commands import GitLsRemoteRefsCmd
+    from whygraph.services.git.credentials import (
+        TOKEN_FILE_ENV,
+        local_credential_config,
+    )
+
+    token = "ghp_localscan_secret_1234"
+    monkeypatch.delenv(TOKEN_ENV_VAR, raising=False)
+    monkeypatch.delenv(TOKEN_FILE_ENV, raising=False)
+    monkeypatch.setenv("GH_TOKEN", token)
+    local = list(local_credential_config())
+    assert len(local) == 2 and local[0] == "-c"
+    assert local[1].startswith("credential.helper=!")
+    spec = "refs/pull/1/head:refs/whygraph/pull/1"
+    assert GitFetchRefsCmd(spec).argv() == [
+        "git",
+        *local,
+        "fetch",
+        "--no-tags",
+        "--",
+        "origin",
+        spec,
+    ]
+    refs = ("refs/pull/1/head",)
+    assert GitLsRemoteRefsCmd(*refs).argv() == [
+        "git",
+        *local,
+        "ls-remote",
+        "--",
+        "origin",
+        *refs,
+    ]
+    # No protocol limit and no reset of the developer's own helpers.
+    for argv in (GitFetchRefsCmd(spec).argv(), GitLsRemoteRefsCmd(*refs).argv()):
+        assert "protocol.allow=never" not in argv
+        assert "credential.helper=" not in argv
+        assert all(token not in a for a in argv)
+
+    # Production (a token file, or the helper variable) keeps its own form.
+    config = list(github_git_config())
+    monkeypatch.setenv(TOKEN_FILE_ENV, str(tmp_path / "x.token"))
+    assert GitFetchRefsCmd(spec).argv()[: 1 + len(config)] == ["git", *config]
+    monkeypatch.delenv(TOKEN_FILE_ENV)
+    monkeypatch.setenv(TOKEN_ENV_VAR, token)
+    assert GitLsRemoteRefsCmd(*refs).argv()[: 1 + len(config)] == ["git", *config]
+
+    # The helper answers github.com over https, and nothing else.
+    def fill(host: str) -> str:
+        return subprocess.run(
+            ["git", *local, "credential", "fill"],
+            input=f"protocol=https\nhost={host}\npath=acme/private\n\n",
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                TOKEN_ENV_VAR: token,
+            },
+            cwd=tmp_path,
+        ).stdout
+
+    assert f"password={token}" in fill("github.com")
+    assert token not in fill("example.com")
+
+
+def test_local_scan_pr_ref_fetch_keeps_a_file_remote(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The local helper adds no protocol limit: a file:// remote still fetches."""
+    from whygraph.services.git.credentials import TOKEN_FILE_ENV
+
+    monkeypatch.delenv(TOKEN_ENV_VAR, raising=False)
+    monkeypatch.delenv(TOKEN_FILE_ENV, raising=False)
+    monkeypatch.setenv("GH_TOKEN", "ghp_localscan_secret_5678")
+    upstream = make_repo(tmp_path, "upstream")
+    root = make_repo(tmp_path, "repo")
+    subprocess.run(
+        ["git", "remote", "add", "origin", upstream.as_uri()], cwd=root, check=True
+    )
+    Repository(root).fetch_refs(["HEAD:refs/whygraph/x"])
+    assert (
+        subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", "refs/whygraph/x"],
+            cwd=root,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+    assert "ghp_localscan" not in (root / ".git" / "config").read_text()
+
+
+def test_failed_pr_ref_calls_carry_gits_reason_redacted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The log said only 'failed to fetch N refspec(s)', never why."""
+    from whygraph.services.git.credentials import TOKEN_FILE_ENV
+
+    for var in (TOKEN_ENV_VAR, TOKEN_FILE_ENV, "GH_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    root = make_repo(tmp_path, "repo")
+    leaked = "ghp_" + "a" * 36
+    missing = tmp_path / leaked
+    subprocess.run(
+        ["git", "remote", "add", "origin", str(missing)], cwd=root, check=True
+    )
+    repo = Repository(root)
+    with pytest.raises(GitError) as fetch_exc:
+        repo.fetch_refs(["refs/heads/main:refs/whygraph/x"])
+    with pytest.raises(GitError) as ls_exc:
+        repo.remote_refs(["refs/heads/main"])
+    for exc in (fetch_exc.value, ls_exc.value):
+        message = str(exc)
+        assert message.split(":", 1)[0].startswith("failed to")
+        assert ": " in message and message.split(": ", 1)[1]  # git's reason
+        assert leaked not in message
 
 
 def test_ls_remote_refs_parse_keeps_exact_matches_only() -> None:

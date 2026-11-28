@@ -398,6 +398,7 @@ def test_missing_ref_is_recorded_and_the_rest_recovered(
         assert session.get(Commit, "o2") is not None
         assert session.get(Commit, "o3") is None
     assert enricher.summary == "2 commits recovered · 1 PR refs missing"
+    assert enricher.warning is None
 
 
 def test_skipped_pr_is_not_fetched_again(whygraph_db_initialized: Path) -> None:
@@ -433,6 +434,7 @@ def test_ls_remote_failure_records_nothing(whygraph_db_initialized: Path) -> Non
     enricher = _enrich(repo)
 
     assert enricher.summary == "fetch skipped"
+    assert enricher.warning == "PR commits not recovered - fetch failed"
     assert len(repo.fetched) == 1
     assert _skips() == {}
 
@@ -446,6 +448,7 @@ def test_failed_retry_keeps_the_proven_missing_pr(
     enricher = _enrich(repo)
 
     assert enricher.summary == "fetch skipped"
+    assert enricher.warning == "PR commits not recovered - fetch failed"
     assert len(repo.fetched) == 2
     assert _skips() == {3: ("missing_ref", "2026-01-01T00:00:00+00:00")}
     with get_session() as session:
@@ -465,6 +468,7 @@ def test_all_refs_present_but_fetch_failed_is_not_retried(
     enricher = _enrich(repo)
 
     assert enricher.summary == "fetch skipped"
+    assert enricher.warning == "PR commits not recovered - fetch failed"
     assert len(repo.fetched) == 1
     assert len(repo.remote_ref_calls) == 1
     assert _skips() == {}

@@ -181,6 +181,11 @@ def _skip(cand: _Candidate, reason: str) -> PROriginSkip:
     )
 
 
+def _not_recovered(exc: GitError) -> str:
+    """The crawler warning for a PR-ref fetch that failed (shown on the scan page)."""
+    return f"PR commits not recovered - {exc}"
+
+
 def _to_origin_row(dc: CommitDC, *, scanned_at: str, number: int) -> CommitRow:
     """Build an ``on_default_branch=0`` commit row from a git value object.
 
@@ -264,6 +269,7 @@ class PROriginEnricher(Crawler):
         self._repository = repository
         self._min_commits = min_commits
         self._large_commit_file_count = large_commit_file_count
+        self.warning: str | None = None
 
     def work(self) -> None:
         with get_session() as session:
@@ -295,11 +301,13 @@ class PROriginEnricher(Crawler):
                 except GitError as ls_exc:
                     _log.warning("pr-origin ls-remote failed: %s", ls_exc)
                     self.summary = "fetch skipped"
+                    self.warning = _not_recovered(exc)
                     return
                 gone = [c for c in candidates if _pull_ref(c) not in present]
                 if not gone:
                     _log.warning("pr-origin fetch failed but every ref is present")
                     self.summary = "fetch skipped"
+                    self.warning = _not_recovered(exc)
                     return
                 # The ls-remote proof stands even if the retry then fails.
                 missing = len(gone)
@@ -318,6 +326,7 @@ class PROriginEnricher(Crawler):
                     for skip in skips:
                         session.merge(skip)
                     self.summary = "fetch skipped"
+                    self.warning = _not_recovered(retry_exc)
                     return
 
             scanned_at = datetime.now(timezone.utc).isoformat()

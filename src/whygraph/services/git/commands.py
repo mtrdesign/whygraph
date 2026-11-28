@@ -18,7 +18,13 @@ from whygraph.core import ShellCommand
 
 from .blame import BlameHunk
 from .commit import Commit
-from .credentials import TOKEN_ENV_VAR, TOKEN_FILE_ENV, github_git_config
+from .credentials import (
+    TOKEN_ENV_VAR,
+    TOKEN_FILE_ENV,
+    github_git_config,
+    local_credential_config,
+    local_git_token,
+)
 from .file_change import FileChange
 from .tag import GitTag
 
@@ -713,6 +719,11 @@ class GitDiffTreeFileChangesCmd(ShellCommand[tuple[FileChange, ...]]):
         return FileChange.from_diff_tree(result.stdout)
 
 
+def _local_config() -> tuple[str, ...]:
+    """The PR-ref calls' config outside production: the token helper, or nothing."""
+    return local_credential_config() if local_git_token() else ()
+
+
 class GitFetchRefsCmd(ShellCommand[None]):
     """``git fetch --no-tags -- <remote> <refspec...>`` — fetch refspecs in one call.
 
@@ -729,7 +740,9 @@ class GitFetchRefsCmd(ShellCommand[None]):
     so a private clone's PR refs are fetched with the token (read from the
     environment by the helper, never argv; :meth:`Repository.fetch_refs`
     puts a token file's current value there). Without either, a local
-    repo's remote keeps its own transport and credentials.
+    repo's remote keeps its own transport and credentials; a local scan
+    child holding ``GH_TOKEN`` (:func:`~.credentials.local_git_token`) only
+    appends the token helper (:func:`~.credentials.local_credential_config`).
 
     Parameters
     ----------
@@ -749,7 +762,7 @@ class GitFetchRefsCmd(ShellCommand[None]):
         # `--` ends options: a remote read from config is never a flag
         # (`--upload-pack=<cmd>` would run a command).
         portal = os.environ.get(TOKEN_ENV_VAR) or os.environ.get(TOKEN_FILE_ENV)
-        config = github_git_config() if portal else ()
+        config = github_git_config() if portal else _local_config()
         return [
             "git",
             *config,
@@ -900,7 +913,9 @@ class GitLsRemoteRefsCmd(ShellCommand[set[str]]):
     the argv carries :func:`~.credentials.github_git_config` only when
     :data:`~.credentials.TOKEN_ENV_VAR` or :data:`~.credentials.TOKEN_FILE_ENV`
     is set: that config allows https only, so adding it unconditionally
-    would break a local project's ssh / file remote.
+    would break a local project's ssh / file remote. A local scan child
+    holding ``GH_TOKEN`` gets only the appended token helper
+    (:func:`~.credentials.local_credential_config`).
 
     Parameters
     ----------
@@ -916,7 +931,7 @@ class GitLsRemoteRefsCmd(ShellCommand[set[str]]):
 
     def argv(self) -> list[str]:
         portal = os.environ.get(TOKEN_ENV_VAR) or os.environ.get(TOKEN_FILE_ENV)
-        config = github_git_config() if portal else ()
+        config = github_git_config() if portal else _local_config()
         return ["git", *config, "ls-remote", "--", self.remote, *self.refs]
 
     def parse(self, result: CompletedProcess[str]) -> set[str]:

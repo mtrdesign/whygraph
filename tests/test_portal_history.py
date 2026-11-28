@@ -652,6 +652,38 @@ def test_a_local_remove_keeps_history_unless_asked(
     assert db.is_file()
 
 
+def _mark_index(root: Path, state: str) -> Path:
+    import sqlite3
+
+    db = root / ".codegraph" / "codegraph.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS project_metadata (key TEXT PRIMARY KEY, value TEXT)"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO project_metadata VALUES ('index_state', ?)", (state,)
+    )
+    conn.commit()
+    conn.close()
+    return db
+
+
+@pytest.mark.parametrize(("state", "kept"), [("complete", True), ("indexing", False)])
+def test_a_remove_keeps_a_complete_index_and_drops_an_unfinished_one(
+    ready: TestClient, env: SimpleNamespace, state: str, kept: bool
+) -> None:
+    root = make_repo(env.shared, "api")
+    seed_codegraph(root)
+    add_local(ready, root)
+    init_project(ready, "api")
+    db = _mark_index(root, state)
+
+    removed = ready.request("DELETE", "/api/projects/api", json={})
+
+    assert removed.status_code == 200, removed.text
+    assert db.exists() is kept
+
+
 def test_a_local_history_delete_needs_the_project_name(
     ready: TestClient, env: SimpleNamespace
 ) -> None:

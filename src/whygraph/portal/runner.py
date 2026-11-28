@@ -202,10 +202,18 @@ from whygraph.core.safe_paths import UnsafePathError, check_inside
 from whygraph.core.usage import UsageRecord, budget_message
 from whygraph.db import get_session as project_session
 from whygraph.mcp.rationale_cache import purge_paths
-from whygraph.services.codegraph import index_predates_guard
+from whygraph.services.codegraph import (
+    discard_unfinished_index,
+    index_predates_guard,
+    index_unfinished,
+)
 from whygraph.services.codegraph.fingerprint import Fingerprint, fingerprint
 from whygraph.services.codegraph.scratch_build import SCAN_SOURCE_ENV
-from whygraph.services.codegraph.writer_lock import LOCK_DIR_ENV, portal_lock_dir
+from whygraph.services.codegraph.writer_lock import (
+    LOCK_DIR_ENV,
+    portal_lock_dir,
+    writer_lock,
+)
 from whygraph.services.git import GitError, InvalidRepoUrlError, Repository
 from whygraph.services.git.credentials import (
     GITHUB_URL_ENV,
@@ -1295,6 +1303,43 @@ class _UsageTotal:
             }
 
 
+CODEGRAPH_LOCK_WAIT_SEC: float = 10.0
+"""How long the discard of an unfinished index waits for CodeGraph's own lock to clear."""
+
+
+def _codegraph_lock_released(root: Path, wait: float) -> bool:
+    """Wait up to ``wait`` seconds until CodeGraph's ``codegraph.lock`` is gone or stale.
+
+    The file holds the owner's PID. Absent, or naming a process that is not
+    alive, counts as released; an unreadable or unparseable file is "wait".
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            path = check_inside(root, Path(".codegraph") / "codegraph.lock")
+            fields = path.read_text(encoding="utf-8", errors="replace").split()
+        except FileNotFoundError:
+            return True
+        except (UnsafePathError, OSError):
+            fields = []
+        if fields and fields[0].isdigit() and not _pid_is_alive(int(fields[0])):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.1, remaining))
+
+
+def _pid_is_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 @dataclass
 class _Job:
     """A running job: the pending snapshot plus its child process."""
@@ -1313,6 +1358,7 @@ class _Job:
     codegraph_fp: Fingerprint | None = None
     usage_total: _UsageTotal = field(default_factory=_UsageTotal)
     stop_reason: str | None = None
+    source: str | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     write_lock: threading.Lock = field(default_factory=threading.Lock)
     done: threading.Event = field(default_factory=threading.Event)
@@ -2592,6 +2638,8 @@ class ScanRunner:
         if job.scanned and (coverage := self._coverage(job)) is not None:
             summary["coverage"] = {**coverage, "at": finished_at}
         self._codegraph_after(job, summary)
+        if status in {"cancelled", "interrupted"}:
+            self._discard_unfinished_index(job)
         try:
             _finish_run(job, status, summary, finished_at)
         except Exception:  # noqa: BLE001 -- e.g. the database is gone
@@ -2641,6 +2689,37 @@ class ScanRunner:
         except Exception:  # noqa: BLE001 -- never fails a run
             _log.exception(
                 "scan runner: could not note run %s's code index", job.spec.run_id
+            )
+
+    def _discard_unfinished_index(self, job: _Job) -> None:
+        """Remove a half-built code index a cancelled or interrupted run left (worker thread).
+
+        Only for ``local`` and ``platform`` checkouts. Takes the CodeGraph
+        writer lock without waiting (skips when someone holds it), waits up
+        to :data:`CODEGRAPH_LOCK_WAIT_SEC` for CodeGraph's own
+        ``codegraph.lock`` to go away, re-reads the index state, and
+        discards only an index that is still unfinished. Never fails a run.
+        """
+        ctx = job.ctx
+        if job.source not in {"local", "platform"} or ctx is None:
+            return
+        root = Path(ctx.root)
+        try:
+            with writer_lock(root, wait=0) as held:
+                if not held:
+                    _log.info("scan runner: code index busy, left it as it is")
+                    return
+                if not index_unfinished(root):
+                    return
+                if not _codegraph_lock_released(root, CODEGRAPH_LOCK_WAIT_SEC):
+                    _log.info("scan runner: CodeGraph still holds its lock, skipped")
+                    return
+                if index_unfinished(root):
+                    discard_unfinished_index(root)
+        except Exception:  # noqa: BLE001 -- never fails a run
+            _log.exception(
+                "scan runner: could not discard run %s's unfinished index",
+                job.spec.run_id,
             )
 
     def _coverage(self, job: _Job) -> dict | None:
@@ -2760,6 +2839,7 @@ class ScanRunner:
             events_rel, log_rel = run.events_path, run.log_path
         ctx = state.contexts.get(spec.project_id)
         job.ctx = ctx
+        job.source = source
         config = ctx.config
         # Forced by the portal for every project (a linked one's child never
         # receives it: resolved_layer drops it).

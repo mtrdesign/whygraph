@@ -3940,3 +3940,112 @@ def test_run_routes_answer_for_an_uninitialized_project(
     assert refused.json()["code"] == "not_initialized"
     assert not (root / ".whygraph" / "whygraph.db").exists()
     assert not history_db("fresh").exists()
+
+
+# ---------------------------------------------------------------------------
+# Discard an unfinished code index after a cancelled run (plan 65 section 4.7)
+# ---------------------------------------------------------------------------
+
+
+def _mark_index(root: Path, state: str) -> Path:
+    import sqlite3
+
+    db = root / ".codegraph" / "codegraph.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS project_metadata (key TEXT PRIMARY KEY, value TEXT)"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO project_metadata VALUES ('index_state', ?)", (state,)
+    )
+    conn.commit()
+    conn.close()
+    return db
+
+
+def _cancelled_run(portal: TestClient, scanner: SimpleNamespace) -> None:
+    scanner.hold.touch()
+    running = scan(portal, "demo", trigger="hook")
+    wait_for(lambda: len(scanner.calls()) == 2)
+    assert cancel(portal, "demo", running).status_code == 202
+    assert wait_run(portal, "demo", running)["status"] == "cancelled"
+    scanner.hold.unlink()
+
+
+def test_a_cancelled_run_discards_an_unfinished_index(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "indexing")
+    _cancelled_run(portal, scanner)
+    assert not db.exists()
+
+
+def test_a_cancelled_run_keeps_a_complete_index(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "complete")
+    _cancelled_run(portal, scanner)
+    assert db.is_file()
+
+
+def test_an_ok_run_does_not_discard(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "indexing")
+    assert (
+        wait_run(portal, "demo", scan(portal, "demo", trigger="hook"))["status"] == "ok"
+    )
+    assert db.is_file()
+
+
+def test_the_discard_skips_when_the_writer_lock_is_held(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    from whygraph.services.codegraph import writer_lock
+
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "indexing")
+    with writer_lock(root, wait=0) as held:
+        assert held
+        _cancelled_run(portal, scanner)
+    assert db.is_file()
+
+
+def test_the_discard_waits_for_a_live_codegraph_lock(
+    portal: TestClient,
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner_mod, "CODEGRAPH_LOCK_WAIT_SEC", 0.3)
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "indexing")
+    lock = root / ".codegraph" / "codegraph.lock"
+    lock.write_text(str(os.getpid()))  # alive: the wait times out, nothing removed
+    _cancelled_run(portal, scanner)
+    assert db.is_file()
+    lock.write_text("2147483646")  # not alive: proceeds
+    _cancelled_run(portal, scanner)
+    assert not db.exists()
+
+
+def test_the_lock_file_wait(tmp_path: Path) -> None:
+    from whygraph.portal.runner import _codegraph_lock_released
+
+    (tmp_path / ".codegraph").mkdir()
+    assert _codegraph_lock_released(tmp_path, 0.2) is True  # absent
+    lock = tmp_path / ".codegraph" / "codegraph.lock"
+    lock.write_text("2147483646")
+    assert _codegraph_lock_released(tmp_path, 0.2) is True  # dead PID
+    lock.write_text(str(os.getpid()))
+    assert _codegraph_lock_released(tmp_path, 0.3) is False  # live PID
+    lock.write_text("garbage")
+    assert _codegraph_lock_released(tmp_path, 0.3) is False  # unparseable: wait

@@ -1442,3 +1442,122 @@ def test_a_missing_db_threads_output_env_and_timeout_through(
     ensure_codegraph_db(tmp_path, capture=True, timeout=7.0, env=env, on_output=sink)
     ((args, kw),) = runs
     assert kw["on_output"] is sink and kw["env"] is env and kw["timeout"] == 7.0
+
+
+# --------------------------------------------------------------------------- #
+# discard_unfinished_index (plan 65, section 4.7)
+# --------------------------------------------------------------------------- #
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _repo_with_index(root: Path, state: str | None) -> Path:
+    """A committed repo with ``.codegraph/`` (untracked) whose index records ``state``."""
+    import sqlite3
+
+    root.mkdir(parents=True, exist_ok=True)
+    _git(root, "init", "-q")
+    (root / "a.py").write_text("x = 1\n")
+    _git(root, "add", "a.py")
+    _git(root, "commit", "-q", "-m", "init")
+    cg = root / ".codegraph"
+    cg.mkdir()
+    conn = sqlite3.connect(cg / "codegraph.db")
+    conn.execute("CREATE TABLE project_metadata (key TEXT, value TEXT)")
+    if state is not None:
+        conn.execute("INSERT INTO project_metadata VALUES ('index_state', ?)", (state,))
+    conn.commit()
+    conn.close()
+    for name in ("codegraph.db-wal", "codegraph.db-shm", "codegraph.lock"):
+        (cg / name).write_text("x")
+    (root / GUARD_STAMP_RELPATH).write_text(GUARD_VERSION + "\n")
+    return root
+
+
+@pytest.mark.parametrize("state", ["indexing", "failed"])
+def test_discard_removes_an_unfinished_index(tmp_path: Path, state: str) -> None:
+    root = _repo_with_index(tmp_path / "r", state)
+    assert bootstrap.discard_unfinished_index(root) is True
+    assert sorted(p.name for p in (root / ".codegraph").iterdir()) == []
+
+
+@pytest.mark.parametrize("state", ["complete", "partial", None])
+def test_discard_keeps_a_finished_or_unknown_index(
+    tmp_path: Path, state: str | None
+) -> None:
+    root = _repo_with_index(tmp_path / "r", state)
+    assert bootstrap.discard_unfinished_index(root) is False
+    assert (root / ".codegraph" / "codegraph.db").is_file()
+    assert (root / ".codegraph" / "codegraph.lock").is_file()
+
+
+def test_discard_keeps_a_tracked_codegraph_dir(tmp_path: Path) -> None:
+    root = _repo_with_index(tmp_path / "r", "indexing")
+    _git(root, "add", "-f", ".codegraph/codegraph.db")
+    _git(root, "commit", "-q", "-m", "track it")
+    assert bootstrap.discard_unfinished_index(root) is False
+    assert (root / ".codegraph" / "codegraph.db").is_file()
+
+
+def test_discard_refuses_a_symlinked_codegraph_dir(tmp_path: Path) -> None:
+    elsewhere = _repo_with_index(tmp_path / "elsewhere", "indexing")
+    root = tmp_path / "r"
+    root.mkdir()
+    (root / ".codegraph").symlink_to(elsewhere / ".codegraph")
+    assert bootstrap.discard_unfinished_index(root) is False
+    assert (elsewhere / ".codegraph" / "codegraph.db").is_file()
+
+
+def test_discard_unlinks_a_planted_link_without_touching_its_target(
+    tmp_path: Path,
+) -> None:
+    root = _repo_with_index(tmp_path / "r", "failed")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    wal = root / ".codegraph" / "codegraph.lock"
+    wal.unlink()
+    wal.symlink_to(victim)
+    assert bootstrap.discard_unfinished_index(root) is True
+    assert not wal.is_symlink() and not wal.exists()
+    assert victim.read_text() == "keep"
+
+
+def test_a_failing_in_place_build_discards_what_it_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo_with_index(tmp_path / "r", "indexing")
+    db = root / ".codegraph" / "codegraph.db"
+    db_bytes = db.read_bytes()
+    db.unlink()  # the "missing db" branch: init -i creates it, then dies
+    monkeypatch.setattr(bootstrap, "_refuse_escaping_symlinks", lambda _r: None)
+
+    def fake(_root: Path, args: list[str], **_kw: object) -> str:
+        db.write_bytes(db_bytes)
+        raise CodeGraphBootstrapError("killed")
+
+    monkeypatch.setattr(bootstrap, "_run_codegraph", fake)
+    with pytest.raises(CodeGraphBootstrapError, match="killed"):
+        ensure_codegraph_db(root)
+    assert not db.exists()
+
+
+def test_a_failing_in_place_rebuild_discards_what_it_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo_with_index(tmp_path / "r", "indexing")  # unfinished: rebuilt
+    monkeypatch.setattr(bootstrap, "_refuse_escaping_symlinks", lambda _r: None)
+
+    def fake(_root: Path, args: list[str], **_kw: object) -> str:
+        raise CodeGraphBootstrapError("killed")
+
+    monkeypatch.setattr(bootstrap, "_run_codegraph", fake)
+    with pytest.raises(CodeGraphBootstrapError, match="killed"):
+        refresh_codegraph_index(root)
+    assert not (root / ".codegraph" / "codegraph.db").exists()

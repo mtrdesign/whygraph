@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import IO
 
 from whygraph.core.safe_paths import UnsafePathError, check_inside
+from whygraph.services.git import GitError, Repository
 from whygraph.services.git.credentials import pass_through_env
 
 from .exceptions import CodeGraphBootstrapError, CodeGraphUnsafeSymlinkError
@@ -161,16 +162,21 @@ def ensure_codegraph_db(
         env=env,
         timeout=timeout,
     ):
-        _run_codegraph(
-            project_root,
-            ["init", "-i"],
-            image=image,
-            capture=capture,
-            timeout=timeout,
-            env=env,
-            on_output=on_output,
-            full_build=True,
-        )
+        try:
+            _run_codegraph(
+                project_root,
+                ["init", "-i"],
+                image=image,
+                capture=capture,
+                timeout=timeout,
+                env=env,
+                on_output=on_output,
+                full_build=True,
+            )
+        except Exception:
+            # The caller holds the writer lock and CodeGraph has been reaped.
+            discard_unfinished_index(project_root)
+            raise
 
     if not db_path.exists():
         raise CodeGraphBootstrapError(
@@ -285,17 +291,88 @@ def refresh_codegraph_index(
             env=env,
             timeout=timeout,
         ):
-            _run_codegraph(
-                project_root,
-                ["index"] if streaming else ["index", "-q"],
-                **run,
-                on_output=on_output,
-                full_build=True,
-            )
+            try:
+                _run_codegraph(
+                    project_root,
+                    ["index"] if streaming else ["index", "-q"],
+                    **run,
+                    on_output=on_output,
+                    full_build=True,
+                )
+            except Exception:
+                discard_unfinished_index(project_root)
+                raise
         _write_guard_stamp(project_root)
     else:
         _run_codegraph(project_root, ["sync", "-q"], **run)
     return db_path
+
+
+def discard_unfinished_index(project_root: Path) -> bool:
+    """Remove ``project_root``'s CodeGraph index when its build did not finish.
+
+    Declines (``False``, nothing touched) when ``HEAD`` tracks anything
+    under ``.codegraph/`` or the recorded ``index_state`` is not
+    ``indexing`` or ``failed`` (a complete, partial or unknown index is
+    kept). Otherwise unlinks ``codegraph.db``, its ``-wal`` and ``-shm``,
+    ``codegraph.lock`` and the guard stamp relative to a ``.codegraph``
+    directory descriptor opened with ``O_NOFOLLOW``, so a link is removed
+    as a link and never followed. The caller holds the writer lock and no
+    CodeGraph process is running. Never raises.
+
+    Parameters
+    ----------
+    project_root : Path
+        The repository root.
+
+    Returns
+    -------
+    bool
+        ``True`` when the unfinished index was removed.
+    """
+    try:
+        if not index_unfinished(project_root):
+            return False
+        if _head_tracks_codegraph(project_root):
+            return False
+        directory = check_inside(project_root, CODEGRAPH_DB_RELPATH.parent)
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (UnsafePathError, OSError) as exc:
+        _log.warning("could not discard the unfinished code index: %s", exc)
+        return False
+    except Exception:  # noqa: BLE001 - best effort, never raises
+        _log.warning("could not discard the unfinished code index", exc_info=True)
+        return False
+    try:
+        db = CODEGRAPH_DB_RELPATH.name
+        for name in (
+            db,
+            db + "-wal",
+            db + "-shm",
+            "codegraph.lock",
+            GUARD_STAMP_RELPATH.name,
+        ):
+            try:
+                os.unlink(name, dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                _log.warning("could not remove .codegraph/%s: %s", name, exc)
+    finally:
+        os.close(dir_fd)
+    _log.info("removed an unfinished code index")
+    return True
+
+
+def _head_tracks_codegraph(project_root: Path) -> bool:
+    """Whether ``HEAD`` tracks a ``.codegraph`` path (``True`` when it cannot tell)."""
+    repo = Repository(project_root)
+    try:
+        if repo.head_commit() is None:
+            return False
+        return bool(repo.tracked_paths("HEAD", ".codegraph"))
+    except GitError:
+        return True
 
 
 def index_predates_guard(project_root: Path) -> bool:

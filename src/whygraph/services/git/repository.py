@@ -66,6 +66,7 @@ from .credentials import (
     TOKEN_ENV_VAR,
     TOKEN_FILE_ENV,
     git_env,
+    local_git_token,
     parse_github_url,
     redact_tokens,
 )
@@ -1222,24 +1223,22 @@ class Repository:
         In a portal scan child with a token file
         (:data:`~.credentials.TOKEN_FILE_ENV`), the file is re-read for
         this fetch and its token handed to the credential helper through
-        this one process's environment.
+        this one process's environment. A local scan child's ``GH_TOKEN``
+        (:func:`~.credentials.local_git_token`) is handed over the same way.
+        The error carries git's last output line, tokens scrubbed.
         """
         if not refspecs:
             return
         target = remote or self._origin_remote
-        env = None
-        if os.environ.get(TOKEN_FILE_ENV):
-            # Imported here: the github service imports this package.
-            from whygraph.services.github.token import token_env
-
-            env = token_env(TOKEN_ENV_VAR)
+        env = _pr_ref_env()
         try:
             self._shell.run(
                 GitFetchRefsCmd(*refspecs, remote=target), cwd=self.root, env=env
             )
         except ShellError as exc:
             raise GitError(
-                f"failed to fetch {len(refspecs)} refspec(s) from {target!r}"
+                f"failed to fetch {len(refspecs)} refspec(s) from {target!r}: "
+                f"{_failure_detail(exc, env)}"
             ) from exc
 
     def remote_refs(self, refs: list[str]) -> set[str]:
@@ -1271,23 +1270,23 @@ class Repository:
         In a portal scan child with a token file
         (:data:`~.credentials.TOKEN_FILE_ENV`), the file is re-read for
         this call and its token handed to the credential helper through
-        this one process's environment, as in :meth:`fetch_refs`.
+        this one process's environment, as in :meth:`fetch_refs` (and a
+        local scan child's ``GH_TOKEN`` likewise). The error carries git's
+        last output line, tokens scrubbed.
         """
         if not refs:
             return set()
         target = self._origin_remote
-        env = None
-        if os.environ.get(TOKEN_FILE_ENV):
-            # Imported here: the github service imports this package.
-            from whygraph.services.github.token import token_env
-
-            env = token_env(TOKEN_ENV_VAR)
+        env = _pr_ref_env()
         try:
             return self._shell.run(
                 GitLsRemoteRefsCmd(*refs, remote=target), cwd=self.root, env=env
             )
         except ShellError as exc:
-            raise GitError(f"failed to list {len(refs)} ref(s) on {target!r}") from exc
+            raise GitError(
+                f"failed to list {len(refs)} ref(s) on {target!r}: "
+                f"{_failure_detail(exc, env)}"
+            ) from exc
 
     @classmethod
     def clone(
@@ -1921,10 +1920,32 @@ def _run_network(
     except FileNotFoundError as exc:
         raise GitError(f"{what} failed: git is not installed") from exc
     except ShellError as exc:
-        lines = (exc.stderr or exc.stdout).strip().splitlines()
-        detail = lines[-1] if lines else f"exit {exc.returncode}"
-        token = effective_env.get(TOKEN_ENV_VAR)
-        if token:
-            detail = detail.replace(token, "***")
-        detail = redact_tokens(detail)
-        raise GitError(f"{what} failed: {detail}") from exc
+        raise GitError(f"{what} failed: {_failure_detail(exc, effective_env)}") from exc
+
+
+def _failure_detail(exc: ShellError, env: Mapping[str, str] | None) -> str:
+    """Git's last output line (or the exit code), with the call's token and token shapes scrubbed."""
+    lines = (exc.stderr or exc.stdout or "").strip().splitlines()
+    detail = lines[-1] if lines else f"exit {exc.returncode}"
+    token = (env or {}).get(TOKEN_ENV_VAR)
+    if token:
+        detail = detail.replace(token, "***")
+    return redact_tokens(detail)
+
+
+def _pr_ref_env() -> dict[str, str] | None:
+    """The env of one PR-ref git call: the current token for the helper, or ``None`` (inherit).
+
+    A production child re-reads its token file
+    (:func:`~whygraph.services.github.token.token_env`); a local scan child
+    hands over its ``GH_TOKEN`` (:func:`~.credentials.local_git_token`).
+    """
+    if os.environ.get(TOKEN_FILE_ENV):
+        # Imported here: the github service imports this package.
+        from whygraph.services.github.token import token_env
+
+        return token_env(TOKEN_ENV_VAR)
+    token = local_git_token()
+    if token:
+        return {**os.environ, TOKEN_ENV_VAR: token}
+    return None

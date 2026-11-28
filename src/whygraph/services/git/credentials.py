@@ -251,6 +251,62 @@ def github_git_config(environ: Mapping[str, str] | None = None) -> tuple[str, ..
     )
 
 
+def local_git_token(environ: Mapping[str, str] | None = None) -> str | None:
+    """The GitHub token of a local-mode scan child, for its PR-ref git calls.
+
+    The portal hands a local-folder project's scan child its token as
+    ``GH_TOKEN`` (for ``gh``), which ``git`` never reads. A production child
+    has :data:`TOKEN_FILE_ENV` instead (and :data:`TOKEN_ENV_VAR` marks the
+    same mode), so this answers only when neither is set: production keeps
+    its own path through :func:`github_git_config`.
+
+    Parameters
+    ----------
+    environ : Mapping[str, str], optional
+        Where the variables are read. Defaults to :data:`os.environ`.
+
+    Returns
+    -------
+    str or None
+        ``GH_TOKEN``, or ``None`` when it is unset or empty, or when a
+        production token variable is set.
+    """
+    source = os.environ if environ is None else environ
+    if source.get(TOKEN_ENV_VAR) or source.get(TOKEN_FILE_ENV):
+        return None
+    return source.get("GH_TOKEN") or None
+
+
+def local_credential_config(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """``git -c ...`` arguments that append the token helper and change nothing else.
+
+    For a local checkout's own remote, unlike :func:`github_git_config`:
+    no protocol limit (an ``ssh`` or ``file`` remote keeps working) and no
+    reset of inherited helpers (the developer's own helper still answers
+    first, since command-line config comes last). :func:`credential_helper`
+    answers only ``https`` on the configured host, so the token never goes
+    anywhere else.
+
+    Parameters
+    ----------
+    environ : Mapping[str, str], optional
+        Where :data:`GITHUB_URL_ENV` is read. Defaults to :data:`os.environ`.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The ``-c`` pair, to go between ``git`` and the subcommand.
+
+    Raises
+    ------
+    InvalidRepoUrlError
+        If :data:`GITHUB_URL_ENV` is invalid (:func:`github_git_host`).
+    """
+    return ("-c", f"credential.helper={credential_helper(github_git_host(environ))}")
+
+
 def parse_github_url(
     url: str, *, environ: Mapping[str, str] | None = None
 ) -> tuple[str, str]:

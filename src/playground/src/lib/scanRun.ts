@@ -287,17 +287,53 @@ export function codegraphRow(state: ScanRunState): { task: TaskState | null; res
   };
 }
 
-/** The CodeGraph row's sentence: what the index did, never the crawler's raw words (SCN-5). */
-export function codegraphText(
-  cg: { task: TaskState | null; result: Pick<CrawlerResult, "status"> | null },
-  finished: ScanRunStatus | null,
-): string {
-  if (cg.result) {
-    return cg.result.status === "failed"
-      ? "The code index did not update. The error is under Show details."
-      : "The code index was refreshed alongside the other phases.";
+/** How the CodeGraph step ended, as the row, its sentence and the wizard checklist read it. */
+export type CodegraphOutcome = "running" | "ok" | "partial" | "incomplete" | "failed" | "cancelled" | "skipped";
+
+/**
+ * The one reading of the CodeGraph step. The `codegraph` block of the `result` event
+ * (or the run summary) decides: its status, then the index's recorded state
+ * (`indexing` / `failed` is `incomplete`, `partial` stays usable). An older run without
+ * the block falls back to the crawler entry. Never read the task's bar for the outcome:
+ * a failed crawler also ends with `completed = total`.
+ */
+export function codegraphOutcome(state: ScanRunState): CodegraphOutcome {
+  const source = state.result ?? state.summary;
+  const cg = source?.codegraph;
+  if (cg) {
+    if (cg.status === "skipped") return "skipped";
+    const unfinished = cg.index_state === "indexing" || cg.index_state === "failed";
+    if (cg.status === "failed") return unfinished ? "incomplete" : "failed";
+    if (unfinished) return "incomplete";
+    return cg.index_state === "partial" ? "partial" : "ok";
   }
-  if (finished === "cancelled") return "Stopped with the run.";
-  if (finished) return "The code index was not refreshed.";
-  return "Refreshing the code index alongside the other phases.";
+  const crawler = source?.crawlers?.find((c) => c.name === "codegraph");
+  if (crawler) return crawler.status === "failed" ? "failed" : "ok";
+  if (state.finished === "cancelled") return "cancelled";
+  if (state.finished) return "skipped";
+  // The step can end long before the scan does (Core commits runs after it): the
+  // child then marks its task "done" or "failed", and the result block refines it.
+  const task = state.tasks.find((t) => t.name === "codegraph");
+  if (task?.description === "done") return "ok";
+  if (task?.description === "failed") return "failed";
+  return "running";
+}
+
+/** The CodeGraph row's sentence: what the index did, never the crawler's raw words (SCN-5). */
+export function codegraphText(outcome: CodegraphOutcome): string {
+  switch (outcome) {
+    case "ok":
+      return "The code index was refreshed alongside the other phases.";
+    case "partial":
+      return "The code index is missing some files. Rescan to retry.";
+    case "incomplete":
+    case "failed":
+      return "The code index did not finish. The next scan rebuilds it.";
+    case "cancelled":
+      return "Stopped with the run.";
+    case "skipped":
+      return "The code index was not refreshed.";
+    default:
+      return "Refreshing the code index alongside the other phases.";
+  }
 }

@@ -281,6 +281,29 @@ def test_the_off_switch_reaches_the_tools_through_the_config_route(
 # -- the overview block, routes, portal state --------------------------------
 
 
+def test_overview_index_reports_the_recorded_state(
+    env: SimpleNamespace,  # noqa: F811
+    fake_cg: SimpleNamespace,
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    root = make_repo(env.shared, "demo")
+    seed_codegraph(root)
+    with closing(sqlite3.connect(root / ".codegraph" / "codegraph.db")) as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS project_metadata (key TEXT PRIMARY KEY, value TEXT)"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO project_metadata VALUES ('index_state', 'indexing')"
+        )
+        conn.commit()
+    with portal_client() as client:
+        _setup_project(client, root)
+        block = client.get("/api/projects/demo/overview").json()["codegraph"]
+    assert block["index"]["state"] == "indexing"
+
+
 def test_overview_codegraph_block_index_and_last_index_failure(
     env: SimpleNamespace,  # noqa: F811
     fake_cg: SimpleNamespace,
@@ -293,7 +316,7 @@ def test_overview_codegraph_block_index_and_last_index_failure(
         block = client.get("/api/projects/demo/overview").json()["codegraph"]
         assert set(block) == SNAPSHOT_KEYS | {"enabled", "index", "last_index_failure"}
         assert block["enabled"] is True and block["server"]["state"] == "live"
-        assert block["index"] == {"present": True, "files": 0}
+        assert block["index"] == {"present": True, "files": 0, "state": None}
         assert block["last_index_failure"] is None
         assert block["since_start"]["calls"] == 1
 
@@ -334,7 +357,7 @@ def test_overview_index_is_absent_without_a_database(
     with portal_client() as client:
         _setup_project(client, root)
         block = client.get("/api/projects/demo/overview").json()["codegraph"]
-    assert block["index"] == {"present": False, "files": None}
+    assert block["index"] == {"present": False, "files": None, "state": None}
 
 
 def test_log_route_tails_redacted_and_404s_without_a_file(

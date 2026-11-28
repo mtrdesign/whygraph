@@ -51,7 +51,7 @@ from whygraph.db.models import (
     CoreRename,
     CoreState,
 )
-from whygraph.services.codegraph import CodeGraph, CodeGraphError
+from whygraph.services.codegraph import CodeGraph, CodeGraphError, index_unfinished
 from whygraph.services.codegraph.paths import CODEGRAPH_DB_RELPATH
 from whygraph.services.git import GitError, Repository
 
@@ -210,6 +210,9 @@ def select_core_files(
             return fallback("unusable", "git tracks .codegraph/")
     except GitError as exc:
         return fallback("unusable", str(exc))
+    if index_unfinished(root):
+        _log.warning("core files: the code index is not finished")
+        return None
     try:
         in_degree = _read_in_degree(db)
     except (sqlite3.Error, CodeGraphError) as exc:
@@ -421,8 +424,12 @@ class CoreCrawler(Crawler):
         self.advance(0, description="choosing core files")
         selection = select_core_files(eligible, repo)
         if selection is None:
-            self.warning = "code index busy, core not refreshed"
-            self.summary = "skipped: code index busy"
+            if index_unfinished(repo.root):
+                self.warning = "code index not ready, core not refreshed"
+                self.summary = "skipped: code index not ready"
+            else:
+                self.warning = "code index busy, core not refreshed"
+                self.summary = "skipped: code index busy"
             return
         self.selection = selection
         selected = sorted(selection.paths)

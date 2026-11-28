@@ -16,6 +16,7 @@ import { AccessLostNotice, UnsupportedSourceNotice } from "../components/portal/
 import { LinkNotice } from "../components/portal/LinkNotice";
 import { FirstRunChecklist } from "../components/onboarding/FirstRunChecklist";
 import { useFirstRun } from "../components/onboarding/firstRun";
+import { FileSharingBanner } from "../components/portal/FileSharingNotice";
 import { PortChangeBanner } from "../components/portal/PortChangeNotice";
 import { ProjectStatusBadge as StatusBadge } from "../components/portal/ProjectStatusBadge";
 import { ScanMenuItems } from "../components/portal/ScanMenu";
@@ -330,6 +331,7 @@ export function ProjectsPage() {
       </div>
 
       <PortChangeBanner />
+      <FileSharingBanner />
 
       {list.length >= 2 && (
         <div className="flex flex-wrap items-center gap-2">

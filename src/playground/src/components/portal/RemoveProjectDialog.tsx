@@ -243,8 +243,8 @@ export function RemoveProjectDialog({
                 <ul className="list-disc pl-5 text-muted-foreground">
                   {!github && !linked && (
                     <li>
-                      Your repository stays as it is. Its WhyGraph history stays in the portal, so adding it again
-                      later picks it up (unless you tick <em>Also delete history</em> below).
+                      Your repository stays as it is. Its WhyGraph history and its code index stay, so adding it
+                      again later picks them up (unless you tick <em>Also delete history</em> below).
                     </li>
                   )}
                   {linked && <li>Your repository stays as it is.</li>}
@@ -279,7 +279,8 @@ export function RemoveProjectDialog({
               <span>
                 Also delete history
                 <span className="block text-xs text-muted-foreground">
-                  Commit descriptions, rationale cards and chats; this cannot be undone.
+                  Commit descriptions, rationale cards and chats, and the code index in .codegraph/ in your
+                  repository; this cannot be undone.
                 </span>
               </span>
             </label>

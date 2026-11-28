@@ -202,9 +202,18 @@ from whygraph.core.safe_paths import UnsafePathError, check_inside
 from whygraph.core.usage import UsageRecord, budget_message
 from whygraph.db import get_session as project_session
 from whygraph.mcp.rationale_cache import purge_paths
-from whygraph.services.codegraph import index_predates_guard
+from whygraph.services.codegraph import (
+    discard_unfinished_index,
+    index_predates_guard,
+    index_unfinished,
+)
 from whygraph.services.codegraph.fingerprint import Fingerprint, fingerprint
-from whygraph.services.codegraph.writer_lock import LOCK_DIR_ENV, portal_lock_dir
+from whygraph.services.codegraph.scratch_build import SCAN_SOURCE_ENV
+from whygraph.services.codegraph.writer_lock import (
+    LOCK_DIR_ENV,
+    portal_lock_dir,
+    writer_lock,
+)
 from whygraph.services.git import GitError, InvalidRepoUrlError, Repository
 from whygraph.services.git.credentials import (
     GITHUB_URL_ENV,
@@ -236,7 +245,7 @@ from .paths import (
     project_db_path,
 )
 from .policy import allowed_sources
-from .repos import root_status
+from .repos import github_link, root_status
 from .secrets import hint_for
 from .stats import project_counts
 from .usage import SYSTEM_LABEL, actor_label, price_usage
@@ -333,6 +342,7 @@ PORTAL_SUMMARY_KEYS: tuple[str, ...] = (
     "coverage",
     "scanned",
     "cloned",
+    "github",
 )
 """``summary`` keys only the portal writes (M2f-3 plan section 4.1).
 
@@ -573,7 +583,11 @@ def resolve_analyze(trigger: str, analyze: bool | None, source: str = "local") -
 
 
 def scan_flags(
-    trigger: str, analyze: bool, source: str = "local", scope: str | None = None
+    trigger: str,
+    analyze: bool,
+    source: str = "local",
+    scope: str | None = None,
+    github_token: bool = True,
 ) -> list[str]:
     """The scan-child flags of the section 4.6 trigger-to-flags table.
 
@@ -600,12 +614,22 @@ def scan_flags(
         (``scope="core_commits"``), or ``--skip-analyze`` when ``analyze``
         is off (plus ``--find-core`` for ``manual`` and for ``describe``
         with a core scope, a budget-downgraded Describe core). A
-        ``platform`` project's scan is always ``--codegraph-only``.
+        ``platform`` project's scan is always ``--codegraph-only``. With
+        ``github_token=False`` every list that lacks it also gets
+        ``--no-remote`` (``forge`` and ``platform`` are unchanged).
     """
     if source == "platform":
         return ["--codegraph-only"]
     if trigger == "forge":
         return ["--github-only"]
+    flags = _base_scan_flags(trigger, analyze, scope)
+    if not github_token and "--no-remote" not in flags:
+        flags.append("--no-remote")
+    return flags
+
+
+def _base_scan_flags(trigger: str, analyze: bool, scope: str | None) -> list[str]:
+    """The flags of :func:`scan_flags` before the no-token ``--no-remote``."""
     if trigger == "hook":
         return ["--skip-analyze", "--no-remote"]
     if trigger in EXPLICIT_TRIGGERS and analyze:
@@ -625,6 +649,7 @@ def scan_argv(
     environ: Mapping[str, str] | None = None,
     source: str = "local",
     scope: str | None = None,
+    github_token: bool = True,
 ) -> list[str]:
     """The child scanner's argv.
 
@@ -637,6 +662,8 @@ def scan_argv(
     source : str, optional
         The project's source (``"platform"`` -> ``--codegraph-only``).
     scope : str or None, optional
+        As for :func:`scan_flags`.
+    github_token : bool, optional
         As for :func:`scan_flags`.
 
     Returns
@@ -661,7 +688,7 @@ def scan_argv(
     )
     return [
         *prefix,
-        *scan_flags(trigger, analyze, source, scope),
+        *scan_flags(trigger, analyze, source, scope, github_token),
     ]
 
 
@@ -686,7 +713,8 @@ def child_env(
     source : str
         ``"local"`` or ``"github"``. Only a local folder's child gets the
         personal access token; a GitHub project's (production) child gets
-        none, and its git reads no global or system config.
+        none, and its git reads no global or system config. Passed to the
+        child as ``WHYGRAPH_SCAN_SOURCE`` (``"platform"`` too).
     analyze : bool
         Whether the run describes commits (only then is an LLM key passed).
     environ : Mapping[str, str], optional
@@ -712,6 +740,9 @@ def child_env(
     # The directory of the CodeGraph writer lock (both modes): the child's
     # CodeGraph step never runs unlocked.
     env[LOCK_DIR_ENV] = str(portal_lock_dir(data_dir()))
+    # Not a secret: lets a local or linked checkout's full CodeGraph build run
+    # on local disk (plan 65, section 4.3); production clones stay in place.
+    env[SCAN_SOURCE_ENV] = source
     secrets: list[str] = []
     # No personal access token for a GitHub project (M2d-2 plan section 0.2 #13).
     token = config.scan_token if source == "local" else None
@@ -1272,6 +1303,43 @@ class _UsageTotal:
             }
 
 
+CODEGRAPH_LOCK_WAIT_SEC: float = 10.0
+"""How long the discard of an unfinished index waits for CodeGraph's own lock to clear."""
+
+
+def _codegraph_lock_released(root: Path, wait: float) -> bool:
+    """Wait up to ``wait`` seconds until CodeGraph's ``codegraph.lock`` is gone or stale.
+
+    The file holds the owner's PID. Absent, or naming a process that is not
+    alive, counts as released; an unreadable or unparseable file is "wait".
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            path = check_inside(root, Path(".codegraph") / "codegraph.lock")
+            fields = path.read_text(encoding="utf-8", errors="replace").split()
+        except FileNotFoundError:
+            return True
+        except (UnsafePathError, OSError):
+            fields = []
+        if fields and fields[0].isdigit() and not _pid_is_alive(int(fields[0])):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.1, remaining))
+
+
+def _pid_is_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 @dataclass
 class _Job:
     """A running job: the pending snapshot plus its child process."""
@@ -1283,12 +1351,14 @@ class _Job:
     head: str | None = None
     scanned: bool = False
     cloned: bool = False
+    github_no_token: bool = False
     cancelled_by: int | None = None
     ctx: ProjectContext | None = None
     result: dict | None = None
     codegraph_fp: Fingerprint | None = None
     usage_total: _UsageTotal = field(default_factory=_UsageTotal)
     stop_reason: str | None = None
+    source: str | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     write_lock: threading.Lock = field(default_factory=threading.Lock)
     done: threading.Event = field(default_factory=threading.Event)
@@ -2562,10 +2632,14 @@ class ScanRunner:
             summary["scanned"] = True
         if job.cloned:
             summary["cloned"] = True
+        if job.github_no_token:
+            summary["github"] = "no_token"
         finished_at = _now()
         if job.scanned and (coverage := self._coverage(job)) is not None:
             summary["coverage"] = {**coverage, "at": finished_at}
         self._codegraph_after(job, summary)
+        if status in {"cancelled", "interrupted"}:
+            self._discard_unfinished_index(job)
         try:
             _finish_run(job, status, summary, finished_at)
         except Exception:  # noqa: BLE001 -- e.g. the database is gone
@@ -2615,6 +2689,37 @@ class ScanRunner:
         except Exception:  # noqa: BLE001 -- never fails a run
             _log.exception(
                 "scan runner: could not note run %s's code index", job.spec.run_id
+            )
+
+    def _discard_unfinished_index(self, job: _Job) -> None:
+        """Remove a half-built code index a cancelled or interrupted run left (worker thread).
+
+        Only for ``local`` and ``platform`` checkouts. Takes the CodeGraph
+        writer lock without waiting (skips when someone holds it), waits up
+        to :data:`CODEGRAPH_LOCK_WAIT_SEC` for CodeGraph's own
+        ``codegraph.lock`` to go away, re-reads the index state, and
+        discards only an index that is still unfinished. Never fails a run.
+        """
+        ctx = job.ctx
+        if job.source not in {"local", "platform"} or ctx is None:
+            return
+        root = Path(ctx.root)
+        try:
+            with writer_lock(root, wait=0) as held:
+                if not held:
+                    _log.info("scan runner: code index busy, left it as it is")
+                    return
+                if not index_unfinished(root):
+                    return
+                if not _codegraph_lock_released(root, CODEGRAPH_LOCK_WAIT_SEC):
+                    _log.info("scan runner: CodeGraph still holds its lock, skipped")
+                    return
+                if index_unfinished(root):
+                    discard_unfinished_index(root)
+        except Exception:  # noqa: BLE001 -- never fails a run
+            _log.exception(
+                "scan runner: could not discard run %s's unfinished index",
+                job.spec.run_id,
             )
 
     def _coverage(self, job: _Job) -> dict | None:
@@ -2734,6 +2839,7 @@ class ScanRunner:
             events_rel, log_rel = run.events_path, run.log_path
         ctx = state.contexts.get(spec.project_id)
         job.ctx = ctx
+        job.source = source
         config = ctx.config
         # Forced by the portal for every project (a linked one's child never
         # receives it: resolved_layer drops it).
@@ -2838,6 +2944,12 @@ class ScanRunner:
                 summary["error"] = message
                 return "failed", summary, redact
 
+            job.github_no_token = (
+                source == "local"
+                and config.scan_forge != "off"
+                and not config.scan_token
+                and github_link(root) is not None
+            )
             job.head = git_head(root)
             job.codegraph_fp = self._codegraph_fingerprint(root)
             analyze, downgraded = spec.analyze, False
@@ -2855,14 +2967,21 @@ class ScanRunner:
                         token_file=token_path,
                     )
                     log(f"the {blocked} budget is spent: scanning structure only")
+            github_token = not job.github_no_token
             argv = scan_argv(
-                spec.trigger, analyze, source=source, scope=spec.describe_scope
+                spec.trigger,
+                analyze,
+                source=source,
+                scope=spec.describe_scope,
+                github_token=github_token,
             )
             if production:
                 _log.debug(
                     "scan runner: run %s argv %s", spec.run_id, redact(shlex.join(argv))
                 )
-                flags = scan_flags(spec.trigger, analyze, source, spec.describe_scope)
+                flags = scan_flags(
+                    spec.trigger, analyze, source, spec.describe_scope, github_token
+                )
                 log(" ".join(["$ scan", *flags]))
             else:
                 log(f"$ {shlex.join(argv)}")
@@ -3427,7 +3546,7 @@ class ScanRunner:
                     yield f"id: {pos}\nevent: end\ndata: {json.dumps(end)}\n\n"
                     return
             finished = run_id not in self._live
-            frames, pos = _read_frames(path, pos)
+            frames, pos = await anyio.to_thread.run_sync(_read_frames, path, pos)
             for frame in frames:
                 yield frame
             if frames:

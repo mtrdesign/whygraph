@@ -30,12 +30,14 @@ import {
   usageLine,
 } from "../../lib/scanFormat";
 import {
+  codegraphOutcome,
   codegraphRow,
   codegraphText,
   crawlerLabel,
   phaseRows,
   useScanRun,
   type PhaseRow,
+  type CodegraphOutcome,
   type PhaseStatus,
   type ScanRunState,
   type TaskState,
@@ -48,6 +50,7 @@ import { DetailSkeleton } from "../state/Skeletons";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Progress } from "../ui/progress";
+import { codegraphStage, isWaitingForIndex } from "../../lib/scanProgress";
 import { Spinner } from "../ui/spinner";
 import { CancelRunButton } from "./CancelRunButton";
 import { FULL_SCAN, QUICK_SCAN, ScanMenu } from "./ScanMenu";
@@ -63,6 +66,17 @@ function useNow(ms: number, enabled: boolean): number {
   }, [ms, enabled]);
   return now;
 }
+
+/** The row icon of each CodeGraph outcome; a partial index is finished and usable. */
+const CODEGRAPH_ICON: Record<CodegraphOutcome, PhaseStatus> = {
+  running: "running",
+  ok: "done",
+  partial: "done",
+  incomplete: "failed",
+  failed: "failed",
+  cancelled: "cancelled",
+  skipped: "skipped",
+};
 
 const PHASE_ICON: Record<PhaseStatus, React.ReactNode> = {
   pending: <CircleIcon className="size-4 text-muted-foreground/60" />,
@@ -96,7 +110,8 @@ function TaskLine({ task, showLabel = true }: { task: TaskState; showLabel?: boo
   );
 }
 
-function PhaseItem({ phase }: { phase: PhaseRow }) {
+function PhaseItem({ phase, githubSkipped = false }: { phase: PhaseRow; githubSkipped?: boolean }) {
+  const waitingForIndex = phase.title === "Core commits" && phase.tasks.some(isWaitingForIndex);
   const reported = phase.crawlers.filter((c) => c.summary || c.error || c.warning);
   // While a phase runs its crawlers report live; afterwards their final summary
   // replaces the moving description.
@@ -121,9 +136,20 @@ function PhaseItem({ phase }: { phase: PhaseRow }) {
             <span className="text-xs text-muted-foreground">{phase.status === "skipped" ? "Skipped" : "Stopped"}</span>
           )}
         </div>
-        {showTasks && phase.tasks.map((t) => (
-            <TaskLine key={t.name} task={t} showLabel={crawlerLabel(t.name) !== phase.title} />
-          ))}
+        {waitingForIndex && phase.status === "running" && (
+          <p className="text-xs text-muted-foreground" data-testid="core-waiting">
+            Waiting for the code index
+          </p>
+        )}
+        {showTasks &&
+          phase.tasks
+            .filter((t) => !(waitingForIndex && t.total === null))
+            .map((t) => <TaskLine key={t.name} task={t} showLabel={crawlerLabel(t.name) !== phase.title} />)}
+        {githubSkipped && phase.title === "Git history and GitHub" && phase.status === "done" && (
+          <p className="text-xs text-muted-foreground" data-testid="github-skipped">
+            Pull requests and issues skipped - no GitHub token
+          </p>
+        )}
         {phase.status !== "running" &&
           reported.map((c) => (
             <p
@@ -546,6 +572,8 @@ export function ScanRunView({ slug, runId }: { slug: string; runId: number }) {
 
   const phases = phaseRows(live);
   const cg = codegraphRow(live);
+  const cgOutcome = codegraphOutcome(live);
+  const cgStage = cgOutcome === "running" ? codegraphStage(cg.task) : null;
   const duration =
     status === "running" && row.started_at
       ? Math.max(0, (now - Date.parse(row.started_at)) / 1000)
@@ -670,30 +698,28 @@ export function ScanRunView({ slug, runId }: { slug: string; runId: number }) {
                 />
               )}
               {phases.map((p) => (
-                <PhaseItem key={p.phase} phase={p} />
+                <PhaseItem key={p.phase} phase={p} githubSkipped={(live.summary ?? row.summary)?.github === "no_token"} />
               ))}
               {(cg.task || cg.result) && (
                 <li className="flex gap-3 py-3" data-testid="codegraph-step">
                   <span className="mt-0.5 shrink-0" aria-hidden>
-                    {
-                      PHASE_ICON[
-                        cg.result
-                          ? cg.result.status === "failed"
-                            ? "failed"
-                            : "done"
-                          : live.finished === "cancelled"
-                            ? "cancelled"
-                            : live.finished
-                              ? "skipped"
-                              : "running"
-                      ]
-                    }
+                    {PHASE_ICON[CODEGRAPH_ICON[cgOutcome]]}
                   </span>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="text-sm font-medium">CodeGraph index</span>
-                    <span className="text-xs text-muted-foreground" data-testid="codegraph-text">
-                      {codegraphText(cg, live.finished)}
-                    </span>
+                    {cgStage ? (
+                      <div className="flex flex-col gap-1" data-testid="codegraph-stage">
+                        <div className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+                          <span>{cgStage.label}</span>
+                          <span className="tabular-nums">{cgStage.percent}%</span>
+                        </div>
+                        <Progress value={cgStage.percent} aria-label="CodeGraph index" />
+                      </div>
+                    ) : (
+                      <span className="text-xs text-muted-foreground" data-testid="codegraph-text">
+                        {codegraphText(cgOutcome)}
+                      </span>
+                    )}
                   </div>
                 </li>
               )}

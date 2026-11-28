@@ -9,6 +9,7 @@ run a portal app under ``TestClient``; lifecycle cases drive
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import threading
@@ -706,8 +707,21 @@ def test_stderr_goes_to_the_shared_log_with_a_start_banner_and_the_crash_tail_is
     env: SimpleNamespace,  # noqa: F811
     fake_cg: SimpleNamespace,
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_cg.configure(stderr_lines=4, exit_on="codegraph_node")
+    opened_on_loop: list[bool] = []
+    real_open = CodeGraphHost._open_log_fd
+
+    def spy_open(self: Any, reason: str) -> int:
+        try:
+            asyncio.get_running_loop()
+            opened_on_loop.append(True)
+        except RuntimeError:
+            opened_on_loop.append(False)
+        return real_open(self, reason)
+
+    monkeypatch.setattr(CodeGraphHost, "_open_log_fd", spy_open)
     logs = env.data / "logs"
     logs.mkdir(parents=True)
     (logs / "codegraph.log").write_text("old\n" * (300 * 1024))  # > 1 MiB
@@ -724,6 +738,7 @@ def test_stderr_goes_to_the_shared_log_with_a_start_banner_and_the_crash_tail_is
     assert text.startswith("--- start ")
     assert "reason prewarm ---" in text
     assert "noise line 2" in text
+    assert opened_on_loop and not any(opened_on_loop)
     assert stat.S_IMODE((logs / "codegraph.log").stat().st_mode) == 0o600
     assert stat.S_IMODE((env.data / "codegraph-home").stat().st_mode) == 0o700
     tails = _tails(caplog)

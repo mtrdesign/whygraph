@@ -91,6 +91,7 @@ from whygraph.project_setup import (
     sync_plans_marker,
     initialize_project,
 )
+from whygraph.services.codegraph import discard_unfinished_index, remove_code_index
 from whygraph.services.git import (
     Repository,
     redact_tokens,
@@ -971,6 +972,7 @@ def _last_scan_stats(raw: str | None) -> dict | None:
         "rationale_cards": coverage.get("rationale_cards"),
         "as_of": coverage.get("at"),
         "branch": _branch_block(summary.get("branch")),
+        "github": "no_token" if summary.get("github") == "no_token" else None,
     }
 
 
@@ -1375,6 +1377,9 @@ def get_state(request: Request) -> dict:
     if state.mode == "local":
         # The machine name the link page prefills (M2e section 4.8).
         body["hostname"] = default_client_name()
+        # Filesystem type of the first shared folder, probed once at start-up
+        # (plan 65 section 4.6); the route never touches the share.
+        body["file_sharing"] = state.file_sharing
         # Counts only (the route is public): is CodeGraph hosted and running.
         host = state.codegraph_host
         body["codegraph"] = {
@@ -2916,6 +2921,17 @@ def _remove_project(
                 hooks = _hooks_dict(sync_hooks(project.root, []))
             except HooksError as exc:
                 warnings.append(str(exc))
+        if delete_history and project.source == "local":
+            # Deleting the history takes the repository's code index with it.
+            left = remove_code_index(project.root)
+            if left:
+                warnings.append(f"left .codegraph/: {left}")
+        else:
+            try:
+                # A complete or partial index stays; a half-built one goes.
+                discard_unfinished_index(project.root)
+            except Exception:  # noqa: BLE001 -- removal never fails on it
+                _log.warning("could not discard the unfinished code index")
         for marker in (PORTAL_JSON, PORTAL_ENV):
             unsafe = _unsafe_reason(project.root, project.root / marker)
             if unsafe:

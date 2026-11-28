@@ -164,5 +164,17 @@ def test_check_auth_env_failure_raises_github_error(monkeypatch: pytest.MonkeyPa
             return subprocess.CompletedProcess(cmd, 1, "", "invalid token")
 
     monkeypatch.setattr("whygraph.services.github.client.Shell", FakeShell)
-    with pytest.raises(GitHubError, match="not authenticated"):
+    monkeypatch.delenv("WHYGRAPH_GITHUB_TOKEN_FILE", raising=False)
+    with pytest.raises(GitHubError, match="token, or none is set.*Settings"):
+        GitHubClient.check_auth(env=github_env(TOKEN))
+
+
+def test_check_auth_failure_message_in_production(monkeypatch: pytest.MonkeyPatch):
+    class FakeShell:
+        def run(self, cmd, *, check=True, env=None, **_):
+            return subprocess.CompletedProcess(cmd, 1, "", "invalid token")
+
+    monkeypatch.setattr("whygraph.services.github.client.Shell", FakeShell)
+    monkeypatch.setenv("WHYGRAPH_GITHUB_TOKEN_FILE", "/run/token")
+    with pytest.raises(GitHubError, match="rejected the portal's GitHub App token"):
         GitHubClient.check_auth(env=github_env(TOKEN))

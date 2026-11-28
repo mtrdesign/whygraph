@@ -282,6 +282,8 @@ The health panel lists what needs attention, most important first, each with wha
 | **A symbolic link leaves the repository** (the code index is not refreshed while it is there; the links are named) | Remove the links, then scan |
 | **CodeGraph is paused on this portal (every project)**: the shared server stopped after repeated crashes | **Restart CodeGraph** (whoever may start a scan; it restarts the server for every project) and **Open CodeGraph log** |
 | **The code index could not be refreshed** (a failed refresh, or the last scan's CodeGraph step failed; the detail shows the last lines of CodeGraph's output, ending with its error) | **Rescan** and **Open CodeGraph log** |
+| **The code index did not finish** (a build was stopped part way; it is removed and the next scan rebuilds it, and Core commits waits until then) | **Rescan** |
+| **No GitHub token** on a local project whose remote is on github.com (an info item): scans skip pull requests and issues, and the scan still succeeds | **Add a GitHub token**, which opens the project's GitHub token setting |
 | **CodeGraph tool(s) withheld**: the portal's CodeGraph differs from the version WhyGraph was built against | Nothing to click; see [the schema pin](../reference/mcp.md#the-codegraph-endpoint) |
 | **Hosted CodeGraph tools are off** | Turn **Serve CodeGraph tools to agents** back on under Settings > Scanning |
 | **CodeGraph binary not found on this portal** (a natively run development portal) | Information only |
@@ -364,7 +366,9 @@ repository.
 What happens to the project's history depends on the mode:
 
 - **Local mode keeps it.** The history stays in the data directory unless you tick **Also delete
-  history** (you then type the project's name to confirm).
+  history** (you then type the project's name to confirm). Ticking it also removes the repository's
+  code index (`.codegraph/`); a file someone else put in that folder, or an index git tracks, is left.
+  Without it, a complete or partial index stays, so adding the project again needs only a quick sync.
 - **Production only hides the project.** An owner or admin removes it by typing its name; the server
   copy and the history stay, and a platform administrator can restore it or delete it permanently (see
   [Deleting, restoring and erasing](../deploy/administration.md#deleting-restoring-and-erasing)).

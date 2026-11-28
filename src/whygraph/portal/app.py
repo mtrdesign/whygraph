@@ -93,6 +93,7 @@ from sqlmodel import col, select
 
 from whygraph.agents import DEFAULT_PORTAL_PORT
 from whygraph.core.context import set_strict
+from whygraph.core.mounts import mount_fstype
 from whygraph.core.usage import UsageBlocked
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.evidence import stop_all_describes
@@ -554,6 +555,12 @@ async def _serving(state: PortalState) -> AsyncIterator[None]:
     if local:
         state.shared_folders = parse_shared_folders(
             os.environ.get(SHARED_FOLDERS_ENV), state.data_dir
+        )
+        # Probed once: the public state route must never touch the share.
+        state.file_sharing = (
+            await anyio.to_thread.run_sync(mount_fstype, state.shared_folders[0])
+            if state.shared_folders
+            else None
         )
     state.shutdown_event = anyio.Event()
     if state.mode == "local":

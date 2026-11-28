@@ -168,6 +168,18 @@ def _index(
     return db
 
 
+def _set_index_state(db: Path, state: str) -> None:
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS project_metadata (key TEXT, value TEXT)"
+        )
+        conn.execute("INSERT INTO project_metadata VALUES ('index_state', ?)", (state,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 # --------------------------------------------------------------------------- #
 # The incremental pass (section 9 item 13)
 # --------------------------------------------------------------------------- #
@@ -685,6 +697,43 @@ def test_a_busy_or_locked_index_skips_the_phase(
     after = _state()
     assert after is not None and before is not None
     assert after.model_dump() == before.model_dump()
+
+
+@pytest.mark.parametrize("state", ["indexing", "failed"])
+def test_an_unfinished_index_skips_the_phase(repo: Path, state: str) -> None:
+    init = _commit(repo, "init", {"a.py": "a\n"})
+    db = _index(repo, {"a.py": 1})
+    _core(repo)
+    before = _state()
+    _commit(repo, "edit", {"a.py": "a\nb\n"})
+    _set_index_state(db, state)
+
+    crawler = _core(repo)
+
+    assert crawler.warning == "code index not ready, core not refreshed"
+    assert crawler.summary == "skipped: code index not ready"
+    assert crawler.error is None and not crawler.completed
+    assert _core_commits() == {init}
+    after = _state()
+    assert after is not None and before is not None
+    assert after.model_dump() == before.model_dump()
+
+
+def test_a_partial_index_is_used(repo: Path) -> None:
+    _commit(repo, "init", {"a.py": "a\n", "b.py": "b\n"})
+    _set_index_state(_index(repo, {"a.py": 3}), "partial")
+
+    crawler = _core(repo)
+
+    assert crawler.completed and crawler.warning is None
+    state = _state()
+    assert state is not None and state.selection == "codegraph"
+
+
+def test_select_core_files_is_none_for_an_unfinished_index(repo: Path) -> None:
+    _commit(repo, "init", {"a.py": "a\n"})
+    _set_index_state(_index(repo, {"a.py": 1}), "indexing")
+    assert select_core_files({"a.py"}, Repository(repo)) is None
 
 
 def test_a_skip_on_a_first_pass_writes_nothing(

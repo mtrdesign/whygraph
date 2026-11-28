@@ -114,13 +114,28 @@ succeeds the `codegraph_*` tools answer that the index could not be refreshed. E
 ignores global and system git configuration, so a global `core.excludesFile` does not hide files from
 the index.
 
+**A full build on a shared folder.** On Docker Desktop, a folder shared from macOS or Windows is slow
+to read from inside the container, so a full build (the first index) runs from the files of `HEAD` in
+the container's own temporary space, then the finished index is copied into the repository's
+`.codegraph/` and a quick sync picks up your uncommitted changes. Elsewhere the build runs in place. A
+full build gets up to 50 minutes before CodeGraph's watchdog stops it. The scan page shows the
+CodeGraph stages as they happen - **Listing files**, **Reading code**, **Linking references**,
+**Saving the index**, **Checking your changes** - with a percentage. **Core commits** shows
+"Waiting for the code index" until the index is ready.
+
+**An index that did not finish.** If a build is stopped part way (you cancel it, the watchdog stops
+it, or the process crashes), the index is "did not finish": it is removed, the next scan rebuilds it,
+and **Core commits** skips until the index is ready. A **partial** index is different: CodeGraph could
+not read some files, but the rest is complete, so WhyGraph keeps it and uses it. **Rescan** retries
+the files that were missing.
+
 Blame is *not* recorded at scan time. It's computed on demand when an evidence lookup needs it, which
 is why a scan doesn't have to re-blame the repo every run.
 
 ### After the first scan: the project purpose { #project-purpose }
 
-The first scan stays structure-only: git history and the CodeGraph index, offline, no model and no
-token. It never writes a [project purpose](notes.md#project-purpose). The optional purpose card on the
+The first scan stays structure-only: git history, the CodeGraph index and, when a GitHub token is set,
+the pull requests and issues; no model call. It never writes a [project purpose](notes.md#project-purpose). The optional purpose card on the
 Overview (or the checkbox in the setup wizard) runs one separate model call right after the first scan
 has finished `ok`; it is a separate action, so a scan never spends on it.
 
@@ -139,8 +154,8 @@ In the portal, **Scan now** offers two kinds of run:
 
 | Run | What it does |
 |---|---|
-| **Quick rescan** | Git history, the committed [plans](planning.md#sharing-plans) and the CodeGraph index only: no LLM and no remote calls (no GitHub PRs or issues), so it is fast, offline and token-free. This is also what the git hooks ask for. While core commits are still being found, the first passes can be slower (they run the "Core commits" phase), then it is fast again; the hooks ask for the quick scan without that phase. |
-| **Full rescan** | Everything a Quick rescan does, plus the GitHub crawl (after the first one, only what changed since), squash-merge recovery and the LLM description of each commit. |
+| **Quick rescan** | Git history, the committed [plans](planning.md#sharing-plans), the CodeGraph index and, when a GitHub token is set, the pull requests and issues. No LLM call, so it costs nothing in tokens. The git hooks ask for a quick scan that never fetches from GitHub, and without a token the scan skips pull requests and issues and says so on the scan page. While core commits are still being found, the first passes can be slower (they run the "Core commits" phase), then it is fast again; the hooks ask for the quick scan without that phase. |
+| **Full rescan** | Everything a Quick rescan does, plus the LLM description of each commit. The GitHub crawl (after the first one, only what changed since) and squash-merge recovery need a GitHub token, as above. |
 
 !!! tip "Lazy backfill"
     Skipping descriptions doesn't lose them. The MCP tools backfill a commit's description on demand

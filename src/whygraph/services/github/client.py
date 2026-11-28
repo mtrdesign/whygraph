@@ -13,6 +13,7 @@ plumbing required.
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -175,8 +176,11 @@ class GitHubClient:
                 "gh CLI is not installed. Install from https://cli.github.com/"
             ) from exc
         if result.returncode != 0:
+            if os.environ.get("WHYGRAPH_GITHUB_TOKEN_FILE"):
+                raise GitHubError("GitHub rejected the portal's GitHub App token.")
             raise GitHubError(
-                "gh CLI is not authenticated. Run `gh auth login` and retry."
+                "GitHub rejected the token, or none is set. "
+                "Check the GitHub token in the project's Settings."
             )
 
     @cached_property

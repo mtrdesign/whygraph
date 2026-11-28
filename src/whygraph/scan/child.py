@@ -45,6 +45,7 @@ import argparse
 import contextlib
 import logging
 import os
+import signal
 import sys
 import time
 from dataclasses import asdict
@@ -53,7 +54,17 @@ from typing import TYPE_CHECKING
 
 from .authors import AuthorResolver
 from .codegraph_crawler import CodeGraphCrawler
-from whygraph.services.codegraph import index_predates_guard
+from whygraph.services.codegraph import (
+    index_predates_guard,
+    index_state,
+    index_unfinished,
+    kill_live_codegraph,
+)
+from whygraph.services.codegraph.scratch_build import (
+    SCAN_SOURCE_ENV,
+    remove_own_scratch,
+    sweep_scratch,
+)
 
 from .core_crawler import CORE_PHASE_WALL_SEC, CoreCrawler, index_file_exists
 from .git_crawler import GitCrawler, TagCrawler
@@ -75,6 +86,20 @@ _log = logging.getLogger("whygraph.scan.child")
 _LOGGER_NAME = "whygraph"
 _HANDLER_FLAG = "_whygraph_scan_child"
 """Attribute that marks the stderr handler :func:`_configure_logging` adds."""
+
+
+def _on_sigterm(signum: int, frame: object) -> None:
+    """SIGTERM: kill the live CodeGraph builds, drop this child's scratch dirs, exit 143.
+
+    ``os._exit`` skips every ``finally`` (the writer lock is a flock the
+    kernel frees with the process); the next child's :func:`sweep_scratch`
+    covers what this handler could not remove.
+    """
+    try:
+        kill_live_codegraph()
+        remove_own_scratch()
+    finally:
+        os._exit(143)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -117,6 +142,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    # A cancel is a SIGTERM to this process group; CodeGraph runs in its own
+    # session, so kill it here before exiting (plan 65, section 4.3a).
+    previous = signal.signal(signal.SIGTERM, _on_sigterm)
+    try:
+        sweep_scratch()
+        return _run(args)
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+
+
+def _run(args: argparse.Namespace) -> int:
+    """Run the scan ``args`` name and log its outcome; return the exit status."""
     _log.info(
         "scan starting: mode=%s flags=%s",
         "codegraph-only"
@@ -312,6 +349,7 @@ def _scan(
                 project_root=repository.root,
                 image=None,
                 require_lock_dir=True,
+                source=os.environ.get(SCAN_SOURCE_ENV),
             )
             if refresh_codegraph
             else None
@@ -323,7 +361,11 @@ def _scan(
         # An index without the guard stamp (one that predates the guard, or
         # one an interrupted build left behind) is rebuilt from scratch by
         # the refresh, so it is as half-built as a missing one meanwhile.
-        index_complete = index_existed and not index_predates_guard(repository.root)
+        index_complete = (
+            index_existed
+            and not index_predates_guard(repository.root)
+            and not index_unfinished(repository.root)
+        )
         if codegraph_crawler is not None:
             codegraph_crawler.start()
 
@@ -403,6 +445,7 @@ def _scan(
             )
             ran.append(core)
             if not index_complete and codegraph_crawler is not None:
+                core.advance(0, description="waiting_index")
                 codegraph_crawler.join()
             core.start()
             core.join()
@@ -496,6 +539,7 @@ def _scan_codegraph_only() -> int:
             image=None,
             strict=True,
             require_lock_dir=True,
+            source=os.environ.get(SCAN_SOURCE_ENV),
         )
         crawler.start()
         crawler.join()
@@ -585,8 +629,16 @@ def _codegraph_summary(crawler: Crawler | None, root: Path) -> dict:
         else getattr(crawler, "warning", None)
     )
     if error:
-        return {"status": "failed", "error": str(error)}
-    return {"status": "ok", "files": _index_file_count(root)}
+        return {
+            "status": "failed",
+            "error": str(error),
+            "index_state": index_state(root),
+        }
+    return {
+        "status": "ok",
+        "files": _index_file_count(root),
+        "index_state": index_state(root),
+    }
 
 
 def _index_file_count(root: Path) -> int | None:

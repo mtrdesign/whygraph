@@ -35,6 +35,8 @@ interface Fake {
   rescanRunId?: number;
   /** `GET .../scans/{id}`: the run's row (its trigger names the wizard's card). */
   runRow: Json | null;
+  /** `file_sharing` of `GET /api/portal/state`. */
+  fileSharing?: string | null;
   /** `port_change` of `GET /api/portal/state`. */
   portChange: Json | null;
   /** `import` of `GET .../config` (the whygraph.toml import report). */
@@ -157,6 +159,7 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
       port: fake.port ?? (fake.portChange?.port as number | undefined) ?? 8765,
       shared_folders: fake.sharedFolders ?? ["/repos"],
       port_change: fake.portChange,
+      file_sharing: fake.fileSharing ?? null,
     });
   }
   if (path === "/api/portal/setup" && method === "POST") {
@@ -1139,6 +1142,56 @@ const PORT_CHANGE = {
   ],
   unmounted: [{ slug: "away", root: "/repos/away" }],
 };
+
+describe("file sharing notice", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  beforeEach(() => {
+    fake.projects = [summary("alpha")];
+    window.localStorage.removeItem("whygraph-file-sharing-dismissed");
+  });
+
+  it("shows only for gRPC FUSE, and stays hidden for VirtioFS or an unknown share", async () => {
+    fake.fileSharing = "virtiofs";
+    mount("/");
+    await screen.findByTestId("project-alpha");
+    expect(screen.queryByTestId("file-sharing-notice")).toBeNull();
+    cleanup();
+    fake.fileSharing = "fuse.grpcfuse";
+    mount("/");
+    expect(await screen.findByTestId("file-sharing-notice")).toHaveTextContent(
+      "Docker Desktop is sharing files through gRPC FUSE. Scans are faster with VirtioFS (Docker Desktop, Settings, General).",
+    );
+  });
+
+  it("is dismissed in this browser and survives a reload", async () => {
+    const user = userEvent.setup();
+    fake.fileSharing = "fuse.grpcfuse";
+    mount("/");
+    const notice = await screen.findByTestId("file-sharing-notice");
+    await user.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("file-sharing-notice")).toBeNull();
+    cleanup();
+    mount("/");
+    await screen.findByTestId("project-alpha");
+    expect(screen.queryByTestId("file-sharing-notice")).toBeNull();
+  });
+
+  it("still shows (and dismisses) when storage throws", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    fake.fileSharing = "fuse.grpcfuse";
+    mount("/");
+    const notice = await screen.findByTestId("file-sharing-notice");
+    await user.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("file-sharing-notice")).toBeNull();
+  });
+});
 
 describe("port change", () => {
   beforeEach(() => {

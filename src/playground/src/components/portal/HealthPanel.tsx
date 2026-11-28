@@ -8,6 +8,7 @@ import { authMessage } from "../../lib/authErrors";
 import type { ProjectProblem } from "../../lib/errors";
 import { canAdmin, useRole } from "../../lib/identity";
 import { hardNavigate } from "../../lib/navigation";
+import { can } from "../../lib/permissions";
 import { reconnectSearch, safeHref } from "../../lib/platformLink";
 import type { HealthAction, HealthItem, HealthTone, ProjectHealth } from "../../lib/projectHealth";
 import type { ScanBody } from "../../lib/scanActions";
@@ -133,6 +134,14 @@ export function HealthPanel({
           <Button size="sm" variant="outline" render={<Link to="/p/$slug/settings" params={{ slug }} search={{ section: "models" }} />}>
             {a.label}
           </Button>
+        );
+      case "add_github_token":
+        return can(project, "project.configure") ? (
+          <Button size="sm" variant="outline" render={<Link to="/p/$slug/settings" params={{ slug }} search={{ section: "github" }} />}>
+            {a.label}
+          </Button>
+        ) : (
+          <span className="text-xs text-muted-foreground">Ask a project admin</span>
         );
       case "update_agents":
         return (

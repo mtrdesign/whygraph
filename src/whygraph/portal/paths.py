@@ -24,6 +24,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from whygraph.core.safe_paths import UnsafePathError, check_inside
+from whygraph.services.codegraph.paths import TRACKED_STATE_PATHS
 
 CODEGRAPH_DB = Path(".codegraph") / "codegraph.db"
 """The project CodeGraph DB, relative to the root."""
@@ -34,12 +35,9 @@ BACKUPS_DIR = Path(".whygraph") / "backups"
 PROJECTS_DIR = Path("projects")
 """Under the data dir: one directory of history per project, ``<org>/<slug>/``."""
 
-TRACKED_STATE_PATHS: tuple[str, ...] = (".whygraph", ".codegraph")
-"""Paths a server clone must not track: WhyGraph's own state (M2d-2 plan section 0.2 #20).
-
-Checked at import (``HEAD``) and before every sync's checkout (the fetched
-default branch).
-"""
+# Paths a server clone must not track: WhyGraph's own state (M2d-2 plan
+# section 0.2 #20). Checked at import (``HEAD``) and before every sync's
+# checkout (the fetched default branch); defined beside the CodeGraph paths.
 
 
 def codegraph_db_path(root: Path) -> Path:

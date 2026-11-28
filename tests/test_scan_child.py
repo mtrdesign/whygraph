@@ -19,6 +19,7 @@ import contextvars
 import json
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -34,6 +35,7 @@ from whygraph.core.usage import current_usage_sink, record_usage
 from whygraph.db import ensure_initialized
 from whygraph.db import engine as db_engine
 from whygraph.scan import child
+from whygraph.scan.codegraph_crawler import CodeGraphCrawler
 from whygraph.scan.json_progress import JsonUsageSink
 from whygraph.services.codegraph import GUARD_STAMP_RELPATH, CodeGraphBootstrapError
 from whygraph.services.codegraph.bootstrap import GUARD_VERSION
@@ -157,6 +159,11 @@ def _stub(
             self._progress.update(self._task, advance=1)  # type: ignore[attr-defined]
             if fail:
                 self.error = RuntimeError("boom")
+
+        def advance(self, n: int = 1, description: str | None = None) -> None:
+            self._progress.update(  # type: ignore[attr-defined]
+                self._task, advance=n, description=description
+            )
 
         def start(self) -> None:
             if order is not None:
@@ -418,14 +425,19 @@ def test_result_keeps_a_crawler_warning(
     assert events[-1]["codegraph"] == {
         "status": "failed",
         "error": "refusing a symbolic link",
+        "index_state": None,
     }
 
 
 @pytest.mark.parametrize(
     ("flags", "failing", "expected"),
     [
-        ([], (), {"status": "ok", "files": None}),
-        ([], ("codegraph",), {"status": "failed", "error": "boom"}),
+        ([], (), {"status": "ok", "files": None, "index_state": None}),
+        (
+            [],
+            ("codegraph",),
+            {"status": "failed", "error": "boom", "index_state": None},
+        ),
         (["--no-codegraph"], (), {"status": "skipped"}),
     ],
 )
@@ -494,7 +506,11 @@ def test_result_counts_the_indexed_files(
 
     _, events, _ = _run(capsys, "--skip-analyze", "--no-remote")
 
-    assert events[-1]["codegraph"] == {"status": "ok", "files": 2}
+    assert events[-1]["codegraph"] == {
+        "status": "ok",
+        "files": 2,
+        "index_state": None,
+    }
 
 
 def test_a_full_scan_refreshes_codegraph_under_the_writer_lock(
@@ -505,6 +521,8 @@ def test_a_full_scan_refreshes_codegraph_under_the_writer_lock(
 ) -> None:
     """``require_lock_dir=True`` always: no index write without the portal's lock."""
     stubs = _patch_crawlers(monkeypatch)
+    # The runner names the project's source (plan 65: scratch builds).
+    monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", "local")
 
     status, _, _ = _run(capsys, "--skip-analyze", "--no-remote")
 
@@ -513,6 +531,7 @@ def test_a_full_scan_refreshes_codegraph_under_the_writer_lock(
         "project_root": repo,
         "image": None,
         "require_lock_dir": True,
+        "source": "local",
     }
 
 
@@ -521,6 +540,7 @@ def test_a_codegraph_only_scan_is_strict_under_the_writer_lock(
 ) -> None:
     monkeypatch.setenv("WHYGRAPH_CONFIG_JSON", "{}")
     stubs = _patch_crawlers(monkeypatch)
+    monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", "platform")
 
     status, _, _ = _run(capsys, "--codegraph-only")
 
@@ -530,6 +550,7 @@ def test_a_codegraph_only_scan_is_strict_under_the_writer_lock(
         "image": None,
         "strict": True,
         "require_lock_dir": True,
+        "source": "platform",
     }
 
 
@@ -1016,7 +1037,11 @@ def test_codegraph_only_scan_creates_no_whygraph_db(
     assert events[0] == {"type": "start", "phase_total": 1, "phases": ["Code index"]}
     assert events[-1]["type"] == "result" and events[-1]["status"] == "ok"
     assert [c["name"] for c in events[-1]["crawlers"]] == ["codegraph"]
-    assert events[-1]["codegraph"] == {"status": "ok", "files": None}
+    assert events[-1]["codegraph"] == {
+        "status": "ok",
+        "files": None,
+        "index_state": None,
+    }
     # No WhyGraph DB and no scan.log: the run log is stderr.
     assert not (codegraph_only_repo / ".whygraph").exists()
     assert "INFO" in err and "mode=codegraph-only" in err
@@ -1380,6 +1405,11 @@ class _TimedCore:
         self._task = progress.add_task("core", total=None)  # type: ignore[attr-defined]
         type(self).log.append(("core built", time.monotonic()))
 
+    def advance(self, n: int = 1, description: str | None = None) -> None:
+        self._progress.update(  # type: ignore[attr-defined]
+            self._task, advance=n, description=description
+        )
+
     def start(self) -> None:
         type(self).log.append(("core started", time.monotonic()))
         self._progress.update(self._task, total=1, completed=1)  # type: ignore[attr-defined]
@@ -1428,6 +1458,34 @@ def test_the_core_phase_waits_for_a_full_index_build_only(
     assert events[core_tasks[0]]["total"] is None
 
 
+def test_the_core_phase_waits_for_an_unfinished_index(
+    isolated_db: Path,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A stamped index whose recorded state is ``indexing`` is half built."""
+    _patch_crawlers(monkeypatch)
+    log: list[tuple[str, float]] = []
+    monkeypatch.setattr(_TimedCodeGraph, "log", log)
+    monkeypatch.setattr(_TimedCore, "log", log)
+    monkeypatch.setattr(child, "CodeGraphCrawler", _TimedCodeGraph)
+    monkeypatch.setattr(child, "CoreCrawler", _TimedCore)
+    (repo / ".codegraph").mkdir()
+    conn = sqlite3.connect(repo / ".codegraph" / "codegraph.db")
+    conn.execute("CREATE TABLE project_metadata (key TEXT, value TEXT)")
+    conn.execute("INSERT INTO project_metadata VALUES ('index_state', 'indexing')")
+    conn.commit()
+    conn.close()
+    (repo / GUARD_STAMP_RELPATH).write_text(GUARD_VERSION + "\n")
+
+    status, _, _ = _run(capsys, "--skip-analyze", "--no-remote", "--find-core")
+
+    assert status == 0
+    at = dict(log)
+    assert at["core built"] < at["codegraph finished"] <= at["core started"]
+
+
 def test_real_child_scan_finds_core_commits_once(tmp_path: Path) -> None:
     """``--find-core`` runs the phase until a pass completes, then not again."""
     repo = _make_repo(tmp_path / "repo")
@@ -1469,3 +1527,78 @@ def test_real_child_scan_finds_core_commits_once(tmp_path: Path) -> None:
     )
     assert second.returncode == 0, second.stderr
     assert "Core commits" not in _events(second.stdout)[0]["phases"]
+
+
+_FAKE_PROGRESS_CODEGRAPH = """#!{python}
+import os, sqlite3, sys, time
+
+def frame(text):
+    sys.stdout.write("\\r\\x1b[K\\x1b[2m\\u2502\\x1b[0m  " + text + "\\n")
+    sys.stdout.flush()
+    time.sleep(0.3)
+
+if sys.argv[1] == "init":
+    frame("Scanning files \\u2014 3 found")
+    frame("Parsing code  \\u2591\\u2591  0%")
+    frame("Parsing code  \\u2588\\u2591  60%")
+    frame("Parsing code \\u2014 done")
+    frame("Resolving refs  \\u2588\\u2591  40%")
+    frame("Resolving refs \\u2014 done")
+    os.makedirs(".codegraph", exist_ok=True)
+    conn = sqlite3.connect(".codegraph/codegraph.db")
+    conn.execute("CREATE TABLE project_metadata (key TEXT, value TEXT)")
+    conn.execute("INSERT INTO project_metadata VALUES ('index_state', 'complete')")
+    conn.commit()
+    conn.close()
+"""
+
+
+def test_a_full_scan_streams_the_code_index_stages_and_the_core_task_waits(
+    isolated_db: Path,
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Plan 65 test 11: the CodeGraph task rises on one 0-100 scale with stage
+    keys as descriptions (never 100 before the end), and the core task says
+    ``waiting_index`` while it has no total."""
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    exe = bindir / "codegraph"
+    exe.write_text(_FAKE_PROGRESS_CODEGRAPH.format(python=sys.executable))
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("WHYGRAPH_CODEGRAPH_LOCK_DIR", str(tmp_path / "locks"))
+    _patch_crawlers(monkeypatch)
+    monkeypatch.setattr(child, "CodeGraphCrawler", CodeGraphCrawler)
+    monkeypatch.setattr(child, "CoreCrawler", _TimedCore)
+    monkeypatch.setattr(_TimedCore, "log", [])
+
+    status, events, _ = _run(capsys, "--skip-analyze", "--no-remote", "--find-core")
+
+    assert status == 0
+    cg = [e for e in events if e.get("type") == "task" and e["name"] == "codegraph"]
+    assert (cg[0]["completed"], cg[0]["total"]) == (0, None)
+    assert cg[1]["description"] == "codegraph init -i"
+    staged = [e for e in cg if e["total"] == 100]
+    assert {e["description"] for e in staged} >= {"scanning", "parsing", "resolving"}
+    assert {e["description"] for e in staged[:-1]} <= {
+        "scanning",
+        "parsing",
+        "resolving",
+    }
+    completed = [e["completed"] for e in staged]
+    assert completed == sorted(completed)
+    assert 5 <= max(completed[:-1]) < 100  # parsing and resolving were seen
+    # The end of the step is marked on its own task, before the scan ends.
+    assert (cg[-1]["completed"], cg[-1]["total"]) == (100, 100)
+    assert cg[-1]["description"] == "done"
+    # Core: announced with no total, then "waiting_index", before the index is done.
+    core_events = [(i, e) for i, e in enumerate(events) if e.get("name") == "core"]
+    assert core_events[0][1]["total"] is None
+    waiting = next(i for i, e in core_events if e["description"] == "waiting_index")
+    assert events[waiting]["total"] is None
+    assert waiting < events.index(cg[-1])
+    assert events[-1]["codegraph"]["status"] == "ok"
+    assert (repo / ".codegraph" / "codegraph.db").is_file()

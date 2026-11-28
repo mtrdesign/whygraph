@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from typing import Any
 from types import SimpleNamespace
 
 import anyio
@@ -290,6 +291,18 @@ def test_last_scan_stats_exposes_a_valid_branch_block(
         assert by_slug[slug]["last_scan_stats"]["branch"] is None, slug
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("no_token", "no_token"), (None, None), ("other", None), (1, None)],
+)
+def test_last_scan_stats_github_passes_only_no_token(value: Any, expected: Any) -> None:
+    from whygraph.portal.routes import _last_scan_stats
+
+    summary = {"coverage": {"commits": 1}, "github": value}
+    assert _last_scan_stats(json.dumps(summary))["github"] == expected
+    assert _last_scan_stats(json.dumps({"coverage": {"commits": 1}}))["github"] is None
+
+
 def test_last_scan_stats_from_the_newest_snapshot(
     ready: TestClient, env: SimpleNamespace
 ) -> None:
@@ -322,6 +335,7 @@ def test_last_scan_stats_from_the_newest_snapshot(
         "rationale_cards": 7,
         "as_of": "2026-10-02T00:00:00+00:00",
         "branch": None,
+        "github": None,
     }
     assert by_slug["demo"]["last_scan_stats"] == expected
     assert by_slug["other"]["last_scan_stats"] is None

@@ -810,6 +810,21 @@ def initialized_repo(client: TestClient, env: SimpleNamespace, name: str) -> Pat
 # ---------------------------------------------------------------------------
 
 
+def test_state_file_sharing_comes_from_start_up(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from whygraph.core import mounts
+
+    client.app.state.portal.file_sharing = "fuse.grpcfuse"
+
+    def boom(*a: object, **k: object) -> str:
+        raise AssertionError("the state route must not probe the mount table")
+
+    monkeypatch.setattr(mounts, "mount_fstype", boom)
+    for _ in range(2):
+        assert client.get("/api/portal/state").json()["file_sharing"] == "fuse.grpcfuse"
+
+
 def test_setup_flow(client: TestClient, env: SimpleNamespace) -> None:
     state = client.get("/api/portal/state").json()
     # Checks are off in tests: the block is null until the loop ticks, then
@@ -829,6 +844,8 @@ def test_setup_flow(client: TestClient, env: SimpleNamespace) -> None:
         "usage": None,
         # The machine name the platform link page prefills (M2e section 4.8)
         "hostname": default_client_name(),
+        # The first shared folder's filesystem, probed once at start-up
+        "file_sharing": None,
         # Counts only: no `codegraph` on the test PATH
         "codegraph": {"available": False, "live": 0},
     }
@@ -955,6 +972,27 @@ def test_a_failing_portal_migration_serves_a_degraded_app(
             client.post("/api/portal/setup", json={"display_name": "x"}).status_code
             == 503
         )
+
+
+def test_a_slow_repo_path_check_does_not_block_the_event_loop(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan 65 step 7: ``require_initialized`` checks the repo off the loop."""
+    from whygraph.portal import deps
+
+    with portal_client() as client:
+        client.post("/api/portal/setup", json={"display_name": "Tess"})
+        initialized_repo(client, env, "demo")
+        monkeypatch.setattr(deps, "checked_db_paths", lambda project: time.sleep(2))
+        slow = threading.Thread(
+            target=lambda: client.get("/api/projects/demo/overview"), daemon=True
+        )
+        slow.start()
+        time.sleep(0.3)
+        started = time.monotonic()
+        assert client.get("/api/portal/state").status_code == 200
+        assert time.monotonic() - started < 1.0
+        slow.join(10)
 
 
 def test_the_instance_lock_keeps_a_second_portal_off_the_database(

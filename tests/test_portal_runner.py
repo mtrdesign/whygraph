@@ -395,6 +395,107 @@ def test_trigger_precedence() -> None:
     assert merge_trigger("forge", "forge") == "forge"
 
 
+@pytest.mark.parametrize(
+    ("trigger", "analyze", "source", "scope", "flags"),
+    [
+        ("hook", False, "local", None, ["--skip-analyze", "--no-remote"]),
+        ("poll", False, "local", None, ["--skip-analyze", "--no-remote"]),
+        (
+            "initial",
+            False,
+            "local",
+            None,
+            ["--skip-analyze", "--find-core", "--no-remote"],
+        ),
+        ("manual", True, "local", None, ["--no-remote"]),
+        ("describe", True, "local", "core", ["--describe-core", "--no-remote"]),
+        (
+            "describe",
+            True,
+            "local",
+            "core_commits",
+            ["--describe-core", "--skip-file-slices", "--no-remote"],
+        ),
+        ("forge", False, "local", None, ["--github-only"]),
+        ("manual", True, "platform", None, ["--codegraph-only"]),
+    ],
+)
+def test_scan_flags_without_a_github_token(
+    trigger: str, analyze: bool, source: str, scope: str | None, flags: list[str]
+) -> None:
+    assert scan_flags(trigger, analyze, source, scope, github_token=False) == flags
+    argv = scan_argv(
+        trigger,
+        analyze,
+        {"WHYGRAPH_SCAN_CMD": "scanner"},
+        source=source,
+        scope=scope,
+        github_token=False,
+    )
+    assert argv == ["scanner", *flags]
+    # The default is the unchanged list.
+    assert scan_flags(trigger, analyze, source, scope) == scan_flags(
+        trigger, analyze, source, scope, github_token=True
+    )
+
+
+def _github_origin(root: Path, url: str) -> None:
+    _git(root, "remote", "add", "origin", url)
+
+
+def _set_forge(portal: TestClient, forge: str, token: str | None = None) -> None:
+    body: dict[str, Any] = {"config": {"scan": {"forge": forge}}}
+    if token:
+        body["secrets"] = {"github_token": token}
+    response = portal.put("/api/projects/demo/config", json=body)
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(
+    ("origin", "forge", "token", "expected"),
+    [
+        ("https://github.com/acme/demo.git", "auto", None, True),
+        ("https://github.com/acme/demo.git", "auto", "ghp_project0123456789", False),
+        ("https://github.com/acme/demo.git", "off", None, False),
+        ("https://gitlab.com/acme/demo.git", "auto", None, False),
+    ],
+)
+def test_a_local_scan_without_a_token_skips_github(
+    portal: TestClient,
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    origin: str,
+    forge: str,
+    token: str | None,
+    expected: bool,
+) -> None:
+    root = local_project(portal, env, "demo")
+    _github_origin(root, origin)
+    _set_forge(portal, forge, token)
+    first_scan(portal, "demo")
+    run = wait_run(portal, "demo", scan(portal, "demo", trigger="manual"))
+    flags = runner_flags(scanner.calls()[-1])
+    assert ("--no-remote" in flags) is expected
+    assert run["summary"].get("github") == ("no_token" if expected else None)
+
+
+def test_the_github_summary_key_cannot_come_from_the_child(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    scanner.configure(result_extra=json.dumps({"github": "no_token"}))
+    run = wait_run(portal, "demo", scan(portal, "demo", trigger="hook"))
+    assert "github" not in run["summary"]
+    assert "github" in runner_mod.PORTAL_SUMMARY_KEYS
+
+
+def test_a_github_source_project_is_never_a_no_token_job() -> None:
+    # The computation is gated on source == "local"; a clone's own token path
+    # is unchanged, so the default job has no flag.
+    assert _Job(spec=_forge(1)).github_no_token is False
+
+
 def test_child_env_allowlist_and_injected_secrets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -440,6 +541,7 @@ def test_child_env_allowlist_and_injected_secrets(
     # The CodeGraph writer-lock directory, in both modes; never the watcher switch.
     lock_dir = str(tmp_path / "data" / "locks" / "codegraph")
     assert env["WHYGRAPH_CODEGRAPH_LOCK_DIR"] == lock_dir
+    assert env["WHYGRAPH_SCAN_SOURCE"] == "local"  # scratch builds (plan 65)
     assert "CODEGRAPH_NO_WATCH" not in env and "CODEGRAPH_NO_DAEMON" not in env
 
     # A GitHub (production) project: no personal access token at all - not
@@ -463,6 +565,7 @@ def test_child_env_allowlist_and_injected_secrets(
     )
     assert "WHYGRAPH_GITHUB_URL" not in no_url
     assert no_url["WHYGRAPH_CODEGRAPH_LOCK_DIR"] == lock_dir
+    assert no_url["WHYGRAPH_SCAN_SOURCE"] == "github"
     # Production: the token file's path, never a token value.
     token_file = tmp_path / "runs" / "7.token"
     with_file, secrets = child_env(
@@ -3837,3 +3940,146 @@ def test_run_routes_answer_for_an_uninitialized_project(
     assert refused.json()["code"] == "not_initialized"
     assert not (root / ".whygraph" / "whygraph.db").exists()
     assert not history_db("fresh").exists()
+
+
+# ---------------------------------------------------------------------------
+# Discard an unfinished code index after a cancelled run (plan 65 section 4.7)
+# ---------------------------------------------------------------------------
+
+
+def _mark_index(root: Path, state: str) -> Path:
+    import sqlite3
+
+    db = root / ".codegraph" / "codegraph.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS project_metadata (key TEXT PRIMARY KEY, value TEXT)"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO project_metadata VALUES ('index_state', ?)", (state,)
+    )
+    conn.commit()
+    conn.close()
+    return db
+
+
+def _cancelled_run(portal: TestClient, scanner: SimpleNamespace) -> None:
+    scanner.hold.touch()
+    running = scan(portal, "demo", trigger="hook")
+    wait_for(lambda: len(scanner.calls()) == 2)
+    assert cancel(portal, "demo", running).status_code == 202
+    assert wait_run(portal, "demo", running)["status"] == "cancelled"
+    scanner.hold.unlink()
+
+
+def test_a_cancelled_run_discards_an_unfinished_index(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "indexing")
+    _cancelled_run(portal, scanner)
+    assert not db.exists()
+
+
+def test_a_cancelled_run_keeps_a_complete_index(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "complete")
+    _cancelled_run(portal, scanner)
+    assert db.is_file()
+
+
+def test_an_ok_run_does_not_discard(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "indexing")
+    assert (
+        wait_run(portal, "demo", scan(portal, "demo", trigger="hook"))["status"] == "ok"
+    )
+    assert db.is_file()
+
+
+def test_the_discard_skips_when_the_writer_lock_is_held(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    from whygraph.services.codegraph import writer_lock
+
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "indexing")
+    with writer_lock(root, wait=0) as held:
+        assert held
+        _cancelled_run(portal, scanner)
+    assert db.is_file()
+
+
+def test_the_discard_waits_for_a_live_codegraph_lock(
+    portal: TestClient,
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner_mod, "CODEGRAPH_LOCK_WAIT_SEC", 0.3)
+    root = local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    db = _mark_index(root, "indexing")
+    lock = root / ".codegraph" / "codegraph.lock"
+    lock.write_text(str(os.getpid()))  # alive: the wait times out, nothing removed
+    _cancelled_run(portal, scanner)
+    assert db.is_file()
+    lock.write_text("2147483646")  # not alive: proceeds
+    _cancelled_run(portal, scanner)
+    assert not db.exists()
+
+
+def test_the_lock_file_wait(tmp_path: Path) -> None:
+    from whygraph.portal.runner import _codegraph_lock_released
+
+    (tmp_path / ".codegraph").mkdir()
+    assert _codegraph_lock_released(tmp_path, 0.2) is True  # absent
+    lock = tmp_path / ".codegraph" / "codegraph.lock"
+    lock.write_text("2147483646")
+    assert _codegraph_lock_released(tmp_path, 0.2) is True  # dead PID
+    lock.write_text(str(os.getpid()))
+    assert _codegraph_lock_released(tmp_path, 0.3) is False  # live PID
+    lock.write_text("garbage")
+    assert _codegraph_lock_released(tmp_path, 0.3) is False  # unparseable: wait
+
+
+def test_stream_reads_frames_off_the_event_loop(
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    portal: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plan 65 step 7: ``_stream`` reads the run file in a worker thread."""
+    import asyncio
+
+    import whygraph.portal.runner as runner_mod
+
+    on_loop: list[bool] = []
+    real = runner_mod._read_frames
+
+    def spy(path: Path, pos: int):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(path, pos)
+
+    monkeypatch.setattr(runner_mod, "_read_frames", spy)
+    root = make_repo(env.shared, "demo")
+    seed_codegraph(root)
+    portal.post("/api/projects", json={"source": "local", "path": str(root)})
+    init = portal.post("/api/projects/demo/init", json={"agents": []}).json()
+    run_id = init["initial_run_id"]
+    with portal.stream("GET", f"/api/projects/demo/scans/{run_id}/events") as r:
+        for _ in r.iter_text():
+            pass
+    assert on_loop and not any(on_loop)

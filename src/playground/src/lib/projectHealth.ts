@@ -68,6 +68,7 @@ export type HealthActionKind =
   | "finish_setup"
   | "usage"
   | "add_key"
+  | "add_github_token"
   | "retry_scan"
   | "rescan"
   | "describe"
@@ -93,6 +94,7 @@ export type HealthId =
   | "setup"
   | "budget"
   | "missing_key"
+  | "github_token"
   | "failed"
   | "behind"
   | "checkout_branch"
@@ -315,6 +317,18 @@ export function projectHealth(
     });
   }
 
+  // 8b. The last scan skipped pull requests and issues for want of a GitHub token
+  // (local, non-linked projects only; the panel decides link or "Ask a project admin").
+  if (usable && !linked && p.source === "local" && p.last_scan_stats?.github === "no_token") {
+    items.push({
+      id: "github_token",
+      tone: "info",
+      title: "Pull requests and issues were skipped - no GitHub token",
+      detail: "The last scan read git history only. Add a GitHub token and rescan to bring in pull requests and issues.",
+      actions: [{ kind: "add_github_token", label: "Add a GitHub token" }],
+    });
+  }
+
   // 9. The last scan failed (or was interrupted).
   const failedStatus = p.last_scan_status === "failed" || p.last_scan_status === "interrupted";
   if (usable && !scanning && (failedStatus || lastFailure)) {
@@ -354,7 +368,8 @@ export function projectHealth(
         actions: [],
       });
     }
-    if ((codegraph.last_sync && codegraph.last_sync.result !== "ok") || codegraph.last_index_failure) {
+    const unfinished = codegraph.index.state === "indexing" || codegraph.index.state === "failed";
+    if ((codegraph.last_sync && codegraph.last_sync.result !== "ok") || codegraph.last_index_failure || unfinished) {
       const actions: HealthAction[] = [];
       if (mayScan) actions.push({ kind: "rescan", label: "Rescan" });
       actions.push(log);
@@ -362,7 +377,9 @@ export function projectHealth(
         id: "codegraph_index",
         tone: "warn",
         title: "The code index could not be refreshed",
-        detail: codegraph.last_index_failure?.message,
+        detail:
+          codegraph.last_index_failure?.message ??
+          (unfinished ? "The index did not finish building. The next scan rebuilds it." : undefined),
         actions,
       });
     }

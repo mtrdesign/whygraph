@@ -39,6 +39,12 @@ Linked checkouts can now propose project notes to their platform and read the te
   Hook scans never fetch from GitHub.
 - **VirtioFS tip.** The Projects page suggests VirtioFS when Docker Desktop shares files through gRPC
   FUSE, which makes scans faster. Dismiss it once per browser.
+- **Squash-merge recovery on local projects.** A local project with a private GitHub repository now
+  recovers the original commits of squash-merged pull requests, using the project's GitHub token. Before,
+  the fetch failed without a word, so a local project showed fewer commits than the same repository on a
+  platform. A failed recovery now shows a warning with git's reason on the scan page, on local portals
+  and platforms alike. Run a **Full rescan** to recover the commits, then import from the platform again
+  to bring their descriptions.
 
 ## Upgrading
 

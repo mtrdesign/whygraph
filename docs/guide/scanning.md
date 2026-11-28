@@ -79,6 +79,10 @@ actually run this time, so a Quick rescan shows "Phase 1 of 3" through "Phase 3 
    without polluting area history. Needs the network, so it is skipped in a Quick rescan.
    A pull request whose branch ref is gone from GitHub is set aside and not retried until it changes
    on GitHub; the others are still recovered.
+   The fetch uses the project's GitHub token. On a local project the token is offered to GitHub over
+   `https` only, after any credential helper of your own, and an `ssh` remote uses your own SSH setup.
+   When the fetch fails, the scan still succeeds and the scan page shows a warning with git's reason;
+   the next scan tries again.
 3. **Author identity** - resolves commit addresses into one row per human. Local-only, no network and
    no token, so it runs on every scan including the offline git-hook path.
 4. **Plans** - indexes the [committed plans](planning.md#sharing-plans) under `[plans].dir` (default

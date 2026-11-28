@@ -465,6 +465,9 @@ export interface PortalState {
   user?: PortalUser | null;
   port?: number;
   shared_folders?: string[];
+  // Local mode: the filesystem type of the first shared folder (`fuse.grpcfuse`,
+  // `virtiofs`, ...), probed once at start-up; null off Linux or without a folder.
+  file_sharing?: string | null;
   // `null` only when the package metadata is missing.
   version?: string | null;
   // What the portal did when it started on a new port (computed once at start).
@@ -620,6 +623,8 @@ export interface LastScanStats {
   described_pct: number;
   rationale_cards: number;
   as_of: string;
+  /** `"no_token"` when that scan skipped pull requests and issues for want of a GitHub token. */
+  github?: "no_token" | null;
   /** The checkout's branch status at that scan (plan 64); `null` when the scan did not record one. */
   branch?: { current: string | null; default: string | null; ahead: number | null; behind: number | null } | null;
 }
@@ -1007,6 +1012,15 @@ export type ScanRunStatus =
   | "interrupted"
   | "cancelled";
 
+/** The `codegraph` block of a run's `result` event and `summary` (`scan/child.py`). */
+export interface ScanCodegraphSummary {
+  status: "ok" | "failed" | "skipped";
+  error?: string;
+  files?: number | null;
+  /** The index's recorded state after the step: `complete`, `partial`, `indexing`, `failed`, or null. */
+  index_state?: string | null;
+}
+
 /** The fields of a run's `summary` the UI reads (the backend may add more). */
 export interface ScanRunSummary {
   status?: string;
@@ -1028,6 +1042,10 @@ export interface ScanRunSummary {
   coverage?: { commits: number; described: number; described_pct: number; rationale_cards: number };
   /** Stored only for a Describe core run (`"core_commits"` without the file slices); absent means all. */
   describe_scope?: "core" | "core_commits";
+  /** The CodeGraph step's outcome. */
+  codegraph?: ScanCodegraphSummary;
+  /** `"no_token"` when the run skipped pull requests and issues for want of a GitHub token. */
+  github?: "no_token" | null;
   /** A production GitHub project: whether the sync cloned the repository. */
   cloned?: boolean;
   /** Whether a sync went on to scan. */
@@ -1135,6 +1153,7 @@ export type ScanEvent =
       status: "ok" | "failed";
       elapsed_sec?: number;
       crawlers?: { name: string; status: string; summary?: string; error?: string }[];
+      codegraph?: ScanCodegraphSummary;
       [k: string]: unknown;
     }
   | {
@@ -2602,7 +2621,7 @@ export interface CodegraphOverview {
   sync_failures_10m: number;
   sync_paused_until: string | null;
   guard: { ok: boolean; paths: string[]; checked_at: string } | null;
-  index: { present: boolean; files: number | null };
+  index: { present: boolean; files: number | null; state?: string | null };
   withheld_tools: string[];
   last_index_failure: { run_id: number; at: string; message: string } | null;
   since_start: {

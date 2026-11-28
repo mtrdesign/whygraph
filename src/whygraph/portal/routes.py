@@ -1377,6 +1377,9 @@ def get_state(request: Request) -> dict:
     if state.mode == "local":
         # The machine name the link page prefills (M2e section 4.8).
         body["hostname"] = default_client_name()
+        # Filesystem type of the first shared folder, probed once at start-up
+        # (plan 65 section 4.6); the route never touches the share.
+        body["file_sharing"] = state.file_sharing
         # Counts only (the route is public): is CodeGraph hosted and running.
         host = state.codegraph_host
         body["codegraph"] = {

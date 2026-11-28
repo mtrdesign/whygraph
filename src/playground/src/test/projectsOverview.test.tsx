@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
@@ -353,6 +353,38 @@ function cg(over: Partial<CodegraphOverview> = {}): CodegraphOverview {
     ...over,
   };
 }
+
+describe("projectHealth GitHub token and unfinished index (plan 65)", () => {
+  const noToken = { commits: 1, described_pct: 0, rationale_cards: 0, as_of: OLD, github: "no_token" as const };
+
+  it("a local project whose last scan skipped GitHub gets an info item with the add_github_token action", () => {
+    const h = projectHealth(details({ last_scan_stats: noToken }));
+    const item = h.items.find((i) => i.id === "github_token");
+    expect(item).toMatchObject({ tone: "info", title: "Pull requests and issues were skipped - no GitHub token" });
+    expect(item?.title).not.toContain("`");
+    expect(item?.actions.map((a) => a.kind)).toEqual(["add_github_token"]);
+    expect(h.status.key).toBe("ready");
+  });
+
+  it("is absent with a token, in production, and for a linked project", () => {
+    expect(projectHealth(details({ last_scan_stats: { ...noToken, github: null } })).items).toEqual([]);
+    expect(projectHealth(details()).items).toEqual([]);
+    expect(projectHealth(details({ source: "github", last_scan_stats: noToken })).items.map((i) => i.id)).not.toContain("github_token");
+    expect(projectHealth(details({ source: "platform", last_scan_stats: noToken })).items.map((i) => i.id)).not.toContain("github_token");
+  });
+
+  it.each(["indexing", "failed"])("raises codegraph_index when the index state is %s", (state) => {
+    const h = projectHealth(details(), { codegraph: cg({ index: { present: true, files: 3, state } }) });
+    expect(h.items.map((i) => i.id)).toEqual(["codegraph_index"]);
+    expect(h.items[0].actions.map((a) => a.kind)).toEqual(["rescan", "codegraph_log"]);
+  });
+
+  it("does not raise it for a complete or partial index", () => {
+    for (const state of ["complete", "partial", null]) {
+      expect(projectHealth(details(), { codegraph: cg({ index: { present: true, files: 3, state } }) }).items).toEqual([]);
+    }
+  });
+});
 
 describe("projectHealth codegraph items", () => {
   const ids = (codegraph: CodegraphOverview | null) =>
@@ -934,6 +966,23 @@ describe("Overview", () => {
       expect(await within(agents).findByTestId("connect-agent")).toBeInTheDocument();
       expect(fake.log.some((c) => c.path.endsWith("/connections/mine"))).toBe(false);
     });
+  });
+
+  it("the GitHub token item links to Settings for an admin and says to ask one otherwise", async () => {
+    const stats = { commits: 1, described_pct: 0, rationale_cards: 0, as_of: OLD, github: "no_token" as const };
+    fake.details.alpha = details({ last_scan_stats: stats });
+    mount("/p/alpha");
+    const item = await screen.findByTestId("health-github_token");
+    expect(within(item).getByRole("link", { name: "Add a GitHub token" })).toHaveAttribute(
+      "href",
+      "/p/alpha/settings?section=github",
+    );
+    cleanup();
+    fake.details.alpha = details({ last_scan_stats: stats, permissions: CONTRIBUTOR });
+    mount("/p/alpha");
+    const asked = await screen.findByTestId("health-github_token");
+    expect(within(asked).queryByRole("link")).toBeNull();
+    expect(asked).toHaveTextContent("Ask a project admin");
   });
 
   it("a failed last scan offers Retry and Open log from the Overview route's last_failure", async () => {

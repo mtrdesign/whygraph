@@ -259,6 +259,56 @@ describe("Scan run (screen 7)", () => {
     expect(calls("GET", "/api/projects/alpha/scans/6/log")).toHaveLength(0);
   });
 
+  it("the CodeGraph row shows its stage and percent, then the truthful outcome", async () => {
+    handlers["GET /api/projects/alpha/scans/6/events"] = () =>
+      sse([
+        frame(1, { type: "start", phase_total: 1, phases: ["Structural crawl"] }),
+        frame(2, { type: "phase", phase: 1, title: "Structural crawl" }),
+        frame(3, { type: "task", name: "codegraph", completed: 62, total: 100, description: "resolving" }),
+      ]);
+    mount("/p/alpha/scans/6");
+    const stage = await screen.findByTestId("codegraph-stage");
+    expect(stage).toHaveTextContent("Linking references");
+    expect(stage).toHaveTextContent("62%");
+    expect(screen.queryByText(/of 100/)).toBeNull();
+  });
+
+  it("a finished index that did not finish says so, and a no-token run shows the GitHub skip note", async () => {
+    handlers["GET /api/projects/alpha/scans"] = () => ({ runs: [run(6)] });
+    handlers["GET /api/projects/alpha/scans/6/events"] = () =>
+      sse([
+        frame(1, { type: "start", phase_total: 1, phases: ["Structural crawl"] }),
+        frame(2, { type: "phase", phase: 1, title: "Structural crawl" }),
+        frame(3, {
+          type: "result",
+          status: "ok",
+          crawlers: [
+            { name: "git", status: "ok", summary: "240 commits" },
+            { name: "codegraph", status: "ok" },
+          ],
+          codegraph: { status: "failed", error: "killed", index_state: "indexing" },
+        }),
+        endFrame(4, "ok", { elapsed_sec: 5, github: "no_token" }),
+      ]);
+    mount("/p/alpha/scans/6");
+    expect(await screen.findByTestId("codegraph-text")).toHaveTextContent(
+      "The code index did not finish. The next scan rebuilds it.",
+    );
+    expect(screen.getByTestId("github-skipped")).toHaveTextContent("Pull requests and issues skipped - no GitHub token");
+  });
+
+  it("Core commits says it waits for the code index", async () => {
+    handlers["GET /api/projects/alpha/scans/6/events"] = () =>
+      sse([
+        frame(1, { type: "start", phase_total: 2, phases: ["Structural crawl", "Core commits"] }),
+        frame(2, { type: "phase", phase: 1, title: "Structural crawl" }),
+        frame(3, { type: "phase", phase: 2, title: "Core commits" }),
+        frame(4, { type: "task", name: "core", completed: 0, total: null, description: "waiting_index" }),
+      ]);
+    mount("/p/alpha/scans/6");
+    expect(await screen.findByTestId("core-waiting")).toHaveTextContent("Waiting for the code index");
+  });
+
   it("a failed run shows the error and opens the log excerpt", async () => {
     handlers["GET /api/projects/alpha/scans"] = () => ({
       runs: [run(6, { status: "failed", summary: { error: "codegraph crashed", exit_code: 1 } })],

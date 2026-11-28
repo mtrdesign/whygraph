@@ -1,5 +1,5 @@
 import { formatNumber } from "./format";
-import type { ScanRunState, TaskState } from "./scanRun";
+import { codegraphOutcome, type ScanRunState, type TaskState } from "./scanRun";
 
 // One progress bar for a scan run (M2f-3 plan section 4.9, IMP-5): a weighted
 // overall percentage, one status line and a compact checklist, folded from the
@@ -62,6 +62,31 @@ const PHASE_STATUS: Record<string, string> = {
   "Core commits": "Finding core commits",
   "LLM descriptions": "Describing commits",
 };
+
+/** The stages of a full code-index build, by the key the crawler puts in the task's description. */
+const CODEGRAPH_STAGE: Record<string, string> = {
+  scanning: "Listing files",
+  parsing: "Reading code",
+  resolving: "Linking references",
+  copying: "Saving the index",
+  syncing: "Checking your changes",
+};
+
+/**
+ * The CodeGraph task's stage label and rising percent (0-99) while a full build
+ * reports them; `null` for an unknown stage key (the row shows its plain spinner, SCN-5)
+ * or before the task has a scale.
+ */
+export function codegraphStage(task: TaskState | null): { label: string; percent: number } | null {
+  if (!task || task.total !== 100) return null;
+  const label = CODEGRAPH_STAGE[task.description];
+  if (!label) return null;
+  return { label, percent: Math.max(0, Math.min(99, Math.round(task.completed))) };
+}
+
+/** Whether the core task is waiting for the code index (its description, set by the scan child). */
+export const isWaitingForIndex = (task: TaskState | null | undefined) =>
+  !!task && task.description === "waiting_index" && task.total === null;
 
 /** What a task is doing and what it counts, for the status line. */
 const TASK_STATUS: Record<string, { verb: string; unit?: string }> = {
@@ -216,7 +241,7 @@ function statusLine(state: ScanRunState, fullName: string | undefined): string {
     // The core task has no total until it has chosen its files; before that it
     // may be waiting for a first CodeGraph build (plan 49 section 5.3 step 0).
     if (active.name === "core" && active.total === null) {
-      return codegraphRunning(state) ? "Waiting for the code index" : "Choosing core files";
+      return isWaitingForIndex(active) || codegraphRunning(state) ? "Waiting for the code index" : "Choosing core files";
     }
     const what = TASK_STATUS[active.name] ?? { verb: crawlerLabel(active.name) };
     return active.total ? `${what.verb} - ${countText(active.completed, active.total, what.unit)}` : what.verb;
@@ -247,7 +272,7 @@ function checklist(state: ScanRunState): ProgressStep[] {
     });
   }
 
-  const { scan, hasCodegraph, codegraphTask, codegraphResult } = shape(state);
+  const { scan, hasCodegraph, codegraphTask } = shape(state);
   for (const p of scan) {
     const names = PHASE_TASKS[p.title] ?? [];
     const crawlerFailed = crawlers.some((c) => names.includes(c.name) && c.status === "failed");
@@ -267,10 +292,12 @@ function checklist(state: ScanRunState): ProgressStep[] {
 
   if (hasCodegraph) {
     const t = codegraphTask;
+    const outcome = codegraphOutcome(state);
     const finishedTask = !!t && t.total !== null && t.total > 0 && t.completed >= t.total;
     let s: ProgressStep["state"];
-    if (codegraphResult?.status === "failed") s = "failed";
-    else if (finishedTask || codegraphResult?.status === "ok" || state.finished === "ok") s = "done";
+    if (outcome === "failed" || outcome === "incomplete") s = "failed";
+    else if (outcome === "ok" || outcome === "partial") s = "done";
+    else if (finishedTask || state.finished === "ok") s = "done";
     else if (failedRun) s = t ? "failed" : "skipped";
     else s = t ? "running" : "pending";
     steps.push({ label: "Code index", state: s });

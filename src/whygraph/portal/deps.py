@@ -418,6 +418,9 @@ class PortalState:
         Why the portal DB is unusable, when it is (degraded mode).
     shared_folders : tuple[Path, ...]
         Validated shared folders.
+    file_sharing : str or None
+        Filesystem type of the first shared folder, probed once at start-up
+        (``None`` off Linux or without a folder).
     contexts : ContextCache
         Built project contexts; invalidate on every config / secret write.
     depth_profiles : DepthProfiles
@@ -622,6 +625,7 @@ class PortalState:
         # Platform configuration (plan 59 section 4.13); loaded by `_startup`.
         self.instance_settings = InstanceSettings()
         self.shared_folders: tuple[Path, ...] = ()
+        self.file_sharing: str | None = None
         # Read lazily: `platform_transport` is set below, and tests replace
         # it after start-up.
         self.contexts = ContextCache(transport=lambda: self.platform_transport)

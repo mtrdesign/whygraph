@@ -141,7 +141,12 @@ function Tiles({ project, production }: { project: ProjectDetails; production: b
   }
   // Locally, a GitHub remote with no PRs or issues usually means no token was given.
   const githubRemote = /github\.com[/:]/i.test(project.remote_url ?? "");
-  const noForgeData = !production && githubRemote ? "No GitHub data: add a GitHub token" : "None yet";
+  const skipped = !production && project.last_scan_stats?.github === "no_token";
+  const noForgeData = skipped
+    ? "Skipped: no GitHub token"
+    : !production && githubRemote
+      ? "No GitHub data: add a GitHub token"
+      : "None yet";
   const zero = (n: number, why = "None yet") => (n === 0 ? why : undefined);
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" data-testid="stats">

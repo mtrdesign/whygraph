@@ -810,6 +810,21 @@ def initialized_repo(client: TestClient, env: SimpleNamespace, name: str) -> Pat
 # ---------------------------------------------------------------------------
 
 
+def test_state_file_sharing_comes_from_start_up(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from whygraph.core import mounts
+
+    client.app.state.portal.file_sharing = "fuse.grpcfuse"
+
+    def boom(*a: object, **k: object) -> str:
+        raise AssertionError("the state route must not probe the mount table")
+
+    monkeypatch.setattr(mounts, "mount_fstype", boom)
+    for _ in range(2):
+        assert client.get("/api/portal/state").json()["file_sharing"] == "fuse.grpcfuse"
+
+
 def test_setup_flow(client: TestClient, env: SimpleNamespace) -> None:
     state = client.get("/api/portal/state").json()
     # Checks are off in tests: the block is null until the loop ticks, then
@@ -829,6 +844,8 @@ def test_setup_flow(client: TestClient, env: SimpleNamespace) -> None:
         "usage": None,
         # The machine name the platform link page prefills (M2e section 4.8)
         "hostname": default_client_name(),
+        # The first shared folder's filesystem, probed once at start-up
+        "file_sharing": None,
         # Counts only: no `codegraph` on the test PATH
         "codegraph": {"available": False, "live": 0},
     }

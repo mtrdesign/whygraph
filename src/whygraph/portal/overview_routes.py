@@ -39,6 +39,7 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from whygraph.core.safe_paths import UnsafePathError, check_inside
+from whygraph.services.codegraph import index_state
 
 from . import connections
 from .authz import Action, project_allowed
@@ -274,7 +275,11 @@ def _codegraph(
     return {
         **block,
         "enabled": bool(project.ctx.config.scan_serve_codegraph),
-        "index": {"present": files is not None, "files": files},
+        "index": {
+            "present": files is not None,
+            "files": files,
+            "state": index_state(project.root),
+        },
         "last_index_failure": _last_index_failure(db, project.id),
     }
 

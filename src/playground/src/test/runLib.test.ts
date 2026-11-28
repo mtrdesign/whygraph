@@ -19,8 +19,8 @@ import {
   runTitle,
   syncOutcome,
 } from "../lib/scanFormat";
-import { PHASE_TASKS, crawlerLabel, phaseLabel, progressModel, rawPercent } from "../lib/scanProgress";
-import { codegraphText, initialScanRunState, phaseRows, reduceScanRun, type ScanRunState } from "../lib/scanRun";
+import { PHASE_TASKS, codegraphStage, crawlerLabel, phaseLabel, progressModel, rawPercent } from "../lib/scanProgress";
+import { codegraphOutcome, codegraphText, initialScanRunState, phaseRows, reduceScanRun, type ScanRunState } from "../lib/scanRun";
 
 const fold = (events: Parameters<typeof reduceScanRun>[1][]): ScanRunState =>
   events.reduce(reduceScanRun, initialScanRunState);
@@ -144,13 +144,49 @@ describe("phaseRows", () => {
   });
 
   it("words the CodeGraph row as a sentence, never the crawler's raw text (SCN-5)", () => {
-    const task = { name: "codegraph", completed: 0, total: null, description: "indexing" };
-    expect(codegraphText({ task, result: null }, null)).toBe("Refreshing the code index alongside the other phases.");
-    expect(codegraphText({ task, result: { status: "ok" } }, "ok")).toBe(
-      "The code index was refreshed alongside the other phases.",
-    );
-    expect(codegraphText({ task, result: { status: "failed" } }, "failed")).toContain("did not update");
-    expect(codegraphText({ task, result: null }, "cancelled")).toBe("Stopped with the run.");
+    expect(codegraphText("running")).toBe("Refreshing the code index alongside the other phases.");
+    expect(codegraphText("ok")).toBe("The code index was refreshed alongside the other phases.");
+    expect(codegraphText("partial")).toBe("The code index is missing some files. Rescan to retry.");
+    expect(codegraphText("incomplete")).toBe("The code index did not finish. The next scan rebuilds it.");
+    expect(codegraphText("failed")).toBe("The code index did not finish. The next scan rebuilds it.");
+    expect(codegraphText("cancelled")).toBe("Stopped with the run.");
+    expect(codegraphText("skipped")).toBe("The code index was not refreshed.");
+  });
+
+  it("reads the CodeGraph outcome from the result block, never from the bar", () => {
+    const start = ev({ type: "start", phase_total: 1, phases: ["Structural crawl"] });
+    const result = (codegraph: object | undefined, crawlerStatus = "ok") =>
+      ev({ type: "result", status: "ok", crawlers: [{ name: "codegraph", status: crawlerStatus }], ...(codegraph ? { codegraph } : {}) });
+    const outcome = (...events: ReturnType<typeof ev>[]) => codegraphOutcome(fold([start, ...events]));
+    expect(outcome()).toBe("running");
+    expect(outcome(result({ status: "ok", index_state: "complete" }))).toBe("ok");
+    expect(outcome(result({ status: "ok", index_state: "partial" }))).toBe("partial");
+    // A warning-only failure still ends the crawler as ok; the block says what happened.
+    expect(outcome(result({ status: "failed", error: "x", index_state: "indexing" }))).toBe("incomplete");
+    expect(outcome(result({ status: "ok", index_state: "failed" }))).toBe("incomplete");
+    expect(outcome(result({ status: "failed", error: "x", index_state: null }))).toBe("failed");
+    expect(outcome(result({ status: "skipped" }))).toBe("skipped");
+    // An older run without the block falls back to the crawler entry.
+    expect(outcome(result(undefined, "failed"))).toBe("failed");
+    expect(outcome(result(undefined))).toBe("ok");
+    expect(outcome(ev({ type: "end", run_id: 1, status: "cancelled", summary: null }))).toBe("cancelled");
+    expect(outcome(ev({ type: "end", run_id: 1, status: "failed", summary: null }))).toBe("skipped");
+    // The summary on the end frame counts too.
+    expect(
+      outcome(ev({ type: "end", run_id: 1, status: "ok", summary: { codegraph: { status: "ok", index_state: "partial" } } })),
+    ).toBe("partial");
+  });
+
+  it("labels the build stages from a fixed map and shows a plain spinner for an unknown key", () => {
+    const task = (description: string, completed = 30) => ({ name: "codegraph", completed, total: 100, description });
+    expect(codegraphStage(task("scanning", 2))).toEqual({ label: "Listing files", percent: 2 });
+    expect(codegraphStage(task("parsing"))).toEqual({ label: "Reading code", percent: 30 });
+    expect(codegraphStage(task("resolving", 60))).toEqual({ label: "Linking references", percent: 60 });
+    expect(codegraphStage(task("copying", 92))).toEqual({ label: "Saving the index", percent: 92 });
+    expect(codegraphStage(task("syncing", 97))).toEqual({ label: "Checking your changes", percent: 97 });
+    expect(codegraphStage(task("indexing"))).toBeNull();
+    expect(codegraphStage({ name: "codegraph", completed: 0, total: null, description: "parsing" })).toBeNull();
+    expect(codegraphStage(null)).toBeNull();
   });
 
   it("keeps a task's latest counter under its phase", () => {
@@ -603,6 +639,19 @@ describe("progressModel", () => {
     ]);
     expect(progressModel(counting).status).toBe("Finding core commits - 40 of 600 files");
     expect(progressModel(counting).steps.map((x) => x.label)).toContain("Core commits");
+  });
+
+  it("keeps the code index running while its stage restarts lower, and waits on the description", () => {
+    const base = [
+      ev({ type: "start", phase_total: 3, phases: ["Structural crawl", "Author identity", "Core commits"] }),
+      ev({ type: "phase", phase: 3, title: "Core commits" }),
+      ev({ type: "task", name: "codegraph", completed: 100, total: 100, description: "parsing" }),
+      ev({ type: "task", name: "codegraph", completed: 10, total: 100, description: "resolving" }),
+      ev({ type: "task", name: "core", completed: 0, total: null, description: "waiting_index" }),
+    ];
+    const s = fold(base);
+    expect(progressModel(s).status).toBe("Waiting for the code index");
+    expect(progressModel(s).steps.find((x) => x.label === "Code index")?.state).toBe("running");
   });
 
   it("lists the planned phases with human labels, and the failed one", () => {

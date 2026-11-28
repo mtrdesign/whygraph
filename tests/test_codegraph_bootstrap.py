@@ -585,6 +585,74 @@ def test_codegraph_docker_fallback_env_has_no_credentials(
     assert not set(_SECRETS) & set(env)
 
 
+def _recording_run(
+    seen: list[tuple[list[str], object]],
+) -> Callable[..., subprocess.CompletedProcess]:
+    """Fake ``subprocess.run`` recording ``(cmd, env)`` for every CodeGraph call."""
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        seen.append((cmd, kwargs.get("env")))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    return fake_run
+
+
+def test_a_missing_db_full_build_gets_the_watchdog_headroom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The in-place `init -i` runs with the raised watchdog (no source: no scratch build)."""
+    monkeypatch.setattr(bootstrap.shutil, "which", _which("codegraph"))
+    captured: dict[str, object] = {}
+    _fake_popen(monkeypatch, _capturing_run(captured, create_db_at=tmp_path))
+
+    ensure_codegraph_db(tmp_path, env={"PATH": "/bin"})
+
+    assert captured["cmd"] == ["codegraph", "init", "-i"]
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env["CODEGRAPH_WATCHDOG_TIMEOUT_MS"] == "300000"
+
+
+def test_a_rebuild_of_an_unguarded_index_gets_the_watchdog_headroom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rebuild branch of refresh runs `index -q` with the raised watchdog."""
+    _make_existing_db(tmp_path, guarded=False)
+    monkeypatch.setattr(bootstrap.shutil, "which", _which("codegraph"))
+    seen: list[tuple[list[str], object]] = []
+    _fake_popen(monkeypatch, _recording_run(seen))
+
+    refresh_codegraph_index(tmp_path, env={"PATH": "/bin"})
+
+    ((cmd, env),) = seen
+    assert cmd == ["codegraph", "index", "-q"]
+    assert isinstance(env, dict)
+    assert env["CODEGRAPH_WATCHDOG_TIMEOUT_MS"] == "300000"
+
+
+def test_a_plain_sync_does_not_get_the_watchdog_headroom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An incremental `sync -q` keeps CodeGraph's default watchdog."""
+    _make_existing_db(tmp_path)
+    monkeypatch.setattr(bootstrap.shutil, "which", _which("codegraph"))
+    seen: list[tuple[list[str], object]] = []
+    _fake_popen(monkeypatch, _recording_run(seen))
+
+    refresh_codegraph_index(tmp_path, env={"PATH": "/bin"})
+
+    syncs = [env for cmd, env in seen if cmd == ["codegraph", "sync", "-q"]]
+    assert len(syncs) == 1
+    assert isinstance(syncs[0], dict)
+    assert "CODEGRAPH_WATCHDOG_TIMEOUT_MS" not in syncs[0]
+
+
+def test_hosted_env_never_carries_the_full_build_watchdog(tmp_path: Path) -> None:
+    env = bootstrap.hosted_env(tmp_path / "home", {"PATH": "/bin"})
+
+    assert "CODEGRAPH_WATCHDOG_TIMEOUT_MS" not in env
+
+
 def test_refresh_without_rebuild_skips_status_and_only_syncs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

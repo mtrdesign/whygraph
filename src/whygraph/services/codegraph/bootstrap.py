@@ -169,6 +169,7 @@ def ensure_codegraph_db(
             timeout=timeout,
             env=env,
             on_output=on_output,
+            full_build=True,
         )
 
     if not db_path.exists():
@@ -289,6 +290,7 @@ def refresh_codegraph_index(
                 ["index"] if streaming else ["index", "-q"],
                 **run,
                 on_output=on_output,
+                full_build=True,
             )
         _write_guard_stamp(project_root)
     else:

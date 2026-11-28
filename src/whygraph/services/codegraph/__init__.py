@@ -33,6 +33,8 @@ from .bootstrap import (
     ensure_codegraph_db,
     hosted_env,
     index_predates_guard,
+    kill_live_codegraph,
+    parse_progress,
     refresh_codegraph_index,
 )
 from .context import SymbolContext
@@ -72,6 +74,8 @@ __all__ = [
     "index_predates_guard",
     "index_state",
     "index_unfinished",
+    "kill_live_codegraph",
+    "parse_progress",
     "refresh_codegraph_index",
     "writer_lock",
 ]

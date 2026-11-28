@@ -1,0 +1,15 @@
+┌  Initializing CodeGraph
+│
+◆  Initialized in /tmp/pfx
+[2m│[0m
+[K[2m│[0m  [32m◆[0m Scanning files — 3 found
+[K[2m│[0m  [38;2;206;146;23m[1m·[0m Parsing code  [2m░░░░░░░░░░░░░░░░░░░░░░░░░[0m  0%[K[2m│[0m  [32m◆[0m Parsing code — done
+[K[2m│[0m  [38;2;206;146;23m[1m·[0m Resolving refs...[K[2m│[0m  [32m◆[0m Resolving refs
+│
+◆  Indexed 3 files
+│
+●  6 nodes, 3 edges in 120ms
+codegraph collects anonymous usage stats (no code, paths, or names) — "codegraph telemetry off" or CODEGRAPH_TELEMETRY=0 disables. Details: https://github.com/colbymchenry/codegraph/blob/main/TELEMETRY.md
+│
+└  Done
+

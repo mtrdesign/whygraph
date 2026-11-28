@@ -411,6 +411,7 @@ def _scan(
             )
             ran.append(core)
             if not index_complete and codegraph_crawler is not None:
+                core.advance(0, description="waiting_index")
                 codegraph_crawler.join()
             core.start()
             core.join()

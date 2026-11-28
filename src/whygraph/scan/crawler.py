@@ -124,6 +124,32 @@ class Crawler(threading.Thread, abc.ABC):
         else:
             self._progress.update(self._task_id, advance=n)
 
+    def set_completed(
+        self,
+        completed: int,
+        description: str | None = None,
+        *,
+        total: int | None = None,
+    ) -> None:
+        """Set this crawler's progress task to ``completed`` units.
+
+        Parameters
+        ----------
+        completed : int
+            The new completed count (absolute, unlike :meth:`advance`).
+        description : str, optional
+            If given, also updates the task's description label.
+        total : int, optional
+            If given, also sets the task's total, in the same update (one
+            progress event rather than two).
+        """
+        fields: dict[str, object] = {"completed": completed}
+        if description is not None:
+            fields["description"] = description
+        if total is not None:
+            fields["total"] = total
+        self._progress.update(self._task_id, **fields)
+
     def set_total(self, total: int) -> None:
         """Set or update this crawler's progress task total."""
         self._progress.update(self._task_id, total=total)

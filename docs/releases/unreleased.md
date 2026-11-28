@@ -22,6 +22,22 @@ Linked checkouts can now propose project notes to their platform and read the te
   describe unpushed work; text that looks like a token or an AI provider key is refused, locally and
   on the platform. The connect consent screen now says
   that your local WhyGraph can propose notes. See [Security](../portal/security.md#project-notes).
+- **Faster first index on Docker Desktop.** A full code-index build on a shared folder runs from the
+  files of `HEAD` in the container's own temporary space, then the finished index is copied into the
+  repository. A full build gets up to 50 minutes. See [Scanning](../guide/scanning.md).
+- **Scan progress shows the code index.** The scan page names the CodeGraph stages (Listing files,
+  Reading code, Linking references, Saving the index, Checking your changes) with a percentage, and
+  Core commits shows "Waiting for the code index" until the index is ready.
+- **An unfinished index is removed.** A build that is cancelled, stopped by the watchdog or crashes
+  leaves no half-built index: the next scan rebuilds it, and Core commits skips until then. A partial
+  index (some files could not be read) is kept and used; Rescan retries. Removing a project keeps a
+  complete or partial index in the repository.
+- **Local scans without a GitHub token.** A local project whose remote is on github.com now scans
+  without a token: pull requests and issues are skipped, the scan succeeds, and the Overview shows an
+  info item that links to the GitHub token setting. A token that GitHub rejects still fails the scan.
+  Hook scans never fetch from GitHub.
+- **VirtioFS tip.** The Projects page suggests VirtioFS when Docker Desktop shares files through gRPC
+  FUSE, which makes scans faster. Dismiss it once per browser.
 
 ## Upgrading
 

@@ -97,6 +97,10 @@ Inside the data directory:
 | `logs/codegraph.log` (and `.1`) | The hosted CodeGraph server's log, rotated at 1 MiB. Disposable |
 | `locks/codegraph/` | One small lock file per project, so a scan and the CodeGraph tools never write an index at once. Safe to leave in place; disposable |
 | `codegraph-home/` | The CodeGraph server's working directory and home. Empty, because its telemetry is off. Disposable |
+
+A first index on a shared folder is built in the container's temporary space, not in the data
+directory, and copied into the repository when it is complete. Nothing is kept there after a build,
+so the data directory does not grow with the repositories' indexes.
 | `repos/` | Production mode only: the copies of the repositories imported from GitHub |
 
 The data directory is created with mode `0700`, owned by you, and the database files in it are owned
@@ -119,6 +123,7 @@ There is no uninstall command. To remove WhyGraph from a machine:
 1. Remove each project in the portal and let it strip what it wrote to the repository (the git hooks
    and markers; see [Adding projects](projects.md)). Your repositories keep their `.codegraph/` index and
    the history stays in the data directory either way, until you delete the data directory in step 3.
+    A complete or partial `.codegraph/` index is kept; a half-built one (a build that was stopped) is removed.
 2. `whygraph down`.
 3. Delete the data directory (`~/.local/share/whygraph`; this deletes **all project history** too, so copy `projects/` first if you want it), `~/.config/whygraph`, and the `whygraph`
    and `whygraph-mcp` scripts the installer put on your `PATH` (`~/.local/bin` by default).
@@ -143,6 +148,9 @@ their values).
   remove it with `whygraph serve --stop`.
 - **CodeGraph crashed or will not start.** `whygraph logs` shows the tail of a crash; the full server
   log is `logs/codegraph.log`, and a project's Overview opens it with **Open CodeGraph log**.
+- **Scans are slow on Docker Desktop.** When Docker Desktop shares your folders through gRPC FUSE, the
+  Projects page shows a tip (dismissible). Scans are faster with VirtioFS: in Docker Desktop, open
+  Settings, General, and choose VirtioFS as the file sharing implementation.
 - **A crash-looping portal** shows as `restarting` in `whygraph status`; `whygraph logs` has the reason.
   A portal that cannot reach its database within a minute exits, and Docker retries it; check the
   `database:` line of `whygraph status` and `docker logs whygraph-portal-postgres`.

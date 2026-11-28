@@ -47,6 +47,7 @@ from whygraph.services.git.credentials import pass_through_env
 
 from .exceptions import CodeGraphBootstrapError, CodeGraphUnsafeSymlinkError
 from .paths import CODEGRAPH_DB_RELPATH, GUARD_STAMP_RELPATH
+from .state import index_unfinished
 from .symlinks import escaping_symlinks
 
 DEFAULT_CODEGRAPH_IMAGE: str = "ghcr.io/mtrdesign/whygraph:latest"
@@ -203,6 +204,7 @@ def refresh_codegraph_index(
     run = {"image": image, "capture": capture, "timeout": timeout, "env": env}
     if allow_rebuild and (
         _predates_guard_logged(project_root)
+        or _unfinished_logged(project_root)
         or _extraction_version_changed(
             project_root, image=image, timeout=timeout, env=env
         )
@@ -256,6 +258,14 @@ def _predates_guard_logged(project_root: Path) -> bool:
         "CodeGraph index predates WhyGraph's symbolic-link guard"
         " - rebuilding it once (codegraph index)"
     )
+    return True
+
+
+def _unfinished_logged(project_root: Path) -> bool:
+    """:func:`index_unfinished`, logging the rebuild it causes."""
+    if not index_unfinished(project_root):
+        return False
+    _log.info("CodeGraph index is unfinished - rebuilding it (codegraph index)")
     return True
 
 

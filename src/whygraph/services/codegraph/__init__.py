@@ -44,6 +44,7 @@ from .exceptions import (
 from .graph import CodeGraph
 from .paths import CODEGRAPH_DB_RELPATH, GUARD_STAMP_RELPATH
 from .relation import Relation
+from .state import index_state, index_unfinished
 from .symbol import Symbol
 from .symlinks import escaping_symlinks
 from .writer_lock import (
@@ -69,6 +70,8 @@ __all__ = [
     "escaping_symlinks",
     "hosted_env",
     "index_predates_guard",
+    "index_state",
+    "index_unfinished",
     "refresh_codegraph_index",
     "writer_lock",
 ]

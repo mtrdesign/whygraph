@@ -53,7 +53,11 @@ from typing import TYPE_CHECKING
 
 from .authors import AuthorResolver
 from .codegraph_crawler import CodeGraphCrawler
-from whygraph.services.codegraph import index_predates_guard
+from whygraph.services.codegraph import (
+    index_predates_guard,
+    index_state,
+    index_unfinished,
+)
 
 from .core_crawler import CORE_PHASE_WALL_SEC, CoreCrawler, index_file_exists
 from .git_crawler import GitCrawler, TagCrawler
@@ -323,7 +327,11 @@ def _scan(
         # An index without the guard stamp (one that predates the guard, or
         # one an interrupted build left behind) is rebuilt from scratch by
         # the refresh, so it is as half-built as a missing one meanwhile.
-        index_complete = index_existed and not index_predates_guard(repository.root)
+        index_complete = (
+            index_existed
+            and not index_predates_guard(repository.root)
+            and not index_unfinished(repository.root)
+        )
         if codegraph_crawler is not None:
             codegraph_crawler.start()
 
@@ -585,8 +593,16 @@ def _codegraph_summary(crawler: Crawler | None, root: Path) -> dict:
         else getattr(crawler, "warning", None)
     )
     if error:
-        return {"status": "failed", "error": str(error)}
-    return {"status": "ok", "files": _index_file_count(root)}
+        return {
+            "status": "failed",
+            "error": str(error),
+            "index_state": index_state(root),
+        }
+    return {
+        "status": "ok",
+        "files": _index_file_count(root),
+        "index_state": index_state(root),
+    }
 
 
 def _index_file_count(root: Path) -> int | None:

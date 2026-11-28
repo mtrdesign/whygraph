@@ -19,6 +19,7 @@ import contextvars
 import json
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -418,14 +419,19 @@ def test_result_keeps_a_crawler_warning(
     assert events[-1]["codegraph"] == {
         "status": "failed",
         "error": "refusing a symbolic link",
+        "index_state": None,
     }
 
 
 @pytest.mark.parametrize(
     ("flags", "failing", "expected"),
     [
-        ([], (), {"status": "ok", "files": None}),
-        ([], ("codegraph",), {"status": "failed", "error": "boom"}),
+        ([], (), {"status": "ok", "files": None, "index_state": None}),
+        (
+            [],
+            ("codegraph",),
+            {"status": "failed", "error": "boom", "index_state": None},
+        ),
         (["--no-codegraph"], (), {"status": "skipped"}),
     ],
 )
@@ -494,7 +500,11 @@ def test_result_counts_the_indexed_files(
 
     _, events, _ = _run(capsys, "--skip-analyze", "--no-remote")
 
-    assert events[-1]["codegraph"] == {"status": "ok", "files": 2}
+    assert events[-1]["codegraph"] == {
+        "status": "ok",
+        "files": 2,
+        "index_state": None,
+    }
 
 
 def test_a_full_scan_refreshes_codegraph_under_the_writer_lock(
@@ -1016,7 +1026,11 @@ def test_codegraph_only_scan_creates_no_whygraph_db(
     assert events[0] == {"type": "start", "phase_total": 1, "phases": ["Code index"]}
     assert events[-1]["type"] == "result" and events[-1]["status"] == "ok"
     assert [c["name"] for c in events[-1]["crawlers"]] == ["codegraph"]
-    assert events[-1]["codegraph"] == {"status": "ok", "files": None}
+    assert events[-1]["codegraph"] == {
+        "status": "ok",
+        "files": None,
+        "index_state": None,
+    }
     # No WhyGraph DB and no scan.log: the run log is stderr.
     assert not (codegraph_only_repo / ".whygraph").exists()
     assert "INFO" in err and "mode=codegraph-only" in err
@@ -1426,6 +1440,34 @@ def test_the_core_phase_waits_for_a_full_index_build_only(
     core_tasks = [i for i, e in enumerate(events) if e.get("name") == "core"]
     assert phase < core_tasks[0]
     assert events[core_tasks[0]]["total"] is None
+
+
+def test_the_core_phase_waits_for_an_unfinished_index(
+    isolated_db: Path,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A stamped index whose recorded state is ``indexing`` is half built."""
+    _patch_crawlers(monkeypatch)
+    log: list[tuple[str, float]] = []
+    monkeypatch.setattr(_TimedCodeGraph, "log", log)
+    monkeypatch.setattr(_TimedCore, "log", log)
+    monkeypatch.setattr(child, "CodeGraphCrawler", _TimedCodeGraph)
+    monkeypatch.setattr(child, "CoreCrawler", _TimedCore)
+    (repo / ".codegraph").mkdir()
+    conn = sqlite3.connect(repo / ".codegraph" / "codegraph.db")
+    conn.execute("CREATE TABLE project_metadata (key TEXT, value TEXT)")
+    conn.execute("INSERT INTO project_metadata VALUES ('index_state', 'indexing')")
+    conn.commit()
+    conn.close()
+    (repo / GUARD_STAMP_RELPATH).write_text(GUARD_VERSION + "\n")
+
+    status, _, _ = _run(capsys, "--skip-analyze", "--no-remote", "--find-core")
+
+    assert status == 0
+    at = dict(log)
+    assert at["core built"] < at["codegraph finished"] <= at["core started"]
 
 
 def test_real_child_scan_finds_core_commits_once(tmp_path: Path) -> None:

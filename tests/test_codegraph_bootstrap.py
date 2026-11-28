@@ -742,6 +742,34 @@ def test_an_index_from_before_the_guard_is_rebuilt_once(
     assert ["codegraph", "index", "-q"] not in calls
 
 
+@pytest.mark.parametrize(
+    ("state", "rebuilt"),
+    [("indexing", True), ("failed", True), ("partial", False), ("complete", False)],
+)
+def test_an_unfinished_index_is_rebuilt_but_a_partial_one_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, rebuilt: bool
+) -> None:
+    import sqlite3
+
+    db = _make_existing_db(tmp_path)  # stamped
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE project_metadata (key TEXT, value TEXT)")
+    conn.execute("INSERT INTO project_metadata VALUES ('index_state', ?)", (state,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(bootstrap.shutil, "which", _which("codegraph"))
+    calls: list[list[str]] = []
+    _fake_popen(monkeypatch, _status_run(calls, status=_status_json(24, 24)))
+
+    refresh_codegraph_index(tmp_path, capture=True)
+    assert (["codegraph", "index", "-q"] in calls) is rebuilt
+
+    # The MCP read path never rebuilds.
+    calls.clear()
+    refresh_codegraph_index(tmp_path, capture=True, allow_rebuild=False)
+    assert calls == [["codegraph", "sync", "-q"]]
+
+
 def test_the_read_path_never_rebuilds_an_unstamped_index(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

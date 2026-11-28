@@ -395,6 +395,107 @@ def test_trigger_precedence() -> None:
     assert merge_trigger("forge", "forge") == "forge"
 
 
+@pytest.mark.parametrize(
+    ("trigger", "analyze", "source", "scope", "flags"),
+    [
+        ("hook", False, "local", None, ["--skip-analyze", "--no-remote"]),
+        ("poll", False, "local", None, ["--skip-analyze", "--no-remote"]),
+        (
+            "initial",
+            False,
+            "local",
+            None,
+            ["--skip-analyze", "--find-core", "--no-remote"],
+        ),
+        ("manual", True, "local", None, ["--no-remote"]),
+        ("describe", True, "local", "core", ["--describe-core", "--no-remote"]),
+        (
+            "describe",
+            True,
+            "local",
+            "core_commits",
+            ["--describe-core", "--skip-file-slices", "--no-remote"],
+        ),
+        ("forge", False, "local", None, ["--github-only"]),
+        ("manual", True, "platform", None, ["--codegraph-only"]),
+    ],
+)
+def test_scan_flags_without_a_github_token(
+    trigger: str, analyze: bool, source: str, scope: str | None, flags: list[str]
+) -> None:
+    assert scan_flags(trigger, analyze, source, scope, github_token=False) == flags
+    argv = scan_argv(
+        trigger,
+        analyze,
+        {"WHYGRAPH_SCAN_CMD": "scanner"},
+        source=source,
+        scope=scope,
+        github_token=False,
+    )
+    assert argv == ["scanner", *flags]
+    # The default is the unchanged list.
+    assert scan_flags(trigger, analyze, source, scope) == scan_flags(
+        trigger, analyze, source, scope, github_token=True
+    )
+
+
+def _github_origin(root: Path, url: str) -> None:
+    _git(root, "remote", "add", "origin", url)
+
+
+def _set_forge(portal: TestClient, forge: str, token: str | None = None) -> None:
+    body: dict[str, Any] = {"config": {"scan": {"forge": forge}}}
+    if token:
+        body["secrets"] = {"github_token": token}
+    response = portal.put("/api/projects/demo/config", json=body)
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(
+    ("origin", "forge", "token", "expected"),
+    [
+        ("https://github.com/acme/demo.git", "auto", None, True),
+        ("https://github.com/acme/demo.git", "auto", "ghp_project0123456789", False),
+        ("https://github.com/acme/demo.git", "off", None, False),
+        ("https://gitlab.com/acme/demo.git", "auto", None, False),
+    ],
+)
+def test_a_local_scan_without_a_token_skips_github(
+    portal: TestClient,
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    origin: str,
+    forge: str,
+    token: str | None,
+    expected: bool,
+) -> None:
+    root = local_project(portal, env, "demo")
+    _github_origin(root, origin)
+    _set_forge(portal, forge, token)
+    first_scan(portal, "demo")
+    run = wait_run(portal, "demo", scan(portal, "demo", trigger="manual"))
+    flags = runner_flags(scanner.calls()[-1])
+    assert ("--no-remote" in flags) is expected
+    assert run["summary"].get("github") == ("no_token" if expected else None)
+
+
+def test_the_github_summary_key_cannot_come_from_the_child(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    scanner.configure(result_extra=json.dumps({"github": "no_token"}))
+    run = wait_run(portal, "demo", scan(portal, "demo", trigger="hook"))
+    assert "github" not in run["summary"]
+    assert "github" in runner_mod.PORTAL_SUMMARY_KEYS
+
+
+def test_a_github_source_project_is_never_a_no_token_job() -> None:
+    # The computation is gated on source == "local"; a clone's own token path
+    # is unchanged, so the default job has no flag.
+    assert _Job(spec=_forge(1)).github_no_token is False
+
+
 def test_child_env_allowlist_and_injected_secrets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

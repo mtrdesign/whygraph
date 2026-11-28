@@ -971,6 +971,7 @@ def _last_scan_stats(raw: str | None) -> dict | None:
         "rationale_cards": coverage.get("rationale_cards"),
         "as_of": coverage.get("at"),
         "branch": _branch_block(summary.get("branch")),
+        "github": "no_token" if summary.get("github") == "no_token" else None,
     }
 
 

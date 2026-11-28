@@ -237,7 +237,7 @@ from .paths import (
     project_db_path,
 )
 from .policy import allowed_sources
-from .repos import root_status
+from .repos import github_link, root_status
 from .secrets import hint_for
 from .stats import project_counts
 from .usage import SYSTEM_LABEL, actor_label, price_usage
@@ -334,6 +334,7 @@ PORTAL_SUMMARY_KEYS: tuple[str, ...] = (
     "coverage",
     "scanned",
     "cloned",
+    "github",
 )
 """``summary`` keys only the portal writes (M2f-3 plan section 4.1).
 
@@ -574,7 +575,11 @@ def resolve_analyze(trigger: str, analyze: bool | None, source: str = "local") -
 
 
 def scan_flags(
-    trigger: str, analyze: bool, source: str = "local", scope: str | None = None
+    trigger: str,
+    analyze: bool,
+    source: str = "local",
+    scope: str | None = None,
+    github_token: bool = True,
 ) -> list[str]:
     """The scan-child flags of the section 4.6 trigger-to-flags table.
 
@@ -601,12 +606,22 @@ def scan_flags(
         (``scope="core_commits"``), or ``--skip-analyze`` when ``analyze``
         is off (plus ``--find-core`` for ``manual`` and for ``describe``
         with a core scope, a budget-downgraded Describe core). A
-        ``platform`` project's scan is always ``--codegraph-only``.
+        ``platform`` project's scan is always ``--codegraph-only``. With
+        ``github_token=False`` every list that lacks it also gets
+        ``--no-remote`` (``forge`` and ``platform`` are unchanged).
     """
     if source == "platform":
         return ["--codegraph-only"]
     if trigger == "forge":
         return ["--github-only"]
+    flags = _base_scan_flags(trigger, analyze, scope)
+    if not github_token and "--no-remote" not in flags:
+        flags.append("--no-remote")
+    return flags
+
+
+def _base_scan_flags(trigger: str, analyze: bool, scope: str | None) -> list[str]:
+    """The flags of :func:`scan_flags` before the no-token ``--no-remote``."""
     if trigger == "hook":
         return ["--skip-analyze", "--no-remote"]
     if trigger in EXPLICIT_TRIGGERS and analyze:
@@ -626,6 +641,7 @@ def scan_argv(
     environ: Mapping[str, str] | None = None,
     source: str = "local",
     scope: str | None = None,
+    github_token: bool = True,
 ) -> list[str]:
     """The child scanner's argv.
 
@@ -638,6 +654,8 @@ def scan_argv(
     source : str, optional
         The project's source (``"platform"`` -> ``--codegraph-only``).
     scope : str or None, optional
+        As for :func:`scan_flags`.
+    github_token : bool, optional
         As for :func:`scan_flags`.
 
     Returns
@@ -662,7 +680,7 @@ def scan_argv(
     )
     return [
         *prefix,
-        *scan_flags(trigger, analyze, source, scope),
+        *scan_flags(trigger, analyze, source, scope, github_token),
     ]
 
 
@@ -1288,6 +1306,7 @@ class _Job:
     head: str | None = None
     scanned: bool = False
     cloned: bool = False
+    github_no_token: bool = False
     cancelled_by: int | None = None
     ctx: ProjectContext | None = None
     result: dict | None = None
@@ -2567,6 +2586,8 @@ class ScanRunner:
             summary["scanned"] = True
         if job.cloned:
             summary["cloned"] = True
+        if job.github_no_token:
+            summary["github"] = "no_token"
         finished_at = _now()
         if job.scanned and (coverage := self._coverage(job)) is not None:
             summary["coverage"] = {**coverage, "at": finished_at}
@@ -2843,6 +2864,12 @@ class ScanRunner:
                 summary["error"] = message
                 return "failed", summary, redact
 
+            job.github_no_token = (
+                source == "local"
+                and config.scan_forge != "off"
+                and not config.scan_token
+                and github_link(root) is not None
+            )
             job.head = git_head(root)
             job.codegraph_fp = self._codegraph_fingerprint(root)
             analyze, downgraded = spec.analyze, False
@@ -2860,14 +2887,21 @@ class ScanRunner:
                         token_file=token_path,
                     )
                     log(f"the {blocked} budget is spent: scanning structure only")
+            github_token = not job.github_no_token
             argv = scan_argv(
-                spec.trigger, analyze, source=source, scope=spec.describe_scope
+                spec.trigger,
+                analyze,
+                source=source,
+                scope=spec.describe_scope,
+                github_token=github_token,
             )
             if production:
                 _log.debug(
                     "scan runner: run %s argv %s", spec.run_id, redact(shlex.join(argv))
                 )
-                flags = scan_flags(spec.trigger, analyze, source, spec.describe_scope)
+                flags = scan_flags(
+                    spec.trigger, analyze, source, spec.describe_scope, github_token
+                )
                 log(" ".join(["$ scan", *flags]))
             else:
                 log(f"$ {shlex.join(argv)}")

@@ -344,24 +344,82 @@ def discard_unfinished_index(project_root: Path) -> bool:
         _log.warning("could not discard the unfinished code index", exc_info=True)
         return False
     try:
-        db = CODEGRAPH_DB_RELPATH.name
-        for name in (
-            db,
-            db + "-wal",
-            db + "-shm",
-            "codegraph.lock",
-            GUARD_STAMP_RELPATH.name,
-        ):
-            try:
-                os.unlink(name, dir_fd=dir_fd)
-            except FileNotFoundError:
-                pass
-            except OSError as exc:
-                _log.warning("could not remove .codegraph/%s: %s", name, exc)
+        _unlink_index_files(dir_fd, _INDEX_FILES)
     finally:
         os.close(dir_fd)
     _log.info("removed an unfinished code index")
     return True
+
+
+_INDEX_FILES: tuple[str, ...] = (
+    CODEGRAPH_DB_RELPATH.name,
+    CODEGRAPH_DB_RELPATH.name + "-wal",
+    CODEGRAPH_DB_RELPATH.name + "-shm",
+    "codegraph.lock",
+    GUARD_STAMP_RELPATH.name,
+)
+"""The files of a CodeGraph index inside ``.codegraph/`` that WhyGraph may remove."""
+
+
+def _unlink_index_files(dir_fd: int, names: tuple[str, ...]) -> None:
+    """Unlink ``names`` relative to ``dir_fd``: a link goes as a link, a missing file is fine."""
+    for name in names:
+        try:
+            os.unlink(name, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            _log.warning("could not remove .codegraph/%s: %s", name, exc)
+
+
+def remove_code_index(project_root: Path) -> str | None:
+    """Remove ``project_root``'s CodeGraph index whatever its state.
+
+    For a project removed together with its history: the index files
+    (:data:`_INDEX_FILES`) and ``.codegraph/.gitignore`` are unlinked
+    relative to a ``.codegraph`` directory descriptor opened with
+    ``O_NOFOLLOW``, then ``.codegraph/`` itself is removed only when that
+    left it empty, so a file someone else put there stays. An index that
+    ``HEAD`` tracks is never touched. The caller makes sure no CodeGraph
+    process uses the index. Never raises.
+
+    Parameters
+    ----------
+    project_root : Path
+        The repository root.
+
+    Returns
+    -------
+    str or None
+        ``None`` when the index was removed or there was none; otherwise
+        why it was left, for the caller's warnings.
+    """
+    try:
+        directory = check_inside(project_root, CODEGRAPH_DB_RELPATH.parent)
+        if not directory.exists() and not directory.is_symlink():
+            return None
+        if _head_tracks_codegraph(project_root):
+            return "git tracks it"
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except UnsafePathError as exc:
+        return str(exc)
+    except OSError as exc:
+        return f"could not open it ({exc.strerror or exc})"
+    except Exception:  # noqa: BLE001 - best effort, never raises
+        _log.warning("could not remove the code index", exc_info=True)
+        return "could not remove it"
+    try:
+        _unlink_index_files(dir_fd, (*_INDEX_FILES, ".gitignore"))
+    finally:
+        os.close(dir_fd)
+    try:
+        os.rmdir(directory)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        _log.info("kept .codegraph/: it holds files that are not the index")
+    _log.info("removed the code index with the project's history")
+    return None
 
 
 def _head_tracks_codegraph(project_root: Path) -> bool:

@@ -31,6 +31,7 @@ Examples
 from .bootstrap import (
     DEFAULT_CODEGRAPH_IMAGE,
     discard_unfinished_index,
+    remove_code_index,
     ensure_codegraph_db,
     hosted_env,
     index_predates_guard,
@@ -70,6 +71,7 @@ __all__ = [
     "async_writer_lock",
     "configure_lock_dir",
     "discard_unfinished_index",
+    "remove_code_index",
     "ensure_codegraph_db",
     "escaping_symlinks",
     "hosted_env",

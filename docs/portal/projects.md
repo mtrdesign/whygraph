@@ -366,7 +366,9 @@ repository.
 What happens to the project's history depends on the mode:
 
 - **Local mode keeps it.** The history stays in the data directory unless you tick **Also delete
-  history** (you then type the project's name to confirm).
+  history** (you then type the project's name to confirm). Ticking it also removes the repository's
+  code index (`.codegraph/`); a file someone else put in that folder, or an index git tracks, is left.
+  Without it, a complete or partial index stays, so adding the project again needs only a quick sync.
 - **Production only hides the project.** An owner or admin removes it by typing its name; the server
   copy and the history stay, and a platform administrator can restore it or delete it permanently (see
   [Deleting, restoring and erasing](../deploy/administration.md#deleting-restoring-and-erasing)).

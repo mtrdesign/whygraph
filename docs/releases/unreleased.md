@@ -31,7 +31,8 @@ Linked checkouts can now propose project notes to their platform and read the te
 - **An unfinished index is removed.** A build that is cancelled, stopped by the watchdog or crashes
   leaves no half-built index: the next scan rebuilds it, and Core commits skips until then. A partial
   index (some files could not be read) is kept and used; Rescan retries. Removing a project keeps a
-  complete or partial index in the repository.
+  complete or partial index in the repository, unless you tick **Also delete history**, which removes
+  the index too.
 - **Local scans without a GitHub token.** A local project whose remote is on github.com now scans
   without a token: pull requests and issues are skipped, the scan succeeds, and the Overview shows an
   info item that links to the GitHub token setting. A token that GitHub rejects still fails the scan.

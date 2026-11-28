@@ -53,6 +53,8 @@ describe("RemoveProjectDialog history option", () => {
     expect(box).not.toBeChecked();
     expect(screen.queryByRole("checkbox", { name: /Keep history/ })).toBeNull();
     expect(screen.getByTestId("remove-dialog")).toHaveTextContent(/commit descriptions, rationale cards and chats/i);
+    // Deleting the history also removes the repository's code index.
+    expect(screen.getByTestId("remove-dialog")).toHaveTextContent(/the code index in \.codegraph\//i);
     expect(screen.queryByLabelText(/Type/)).toBeNull();
     await user.click(box);
     expect(screen.getByLabelText(/to confirm deleting the history/)).toBeInTheDocument();

@@ -684,6 +684,84 @@ def test_a_remove_keeps_a_complete_index_and_drops_an_unfinished_one(
     assert db.exists() is kept
 
 
+@pytest.mark.parametrize("state", ["complete", "partial", "indexing"])
+def test_deleting_the_history_also_removes_the_code_index(
+    ready: TestClient, env: SimpleNamespace, state: str
+) -> None:
+    root = make_repo(env.shared, "api")
+    seed_codegraph(root)
+    add_local(ready, root)
+    init_project(ready, "api")
+    db = _mark_index(root, state)
+    (root / ".codegraph" / "codegraph.db-wal").write_bytes(b"")
+    (root / ".codegraph" / ".gitignore").write_text("*\n")
+
+    removed = ready.request(
+        "DELETE",
+        "/api/projects/api",
+        json={"delete_history": True, "confirm_name": "api"},
+    )
+
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["history_deleted"] is True
+    assert removed.json()["warnings"] == []
+    assert not db.exists()
+    assert not (root / ".codegraph").exists()  # the directory goes when empty
+    assert (root / "sample.py").is_file()  # the repository itself stays
+
+
+def test_deleting_the_history_keeps_foreign_files_in_the_index_directory(
+    ready: TestClient, env: SimpleNamespace
+) -> None:
+    root = make_repo(env.shared, "api")
+    seed_codegraph(root)
+    add_local(ready, root)
+    init_project(ready, "api")
+    db = _mark_index(root, "complete")
+    mine = root / ".codegraph" / "notes.txt"
+    mine.write_text("not WhyGraph's\n")
+
+    removed = ready.request(
+        "DELETE",
+        "/api/projects/api",
+        json={"delete_history": True, "confirm_name": "api"},
+    )
+
+    assert removed.status_code == 200, removed.text
+    assert not db.exists()
+    assert mine.is_file()  # only the index's own files are removed
+
+
+def test_deleting_the_history_never_removes_a_tracked_code_index(
+    ready: TestClient, env: SimpleNamespace
+) -> None:
+    import subprocess
+
+    root = make_repo(env.shared, "api")
+    seed_codegraph(root)
+    db = _mark_index(root, "complete")
+    subprocess.run(
+        ["git", "add", "-f", ".codegraph/codegraph.db"], cwd=root, check=True
+    )
+    subprocess.run(
+        ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "index"],
+        cwd=root,
+        check=True,
+    )
+    add_local(ready, root)
+    init_project(ready, "api")
+
+    removed = ready.request(
+        "DELETE",
+        "/api/projects/api",
+        json={"delete_history": True, "confirm_name": "api"},
+    )
+
+    assert removed.status_code == 200, removed.text
+    assert db.is_file()
+    assert any(".codegraph" in w for w in removed.json()["warnings"])
+
+
 def test_a_local_history_delete_needs_the_project_name(
     ready: TestClient, env: SimpleNamespace
 ) -> None:
@@ -780,10 +858,14 @@ def test_a_readd_after_a_history_delete_creates_the_db_again(
     assert key not in db_engine._engines
     assert key not in state.migrations._done
     assert not db.parent.exists()
+    # Deleting the history took the code index with it; the first scan of the
+    # re-added project would build it again.
+    assert not (root / ".codegraph").exists()
 
     again = add_local(ready, root)
     assert again["project"]["slug"] == "api"
     assert again["detected"]["existing_db"] is False
     init_project(ready, "api")
     assert db.is_file()
+    seed_codegraph(root)
     assert ready.get("/api/projects/api/tree").status_code == 200

@@ -1226,7 +1226,7 @@ describe("Project settings (screen 10)", () => {
     const dialog = await screen.findByTestId("remove-dialog");
     // Plain copy (SET-9): no "whygraph scan works in it again".
     expect(dialog).toHaveTextContent("Your repository stays as it is.");
-    expect(dialog).toHaveTextContent("history stays in the portal");
+    expect(dialog).toHaveTextContent("history and its code index stay");
     expect(within(dialog).getByRole("checkbox", { name: /Also delete history/ })).not.toBeChecked();
     expect(within(dialog).queryByLabelText(/to confirm deleting/)).toBeNull();
     expect(dialog).not.toHaveTextContent("whygraph scan");

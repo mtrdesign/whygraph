@@ -91,7 +91,7 @@ from whygraph.project_setup import (
     sync_plans_marker,
     initialize_project,
 )
-from whygraph.services.codegraph import discard_unfinished_index
+from whygraph.services.codegraph import discard_unfinished_index, remove_code_index
 from whygraph.services.git import (
     Repository,
     redact_tokens,
@@ -2921,11 +2921,17 @@ def _remove_project(
                 hooks = _hooks_dict(sync_hooks(project.root, []))
             except HooksError as exc:
                 warnings.append(str(exc))
-        try:
-            # A complete or partial index stays; a half-built one goes.
-            discard_unfinished_index(project.root)
-        except Exception:  # noqa: BLE001 -- removal never fails on it
-            _log.warning("could not discard the unfinished code index")
+        if delete_history and project.source == "local":
+            # Deleting the history takes the repository's code index with it.
+            left = remove_code_index(project.root)
+            if left:
+                warnings.append(f"left .codegraph/: {left}")
+        else:
+            try:
+                # A complete or partial index stays; a half-built one goes.
+                discard_unfinished_index(project.root)
+            except Exception:  # noqa: BLE001 -- removal never fails on it
+                _log.warning("could not discard the unfinished code index")
         for marker in (PORTAL_JSON, PORTAL_ENV):
             unsafe = _unsafe_reason(project.root, project.root / marker)
             if unsafe:

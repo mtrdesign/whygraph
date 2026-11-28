@@ -124,6 +124,7 @@ There is no uninstall command. To remove WhyGraph from a machine:
    and markers; see [Adding projects](projects.md)). Your repositories keep their `.codegraph/` index and
    the history stays in the data directory either way, until you delete the data directory in step 3.
     A complete or partial `.codegraph/` index is kept; a half-built one (a build that was stopped) is removed.
+    Ticking **Also delete history** removes the `.codegraph/` index too.
 2. `whygraph down`.
 3. Delete the data directory (`~/.local/share/whygraph`; this deletes **all project history** too, so copy `projects/` first if you want it), `~/.config/whygraph`, and the `whygraph`
    and `whygraph-mcp` scripts the installer put on your `PATH` (`~/.local/bin` by default).

@@ -295,3 +295,32 @@ def test_the_stage_bands_are_contiguous_and_stop_short_of_100() -> None:
     assert bands[0][0] == 0 and bands[-1][1] < 100
     assert all(a[1] == b[0] for a, b in zip(bands, bands[1:]))
     assert parse_progress(_frame("Parsing code", 44)) == ("parsing", 44)
+
+
+def test_scratch_stages_and_the_source_reach_the_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan 65 step 3: ``copying`` / ``syncing`` enter their bands; the source is passed."""
+    seen: list[tuple[int, str]] = []
+    got: dict[str, object] = {}
+
+    def fake_refresh(project_root: Path, *, on_output, on_stage, source, **_kw):  # noqa: ANN001, ANN202
+        got["source"] = source
+        on_output(_frame("Resolving refs", 100))
+        for stage in ("copying", "syncing", "bogus"):
+            on_stage(stage)
+            task = progress.tasks[0]
+            seen.append((task.completed, task.description))
+        return project_root / ".codegraph" / "codegraph.db"
+
+    monkeypatch.setattr(codegraph_crawler, "refresh_codegraph_index", fake_refresh)
+
+    with Progress() as progress:
+        crawler = CodeGraphCrawler(
+            progress, project_root=tmp_path, image=None, source="local"
+        )
+        crawler.run()
+
+    assert got["source"] == "local"
+    # An unknown stage is ignored: the scale stays on syncing.
+    assert seen == [(90, "copying"), (95, "syncing"), (95, "syncing")]

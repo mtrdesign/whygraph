@@ -51,6 +51,7 @@ from whygraph.services.git.credentials import pass_through_env
 
 from .exceptions import CodeGraphBootstrapError, CodeGraphUnsafeSymlinkError
 from .paths import CODEGRAPH_DB_RELPATH, GUARD_STAMP_RELPATH
+from .scratch_build import build_via_scratch
 from .state import index_unfinished
 from .symlinks import escaping_symlinks
 
@@ -65,6 +66,9 @@ local ``codegraph`` binary is used instead.
 
 GUARD_VERSION: str = "1"
 """The content of :data:`~.paths.GUARD_STAMP_RELPATH`; bumping it rebuilds every index once."""
+
+FULL_BUILD_WATCHDOG_MS: str = "300000"
+"""``CODEGRAPH_WATCHDOG_TIMEOUT_MS`` of a full build (plan 65, section 4.4)."""
 
 _log = logging.getLogger(__name__)
 
@@ -90,6 +94,8 @@ def ensure_codegraph_db(
     timeout: float | None = None,
     env: Mapping[str, str] | None = None,
     on_output: Callable[[str], None] | None = None,
+    on_stage: Callable[[str], None] | None = None,
+    source: str | None = None,
 ) -> Path:
     """Idempotently materialize ``<project_root>/.codegraph/codegraph.db``.
 
@@ -119,6 +125,13 @@ def ensure_codegraph_db(
     on_output : callable, optional
         Called with each line CodeGraph prints (progress frames included)
         while it runs; needs ``capture=True``. See :func:`_run_codegraph`.
+    on_stage : callable, optional
+        Called with ``"copying"`` and ``"syncing"`` when the build runs in a
+        scratch directory (:func:`~.scratch_build.build_via_scratch`).
+    source : str, optional
+        The project's source (``local``, ``platform``, ``github``). Only a
+        local or linked checkout on a shared folder builds in a scratch
+        directory; ``None`` always builds in place.
 
     Returns
     -------
@@ -140,15 +153,23 @@ def ensure_codegraph_db(
         return db_path
 
     _refuse_escaping_symlinks(project_root)
-    _run_codegraph(
+    if not build_via_scratch(
         project_root,
-        ["init", "-i"],
-        image=image,
-        capture=capture,
-        timeout=timeout,
+        source=source,
+        on_output=on_output if capture else None,
+        on_stage=on_stage,
         env=env,
-        on_output=on_output,
-    )
+        timeout=timeout,
+    ):
+        _run_codegraph(
+            project_root,
+            ["init", "-i"],
+            image=image,
+            capture=capture,
+            timeout=timeout,
+            env=env,
+            on_output=on_output,
+        )
 
     if not db_path.exists():
         raise CodeGraphBootstrapError(
@@ -168,6 +189,8 @@ def refresh_codegraph_index(
     timeout: float | None = None,
     env: Mapping[str, str] | None = None,
     on_output: Callable[[str], None] | None = None,
+    on_stage: Callable[[str], None] | None = None,
+    source: str | None = None,
 ) -> Path:
     """Bring ``<project_root>/.codegraph/codegraph.db`` up to date.
 
@@ -211,6 +234,9 @@ def refresh_codegraph_index(
         ``capture=True``. A full build then runs ``codegraph index`` without
         ``-q`` (the quiet form prints no progress). ``sync`` is never
         streamed. Default ``None``.
+    on_stage, source : optional
+        As for :func:`ensure_codegraph_db`: a full build of a local or
+        linked checkout on a shared folder runs in a scratch directory.
 
     Returns
     -------
@@ -236,6 +262,8 @@ def refresh_codegraph_index(
             timeout=timeout,
             env=env,
             on_output=on_output,
+            on_stage=on_stage,
+            source=source,
         )
 
     _refuse_escaping_symlinks(project_root)
@@ -248,12 +276,20 @@ def refresh_codegraph_index(
         )
     ):
         streaming = on_output is not None
-        _run_codegraph(
+        if not build_via_scratch(
             project_root,
-            ["index"] if streaming else ["index", "-q"],
-            **run,
-            on_output=on_output,
-        )
+            source=source,
+            on_output=on_output if capture else None,
+            on_stage=on_stage,
+            env=env,
+            timeout=timeout,
+        ):
+            _run_codegraph(
+                project_root,
+                ["index"] if streaming else ["index", "-q"],
+                **run,
+                on_output=on_output,
+            )
         _write_guard_stamp(project_root)
     else:
         _run_codegraph(project_root, ["sync", "-q"], **run)
@@ -379,6 +415,7 @@ def _run_codegraph(
     timeout: float | None = None,
     env: Mapping[str, str] | None = None,
     on_output: Callable[[str], None] | None = None,
+    full_build: bool = False,
 ) -> str:
     """Run a ``codegraph`` subcommand against ``project_root``.
 
@@ -411,6 +448,11 @@ def _run_codegraph(
         raises is ignored. Only used together with ``capture``: the output is
         then read incrementally instead of by ``communicate`` (see
         :func:`_run_streaming`). Default ``None``.
+    full_build : bool, optional
+        A full build (``init -i`` or ``index``): CodeGraph's liveness
+        watchdog gets :data:`FULL_BUILD_WATCHDOG_MS` (its hard cap is ten
+        times that), so slow storage does not kill a healthy build. Never
+        for ``sync`` or ``status``. Default ``False``.
 
     Returns
     -------
@@ -424,6 +466,11 @@ def _run_codegraph(
         If neither tool is on PATH or the command exits non-zero.
     """
     label = " ".join(args)
+    if full_build:
+        env = {
+            **(os.environ if env is None else env),
+            "CODEGRAPH_WATCHDOG_TIMEOUT_MS": FULL_BUILD_WATCHDOG_MS,
+        }
     if shutil.which("codegraph") is not None:
         cmd = ["codegraph", *args]
         cwd: Path | None = project_root

@@ -521,6 +521,8 @@ def test_a_full_scan_refreshes_codegraph_under_the_writer_lock(
 ) -> None:
     """``require_lock_dir=True`` always: no index write without the portal's lock."""
     stubs = _patch_crawlers(monkeypatch)
+    # The runner names the project's source (plan 65: scratch builds).
+    monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", "local")
 
     status, _, _ = _run(capsys, "--skip-analyze", "--no-remote")
 
@@ -529,6 +531,7 @@ def test_a_full_scan_refreshes_codegraph_under_the_writer_lock(
         "project_root": repo,
         "image": None,
         "require_lock_dir": True,
+        "source": "local",
     }
 
 
@@ -537,6 +540,7 @@ def test_a_codegraph_only_scan_is_strict_under_the_writer_lock(
 ) -> None:
     monkeypatch.setenv("WHYGRAPH_CONFIG_JSON", "{}")
     stubs = _patch_crawlers(monkeypatch)
+    monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", "platform")
 
     status, _, _ = _run(capsys, "--codegraph-only")
 
@@ -546,6 +550,7 @@ def test_a_codegraph_only_scan_is_strict_under_the_writer_lock(
         "image": None,
         "strict": True,
         "require_lock_dir": True,
+        "source": "platform",
     }
 
 

@@ -80,6 +80,11 @@ class CodeGraphCrawler(Crawler):
         A portal-managed child: refuse to run CodeGraph unless the writer
         lock directory is configured (``WHYGRAPH_CODEGRAPH_LOCK_DIR``), so
         it never writes the index unlocked. Default ``False`` (tests).
+    source : str, optional
+        The project's source (``local``, ``platform``, ``github``), which
+        decides whether a full build may run in a scratch directory
+        (:func:`~whygraph.services.codegraph.scratch_build.build_via_scratch`).
+        Default ``None`` (always in place).
 
     Attributes
     ----------
@@ -97,12 +102,14 @@ class CodeGraphCrawler(Crawler):
         image: str | None,
         strict: bool = False,
         require_lock_dir: bool = False,
+        source: str | None = None,
     ) -> None:
         super().__init__("codegraph", progress, total=None)
         self._project_root = project_root
         self._image = image
         self._strict = strict
         self._require_lock_dir = require_lock_dir
+        self._source = source
         self.warning: str | None = None
         self._completed = 0
         self._staged = False
@@ -113,6 +120,10 @@ class CodeGraphCrawler(Crawler):
         parsed = parse_progress(line)
         if parsed is not None:
             self.report_stage(*parsed)
+
+    def _on_stage(self, stage: str) -> None:
+        """Enter a scratch-build stage (``copying``, ``syncing``) at its band's start."""
+        self.report_stage(stage, 0)
 
     def report_stage(self, stage: str, percent: int | None) -> None:
         """Show that the build is in ``stage``, ``percent`` of the way through it.
@@ -161,6 +172,8 @@ class CodeGraphCrawler(Crawler):
                     image=self._image,
                     capture=True,
                     on_output=self._on_output,
+                    on_stage=self._on_stage,
+                    source=self._source,
                 )
         except CodeGraphBootstrapError as exc:
             if self._strict:

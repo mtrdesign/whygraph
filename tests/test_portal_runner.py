@@ -440,6 +440,7 @@ def test_child_env_allowlist_and_injected_secrets(
     # The CodeGraph writer-lock directory, in both modes; never the watcher switch.
     lock_dir = str(tmp_path / "data" / "locks" / "codegraph")
     assert env["WHYGRAPH_CODEGRAPH_LOCK_DIR"] == lock_dir
+    assert env["WHYGRAPH_SCAN_SOURCE"] == "local"  # scratch builds (plan 65)
     assert "CODEGRAPH_NO_WATCH" not in env and "CODEGRAPH_NO_DAEMON" not in env
 
     # A GitHub (production) project: no personal access token at all - not
@@ -463,6 +464,7 @@ def test_child_env_allowlist_and_injected_secrets(
     )
     assert "WHYGRAPH_GITHUB_URL" not in no_url
     assert no_url["WHYGRAPH_CODEGRAPH_LOCK_DIR"] == lock_dir
+    assert no_url["WHYGRAPH_SCAN_SOURCE"] == "github"
     # Production: the token file's path, never a token value.
     token_file = tmp_path / "runs" / "7.token"
     with_file, secrets = child_env(

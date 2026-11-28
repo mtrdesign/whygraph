@@ -204,6 +204,7 @@ from whygraph.db import get_session as project_session
 from whygraph.mcp.rationale_cache import purge_paths
 from whygraph.services.codegraph import index_predates_guard
 from whygraph.services.codegraph.fingerprint import Fingerprint, fingerprint
+from whygraph.services.codegraph.scratch_build import SCAN_SOURCE_ENV
 from whygraph.services.codegraph.writer_lock import LOCK_DIR_ENV, portal_lock_dir
 from whygraph.services.git import GitError, InvalidRepoUrlError, Repository
 from whygraph.services.git.credentials import (
@@ -686,7 +687,8 @@ def child_env(
     source : str
         ``"local"`` or ``"github"``. Only a local folder's child gets the
         personal access token; a GitHub project's (production) child gets
-        none, and its git reads no global or system config.
+        none, and its git reads no global or system config. Passed to the
+        child as ``WHYGRAPH_SCAN_SOURCE`` (``"platform"`` too).
     analyze : bool
         Whether the run describes commits (only then is an LLM key passed).
     environ : Mapping[str, str], optional
@@ -712,6 +714,9 @@ def child_env(
     # The directory of the CodeGraph writer lock (both modes): the child's
     # CodeGraph step never runs unlocked.
     env[LOCK_DIR_ENV] = str(portal_lock_dir(data_dir()))
+    # Not a secret: lets a local or linked checkout's full CodeGraph build run
+    # on local disk (plan 65, section 4.3); production clones stay in place.
+    env[SCAN_SOURCE_ENV] = source
     secrets: list[str] = []
     # No personal access token for a GitHub project (M2d-2 plan section 0.2 #13).
     token = config.scan_token if source == "local" else None

@@ -311,6 +311,11 @@ export function codegraphOutcome(state: ScanRunState): CodegraphOutcome {
   if (crawler) return crawler.status === "failed" ? "failed" : "ok";
   if (state.finished === "cancelled") return "cancelled";
   if (state.finished) return "skipped";
+  // The step can end long before the scan does (Core commits runs after it): the
+  // child then marks its task "done" or "failed", and the result block refines it.
+  const task = state.tasks.find((t) => t.name === "codegraph");
+  if (task?.description === "done") return "ok";
+  if (task?.description === "failed") return "failed";
   return "running";
 }
 

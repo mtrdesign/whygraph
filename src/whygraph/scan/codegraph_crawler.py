@@ -50,6 +50,12 @@ STAGE_BANDS: dict[str, tuple[int, int]] = {
 }
 """The span of the 0-100 scale each build stage covers (never reaching 100)."""
 
+STEP_DONE = "done"
+"""The task's description once the refresh returned: the UI ends the row then."""
+
+STEP_FAILED = "failed"
+"""The task's description once a refresh failure was swallowed into a warning."""
+
 
 class CodeGraphCrawler(Crawler):
     """Refresh ``<project_root>/.codegraph/codegraph.db`` concurrently.
@@ -179,13 +185,16 @@ class CodeGraphCrawler(Crawler):
             if self._strict:
                 raise
             self.warning = f"CodeGraph refresh skipped — {exc}"
+            # Mark the end now: the scan runs on (Core commits) after this
+            # step, and its result event comes only at the very end.
+            self.advance(0, description=STEP_FAILED)
             return
 
         # Land the bar on a clean "complete" only now that the refresh has
         # returned: 100 of 100 after a staged build, else 1 of 1.
         if self._staged:
-            self.set_completed(100)
+            self.set_completed(100, STEP_DONE)
         else:
             self.set_total(1)
-            self.advance(1)
+            self.advance(1, description=STEP_DONE)
         self.summary = "synced" if verb == "sync" else "indexed"

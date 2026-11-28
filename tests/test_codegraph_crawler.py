@@ -241,6 +241,8 @@ def test_a_full_build_rises_through_the_bands_and_lands_on_100_at_the_end(
     named = during.index(next(s for s in during if s[2] == "resolving"))
     assert during[named][0] == during[named - 1][0] == 50
     assert (final.completed, final.total) == (100, 100)
+    # The step's end is marked at once: the scan keeps running after it.
+    assert final.description == "done"
 
 
 def test_the_stage_scale_is_short_of_100_when_the_refresh_fails(
@@ -268,6 +270,8 @@ def test_the_stage_scale_is_short_of_100_when_the_refresh_fails(
 
     assert done == [(45, 100)]  # 90% of parsing: short of 100 when it failed
     assert crawler.warning is not None and "failed (exit 1)" in crawler.warning
+    # The failure is marked on the task as soon as the step ends.
+    assert progress.tasks[0].description == "failed"
 
 
 def test_a_sync_reports_no_stage_and_lands_on_one_of_one(
@@ -285,6 +289,7 @@ def test_a_sync_reports_no_stage_and_lands_on_one_of_one(
         task = progress.tasks[0]
 
     assert (task.completed, task.total) == (1, 1)
+    assert task.description == "done"
 
 
 def test_the_stage_bands_are_contiguous_and_stop_short_of_100() -> None:

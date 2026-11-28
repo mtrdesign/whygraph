@@ -177,6 +177,27 @@ describe("phaseRows", () => {
     ).toBe("partial");
   });
 
+  it("ends the CodeGraph row when its task is marked, while the scan runs on", () => {
+    const start = ev({ type: "start", phase_total: 1, phases: ["Core commits"] });
+    const cg = (completed: number, total: number | null, description: string) =>
+      ev({ type: "task", name: "codegraph", completed, total, description });
+    const outcome = (...events: ReturnType<typeof ev>[]) => codegraphOutcome(fold([start, ...events]));
+    // Still building: the last stage at its band's top is not the end.
+    expect(outcome(cg(99, 100, "syncing"))).toBe("running");
+    expect(outcome(cg(100, 100, "syncing"))).toBe("running");
+    // The child marks the end of the step on the task itself.
+    expect(outcome(cg(100, 100, "done"))).toBe("ok");
+    expect(outcome(cg(1, 1, "done"))).toBe("ok");
+    expect(outcome(cg(45, 100, "failed"))).toBe("failed");
+    // The result block still decides once it arrives.
+    expect(
+      outcome(
+        cg(100, 100, "done"),
+        ev({ type: "result", status: "ok", crawlers: [], codegraph: { status: "ok", index_state: "partial" } }),
+      ),
+    ).toBe("partial");
+  });
+
   it("labels the build stages from a fixed map and shows a plain spinner for an unknown key", () => {
     const task = (description: string, completed = 30) => ({ name: "codegraph", completed, total: 100, description });
     expect(codegraphStage(task("scanning", 2))).toEqual({ label: "Listing files", percent: 2 });

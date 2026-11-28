@@ -1583,7 +1583,7 @@ def test_a_full_scan_streams_the_code_index_stages_and_the_core_task_waits(
     assert cg[1]["description"] == "codegraph init -i"
     staged = [e for e in cg if e["total"] == 100]
     assert {e["description"] for e in staged} >= {"scanning", "parsing", "resolving"}
-    assert {e["description"] for e in staged} <= {
+    assert {e["description"] for e in staged[:-1]} <= {
         "scanning",
         "parsing",
         "resolving",
@@ -1591,7 +1591,9 @@ def test_a_full_scan_streams_the_code_index_stages_and_the_core_task_waits(
     completed = [e["completed"] for e in staged]
     assert completed == sorted(completed)
     assert 5 <= max(completed[:-1]) < 100  # parsing and resolving were seen
+    # The end of the step is marked on its own task, before the scan ends.
     assert (cg[-1]["completed"], cg[-1]["total"]) == (100, 100)
+    assert cg[-1]["description"] == "done"
     # Core: announced with no total, then "waiting_index", before the index is done.
     core_events = [(i, e) for i, e in enumerate(events) if e.get("name") == "core"]
     assert core_events[0][1]["total"] is None

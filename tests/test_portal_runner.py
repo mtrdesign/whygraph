@@ -4049,3 +4049,37 @@ def test_the_lock_file_wait(tmp_path: Path) -> None:
     assert _codegraph_lock_released(tmp_path, 0.3) is False  # live PID
     lock.write_text("garbage")
     assert _codegraph_lock_released(tmp_path, 0.3) is False  # unparseable: wait
+
+
+def test_stream_reads_frames_off_the_event_loop(
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    portal: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plan 65 step 7: ``_stream`` reads the run file in a worker thread."""
+    import asyncio
+
+    import whygraph.portal.runner as runner_mod
+
+    on_loop: list[bool] = []
+    real = runner_mod._read_frames
+
+    def spy(path: Path, pos: int):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(path, pos)
+
+    monkeypatch.setattr(runner_mod, "_read_frames", spy)
+    root = make_repo(env.shared, "demo")
+    seed_codegraph(root)
+    portal.post("/api/projects", json={"source": "local", "path": str(root)})
+    init = portal.post("/api/projects/demo/init", json={"agents": []}).json()
+    run_id = init["initial_run_id"]
+    with portal.stream("GET", f"/api/projects/demo/scans/{run_id}/events") as r:
+        for _ in r.iter_text():
+            pass
+    assert on_loop and not any(on_loop)

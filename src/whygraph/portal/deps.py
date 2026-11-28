@@ -1295,6 +1295,12 @@ def checked_db_paths(project: BoundProject) -> None:
         raise unsafe_path_error(exc) from exc
 
 
+def _checked_db_present(project: BoundProject) -> bool:
+    """Run :func:`checked_db_paths`, then say whether the DB file exists."""
+    checked_db_paths(project)
+    return project.db_path.is_file()
+
+
 async def require_initialized(state: PortalState, project: BoundProject) -> None:
     """Gate on Initialize, then migrate the project DB once (``409`` otherwise).
 
@@ -1313,14 +1319,14 @@ async def require_initialized(state: PortalState, project: BoundProject) -> None
         ``409 {"code": "unsafe_path"}`` when a DB path is a symlink
         (checked first, before anything follows it).
     """
-    checked_db_paths(project)
+    db_present = await anyio.to_thread.run_sync(_checked_db_present, project)
     if project.source == "platform":
         # A linked project has no local WhyGraph DB: only Initialize gates it,
         # and a leftover whygraph.db is neither required nor migrated.
         if project.initialized_at is None:
             raise ApiError(409, "not initialized", code="not_initialized")
         return
-    if project.initialized_at is None or not project.db_path.is_file():
+    if project.initialized_at is None or not db_present:
         raise ApiError(409, "not initialized", code="not_initialized")
     try:
         await anyio.to_thread.run_sync(state.migrations.ensure, project.ctx)

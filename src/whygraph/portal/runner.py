@@ -3546,7 +3546,7 @@ class ScanRunner:
                     yield f"id: {pos}\nevent: end\ndata: {json.dumps(end)}\n\n"
                     return
             finished = run_id not in self._live
-            frames, pos = _read_frames(path, pos)
+            frames, pos = await anyio.to_thread.run_sync(_read_frames, path, pos)
             for frame in frames:
                 yield frame
             if frames:

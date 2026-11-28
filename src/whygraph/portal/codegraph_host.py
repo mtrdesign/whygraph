@@ -1207,8 +1207,8 @@ class CodeGraphHost:
 
     # -- the owner task -----------------------------------------------------
 
-    @contextmanager
-    def _open_log(self, reason: str) -> Iterator[IO[str]]:
+    def _open_log_fd(self, reason: str) -> int:
+        """Rotate the log and open it (blocking; run it in a worker thread)."""
         path = self.log_path
         try:
             if path.stat().st_size > LOG_ROTATE_BYTES:
@@ -1219,13 +1219,13 @@ class CodeGraphHost:
             path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600
         )
         os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as errlog:
-            yield errlog
+        return fd
 
     async def _owner(self, child: _Child) -> None:
         offset = 0
         try:
-            with self._open_log(child.reason) as errlog:
+            log_fd = await anyio.to_thread.run_sync(self._open_log_fd, child.reason)
+            with os.fdopen(log_fd, "a", encoding="utf-8") as errlog:
                 offset = errlog.tell()
                 env = hosted_env(self.home)
                 async with _stdio_child(
@@ -1233,7 +1233,7 @@ class CodeGraphHost:
                 ) as (process, read, write):
                     child.pid, child.process = process.pid, process
                     child.since = _now_iso()
-                    self._write_hosts(process.pid)
+                    await anyio.to_thread.run_sync(self._write_hosts, process.pid)
                     errlog.write(
                         f"--- start {_now_iso()} pid {process.pid} "
                         f"reason {child.reason} ---\n"
@@ -1274,7 +1274,10 @@ class CodeGraphHost:
             child.ready.set()
             child.done.set()
             if child.pid is not None:
-                self._write_hosts(None)
+                # Shielded: the owner is usually being cancelled here, and the
+                # pid record must still be cleared.
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(self._write_hosts, None)
             if child.crashed:
                 await anyio.to_thread.run_sync(self._log_crash_tail, child, offset)
             else:

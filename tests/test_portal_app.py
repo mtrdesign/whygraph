@@ -957,6 +957,27 @@ def test_a_failing_portal_migration_serves_a_degraded_app(
         )
 
 
+def test_a_slow_repo_path_check_does_not_block_the_event_loop(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan 65 step 7: ``require_initialized`` checks the repo off the loop."""
+    from whygraph.portal import deps
+
+    with portal_client() as client:
+        client.post("/api/portal/setup", json={"display_name": "Tess"})
+        initialized_repo(client, env, "demo")
+        monkeypatch.setattr(deps, "checked_db_paths", lambda project: time.sleep(2))
+        slow = threading.Thread(
+            target=lambda: client.get("/api/projects/demo/overview"), daemon=True
+        )
+        slow.start()
+        time.sleep(0.3)
+        started = time.monotonic()
+        assert client.get("/api/portal/state").status_code == 200
+        assert time.monotonic() - started < 1.0
+        slow.join(10)
+
+
 def test_the_instance_lock_keeps_a_second_portal_off_the_database(
     env: SimpleNamespace,
 ) -> None:

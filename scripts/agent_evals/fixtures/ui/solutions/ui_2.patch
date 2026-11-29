@@ -1,0 +1,26 @@
+diff --git a/web/src/pages/ProjectsPage.tsx b/web/src/pages/ProjectsPage.tsx
+index 37a25e9..b4abc3c 100644
+--- a/web/src/pages/ProjectsPage.tsx
++++ b/web/src/pages/ProjectsPage.tsx
+@@ -1,5 +1,6 @@
+ import { useEffect, useState } from "react";
+ import { Button } from "../components/ui/Button";
++import { ConfirmAction } from "../components/portal/ConfirmAction";
+ import { Toolbar } from "../components/portal/Toolbar";
+ import { EmptyNotice } from "../components/portal/EmptyNotice";
+ import { ProjectForm } from "./ProjectForm";
+@@ -53,9 +54,11 @@ export function ProjectsPage() {
+               <Button variant="quiet" onClick={() => setEditing(project)}>
+                 Edit
+               </Button>
+-              <Button variant="danger" onClick={() => void remove(project.id)}>
+-                Delete
+-              </Button>
++              <ConfirmAction
++                label="Delete"
++                message={`Delete ${project.name}?`}
++                onConfirm={() => void remove(project.id)}
++              />
+             </li>
+           ))}
+         </ul>

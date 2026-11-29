@@ -1,0 +1,48 @@
+diff --git a/web/src/pages/ProjectsPage.tsx b/web/src/pages/ProjectsPage.tsx
+index 37a25e9..e50a4c4 100644
+--- a/web/src/pages/ProjectsPage.tsx
++++ b/web/src/pages/ProjectsPage.tsx
+@@ -1,5 +1,6 @@
+ import { useEffect, useState } from "react";
+ import { Button } from "../components/ui/Button";
++import { Select } from "../components/ui/Select";
+ import { Toolbar } from "../components/portal/Toolbar";
+ import { EmptyNotice } from "../components/portal/EmptyNotice";
+ import { ProjectForm } from "./ProjectForm";
+@@ -8,16 +9,17 @@ type Project = { id: number; name: string; status: string };
+ 
+ export function ProjectsPage() {
+   const [projects, setProjects] = useState<Project[]>([]);
++  const [statusFilter, setStatusFilter] = useState("");
+   const [editing, setEditing] = useState<Project | "new" | null>(null);
+ 
+   async function load() {
+-    const response = await fetch("/api/projects");
++    const response = await fetch(statusFilter ? `/api/projects?status=${statusFilter}` : "/api/projects");
+     setProjects(await response.json());
+   }
+ 
+   useEffect(() => {
+     void load();
+-  }, []);
++  }, [statusFilter]);
+ 
+   async function remove(id: number) {
+     await fetch(`/api/projects/${id}`, { method: "DELETE" });
+@@ -42,6 +44,16 @@ export function ProjectsPage() {
+       <Toolbar title="Projects">
+         <Button onClick={() => setEditing("new")}>New project</Button>
+       </Toolbar>
++      <Select
++        value={statusFilter}
++        onChange={setStatusFilter}
++        options={[
++          { value: "", label: "All statuses" },
++          { value: "active", label: "Active" },
++          { value: "paused", label: "Paused" },
++          { value: "archived", label: "Archived" },
++        ]}
++      />
+       {projects.length === 0 ? (
+         <EmptyNotice title="No projects yet" hint="Create the first one with New project." />
+       ) : (

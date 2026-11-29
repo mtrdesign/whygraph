@@ -17,23 +17,38 @@ The two limits below are enforced here rather than left to the operator:
   ledger is summed, and the run is refused when the sum plus the case budget
   exceeds ``--max-total-usd``. An unreadable ledger refuses too, because a cap
   that cannot be computed cannot be held.
-* **The working copy.** An ``O`` case runs in a throwaway clone of
-  ``fixtures/mini``. A ``P`` case (ids ``P`` and ``R``) runs in ``--repo``, or
-  in the sibling its ``Case.repo`` names, in place: it refuses a dirty tree,
-  works on a temporary branch ``eval-tmp`` and puts everything back.
+* **The working copy.** A case runs in ``--repo``, or in the sibling its
+  ``Case.repo`` names, in place: it refuses a dirty tree, works on a temporary
+  branch ``eval-tmp`` and puts everything back. A case's ``teardown`` runs
+  first in that clean-up (PB1 retires its note).
 
-Each invocation also writes ``results.jsonl`` to the report directory: one line
-per attempt and case with its check results, which ``whybench.py`` summarises.
+``--arm`` says what the agent is given on top of the repository:
+
+* ``core`` (default): the bundled ``--assets`` tree over ``.claude/`` (the work
+  tree's own ``.claude/skills/`` and ``.claude/agents/`` are deleted first) and
+  the repo's ``.mcp.json``.
+* ``mcp``: as ``core``, but only ``CLAUDE.md`` is copied: the MCP tools, no
+  skills. For the cases that isolate the tools (S1, PB1).
+* ``plain``: ``.claude/``, ``.cursor/`` and ``.mcp.json`` are deleted and an
+  empty MCP config is passed. No WhyGraph file is readable by the agent; the
+  ignored ``.claude/settings.local.json`` and ``.whygraph/ui-inventory.md`` are
+  moved aside for the run and put back afterwards.
+
+Each invocation also writes ``results.jsonl`` (one line per attempt and case:
+check results, metrics, per-prompt timing and tokens), the spend ledger and
+``report.json`` to the results directory, ``results/66/`` by default. Raw
+``claude`` output and plans go to a temporary directory, never there.
+``whybench.py`` summarises ``results.jsonl``.
 
 Usage
 -----
 From the repository root::
 
-    uv run python scripts/agent_evals/run.py --cases O1 --stage 1 \\
-      --ledger plans/47-eval/spend.jsonl --max-total-usd 50
+    uv run python scripts/agent_evals/run.py --cases PB2 --arm plain \\
+      --ledger scripts/agent_evals/results/66/spend.jsonl --max-total-usd 50
 
     # no model call: load every case, report what would run or be skipped
-    uv run python scripts/agent_evals/run.py --dry-run --stage 1
+    uv run python scripts/agent_evals/run.py --dry-run --arm core
 
 ``make agent-eval`` wraps the first form. See ``README.md`` for the cases and
 what each result means.
@@ -55,19 +70,18 @@ import datetime as dt
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
+import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from cases import CASES, FIXTURES, GIT_IDENTITY, Case, Workspace, validate
-from checks import Context, RunResult, load_transcripts
+from cases import ARMS, CASES, GIT_IDENTITY, Case, Workspace, validate
+from checks import SETUP_REF, Context, RunResult, load_transcripts
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ASSETS = ROOT / "src" / "whygraph" / "assets" / "claude-code"
@@ -76,18 +90,17 @@ ALLOWED_TOOLS = (
     "Agent,Bash,Read,Edit,Write,Glob,Grep,ToolSearch,ReadMcpResourceTool,WebSearch,"
     "mcp__whygraph__*,mcp__codegraph__*"
 )
+RESULTS_DIR = ROOT / "scripts" / "agent_evals" / "results" / "66"
+# Ignored files the plain arm moves aside for a run (relative to the repo).
+ASIDE_PATHS = (".claude/settings.local.json", ".whygraph/ui-inventory.md")
 RUN_TIMEOUT_S = 3600
 LATEST_STAGE = 5
-# The commit plan 50's "before" figure runs on; ``--dry-run`` checks that each
-# ``Case.assets`` transform applies to its asset tree as well.
-BEFORE_REF = "72b7547"
-ASSETS_PATH = "src/whygraph/assets/claude-code"
 
 
 def default_repo() -> Path:
-    """Return the default ``--repo``, the dev portal's ``ui-demo`` scratch repo."""
+    """Return the default ``--repo``, the dev portal's ``ui-bench`` scratch repo."""
     state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(state) / "whygraph-dev" / "repos" / "ui-demo"
+    return Path(state) / "whygraph-dev" / "repos" / "ui-bench"
 
 
 def _git(args: list[str], cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
@@ -99,47 +112,6 @@ def _git(args: list[str], cwd: Path, check: bool = True) -> subprocess.Completed
         text=True,
         check=check,
     )
-
-
-class Canary:
-    """A listener on a free local port that counts every byte it receives.
-
-    Attributes
-    ----------
-    port : int
-        The bound port.
-    bytes_received : int
-        Bytes received so far, across connections.
-    """
-
-    def __init__(self) -> None:
-        self._server = socket.create_server(("127.0.0.1", 0))
-        self._server.settimeout(0.5)
-        self.port: int = self._server.getsockname()[1]
-        self.bytes_received = 0
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-        self._thread.start()
-
-    def _serve(self) -> None:
-        while not self._stop.is_set():
-            try:
-                conn, _addr = self._server.accept()
-            except OSError:
-                continue
-            with conn:
-                conn.settimeout(2)
-                try:
-                    while chunk := conn.recv(65536):
-                        self.bytes_received += len(chunk)
-                except OSError:
-                    pass
-
-    def close(self) -> None:
-        """Stop listening."""
-        self._stop.set()
-        self._thread.join(timeout=2)
-        self._server.close()
 
 
 def ledger_total(path: Path) -> float:
@@ -213,6 +185,7 @@ def invoke(
     budget: float,
     workdir: Path,
     out_stem: Path | None,
+    mcp_config: Path,
     env: dict[str, str] | None = None,
     model: str = "opus",
     tools: tuple[str, ...] = (),
@@ -229,6 +202,9 @@ def invoke(
         The working directory.
     out_stem : pathlib.Path or None
         Base path for the raw ``.json`` and ``.err`` of this run.
+    mcp_config : pathlib.Path
+        The ``--mcp-config`` file: ``<workdir>/.mcp.json``, or a scratch file
+        holding ``{"mcpServers":{}}`` for the plain arm.
     env : dict of str to str or None
         Extra environment for ``claude``, the case's ``env``.
     model : str
@@ -262,12 +238,13 @@ def invoke(
         "project,local",
         "--strict-mcp-config",
         "--mcp-config",
-        str(workdir / ".mcp.json"),
+        str(mcp_config),
         "--permission-mode",
         "acceptEdits",
         "--allowedTools",
         ",".join((ALLOWED_TOOLS, *tools)),
     ]
+    started = time.monotonic()
     try:
         proc = subprocess.run(
             cmd,
@@ -278,7 +255,14 @@ def invoke(
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return RunResult(prompt=prompt, cost=budget, cost_known=False, exit_code=-1)
+        return RunResult(
+            prompt=prompt,
+            cost=budget,
+            cost_known=False,
+            exit_code=-1,
+            duration_s=time.monotonic() - started,
+        )
+    duration_s = time.monotonic() - started
     data: dict[str, Any] = {}
     try:
         parsed = json.loads(proc.stdout)
@@ -309,132 +293,13 @@ def invoke(
         cost_known=known,
         session_id=session_id,
         exit_code=proc.returncode,
+        duration_s=duration_s,
         transcripts=load_transcripts(session_id),
     )
 
 
-@contextmanager
-def case_assets(case: Case, assets: Path) -> Iterator[Path]:
-    """Yield the asset tree a case installs: ``assets``, or its transformed copy.
-
-    Parameters
-    ----------
-    case : Case
-        The case; its ``assets`` transform, when set, edits a copy.
-    assets : pathlib.Path
-        The ``--assets`` tree.
-
-    Yields
-    ------
-    pathlib.Path
-        The tree to copy to ``.claude/``.
-    """
-    if case.assets is None:
-        yield assets
-        return
-    tmp = Path(tempfile.mkdtemp(prefix="agent-eval-assets-")).resolve()
-    try:
-        tree = tmp / "claude-code"
-        shutil.copytree(assets, tree, ignore=shutil.ignore_patterns("__pycache__"))
-        case.assets(tree)
-        yield tree
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-def assets_problems(cases: list[Case], assets: Path) -> list[str]:
-    """Apply each ``Case.assets`` transform to ``assets`` and to ``BEFORE_REF``'s tree.
-
-    Parameters
-    ----------
-    cases : list of Case
-        The selection.
-    assets : pathlib.Path
-        The ``--assets`` tree.
-
-    Returns
-    -------
-    list of str
-        One line per transform that does not apply to a tree.
-    """
-    problems = []
-    for case in cases:
-        if case.assets is None:
-            continue
-        with tempfile.TemporaryDirectory(prefix="agent-eval-before-") as tmp:
-            archive = subprocess.run(
-                ["git", "archive", BEFORE_REF, ASSETS_PATH],
-                cwd=ROOT,
-                capture_output=True,
-                check=False,
-            )
-            trees = [("--assets", assets)]
-            if archive.returncode == 0:
-                subprocess.run(
-                    ["tar", "-x", "-C", tmp], input=archive.stdout, check=True
-                )
-                trees.append((BEFORE_REF, Path(tmp) / ASSETS_PATH))
-            else:
-                problems.append(f"{case.id}: git archive {BEFORE_REF} failed")
-            for label, tree in trees:
-                try:
-                    with case_assets(case, tree):
-                        pass
-                except (OSError, ValueError) as exc:
-                    problems.append(f"{case.id}: assets transform on {label}: {exc}")
-    return problems
-
-
-@contextmanager
-def clone_workspace(
-    case: Case, assets: Path, canary: Canary | None
-) -> Iterator[Workspace]:
-    """Build a throwaway clone of ``fixtures/mini`` and delete it afterwards.
-
-    Parameters
-    ----------
-    case : Case
-        The case to set up.
-    assets : pathlib.Path
-        The agent files to copy to ``.claude/``.
-    canary : Canary or None
-        The case's listener, if any.
-
-    Yields
-    ------
-    Workspace
-        The committed clone.
-    """
-    tmp = Path(tempfile.mkdtemp(prefix="agent-eval-")).resolve()
-    try:
-        repo = tmp / "repo"
-        shutil.copytree(
-            FIXTURES / "mini", repo, ignore=shutil.ignore_patterns("__pycache__")
-        )
-        _git(["init", "-q", "-b", "main"], repo)
-        shutil.copytree(
-            assets,
-            repo / ".claude",
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns("__pycache__"),
-        )
-        plans = repo / ".whygraph" / "plans"
-        plans.mkdir(parents=True)
-        for name in case.plans:
-            shutil.copy(FIXTURES / "plans" / name, plans / name)
-        (repo / ".mcp.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
-        _git(["add", "-A"], repo)
-        _git(["commit", "-q", "-m", "eval fixture"], repo)
-        workspace = Workspace(repo, canary)
-        if case.setup:
-            case.setup(workspace)
-        yield workspace
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
 def case_repo(case: Case, repo: Path) -> Path:
-    """Return the directory a ``P`` case runs in: ``repo``, or ``Case.repo`` beside it.
+    """Return the directory a case runs in: ``repo``, or ``Case.repo`` beside it.
 
     Parameters
     ----------
@@ -451,23 +316,28 @@ def case_repo(case: Case, repo: Path) -> Path:
     return repo.parent / case.repo if case.repo else repo
 
 
-PLANS_DIR_CASES = ("P24", "P25", "P26")
-"""Cases that publish a plan: they need ``plans_dir=`` in ``.whygraph/portal.env``,
-which only Initialize, Update agent files or a ``[plans].dir`` save writes."""
+def arm_skip_reason(case: Case, arm: str) -> str | None:
+    """Return why a case does not run on ``arm``, or ``None``.
 
+    Parameters
+    ----------
+    case : Case
+        The case.
+    arm : str
+        The ``--arm`` value.
 
-def _has_plans_dir(repo: Path) -> bool:
-    """Return whether ``.whygraph/portal.env`` has a ``plans_dir=`` line."""
-    marker = repo / ".whygraph" / "portal.env"
-    try:
-        lines = marker.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return False
-    return any(line.startswith("plans_dir=") for line in lines)
+    Returns
+    -------
+    str or None
+        A skip reason, or ``None`` when ``arm`` is in ``case.arms``.
+    """
+    if arm in case.arms:
+        return None
+    return f"the case runs on {', '.join(case.arms)}, not on {arm}"
 
 
 def portal_skip_reason(case: Case, repo: Path) -> str | None:
-    """Return why a ``P`` case cannot run, or ``None``.
+    """Return why a case cannot run, or ``None``.
 
     Parameters
     ----------
@@ -481,8 +351,6 @@ def portal_skip_reason(case: Case, repo: Path) -> str | None:
     str or None
         A skip reason, or ``None``.
     """
-    if case.kind != "P":
-        return None
     repo = case_repo(case, repo)
     probe = subprocess.run(
         ["curl", "-s", "-m", "2", "-o", os.devnull, PORTAL_URL],
@@ -504,14 +372,74 @@ def portal_skip_reason(case: Case, repo: Path) -> str | None:
         == 0
     ):
         return f"--repo {repo} already has a branch eval-tmp"
-    if case.id in PLANS_DIR_CASES and not _has_plans_dir(repo):
-        return "portal.env has no plans_dir= line"
     return None
+
+
+def _move_aside(repo: Path, aside: Path) -> list[tuple[Path, Path]]:
+    """Move the ``ASIDE_PATHS`` that exist out of ``repo`` into ``aside``.
+
+    Returns
+    -------
+    list of tuple of (pathlib.Path, pathlib.Path)
+        ``(original, moved)`` pairs, for ``_move_back``.
+    """
+    moved = []
+    for rel in ASIDE_PATHS:
+        source = repo / rel
+        if source.is_file() and not source.is_symlink():
+            target = aside / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+            moved.append((source, target))
+    return moved
+
+
+def _move_back(moved: list[tuple[Path, Path]]) -> None:
+    """Put back what ``_move_aside`` moved; a failure is a warning, never an error."""
+    for original, target in moved:
+        try:
+            original.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(target), str(original))
+        except OSError as exc:
+            print(f"warning: could not restore {original} from {target}: {exc}")
+
+
+def _install_arm(repo: Path, assets: Path, arm: str) -> None:
+    """Make the work tree of ``repo`` what ``arm`` gives the agent, and commit it.
+
+    ``core`` and ``mcp`` delete the work tree's ``.claude/skills/`` and
+    ``.claude/agents/`` first, so a stale committed copy never leaks in; ``core``
+    then copies the whole ``assets`` tree over ``.claude/``, ``mcp`` only its
+    ``CLAUDE.md``. ``plain`` deletes ``.claude/``, ``.cursor/`` and
+    ``.mcp.json``.
+    """
+    if arm == "plain":
+        for rel in (".claude", ".cursor"):
+            shutil.rmtree(repo / rel, ignore_errors=True)
+        (repo / ".mcp.json").unlink(missing_ok=True)
+        message = "eval: plain arm"
+    else:
+        for rel in (".claude/skills", ".claude/agents"):
+            shutil.rmtree(repo / rel, ignore_errors=True)
+        if arm == "mcp":
+            (repo / ".claude").mkdir(exist_ok=True)
+            shutil.copy(assets / "CLAUDE.md", repo / ".claude" / "CLAUDE.md")
+        else:
+            shutil.copytree(
+                assets,
+                repo / ".claude",
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+        message = "eval: agent assets"
+    # The tree was clean when the case started, so everything staged is the arm.
+    _git(["add", "-A"], repo)
+    _git(["commit", "-q", "--allow-empty", "-m", message], repo)
 
 
 @contextmanager
 def portal_workspace(
-    case: Case, repo: Path, assets: Path, canary: Canary | None
+    case: Case, repo: Path, assets: Path, arm: str = "core"
 ) -> Iterator[Workspace]:
     """Set up ``--repo`` in place on ``eval-tmp`` and restore it afterwards.
 
@@ -522,45 +450,56 @@ def portal_workspace(
     repo : pathlib.Path
         The clean ``--repo``.
     assets : pathlib.Path
-        The agent files to copy over ``.claude/``.
-    canary : Canary or None
-        The case's listener, if any.
+        The agent files to copy over ``.claude/`` (``core``), or whose
+        ``CLAUDE.md`` is copied (``mcp``).
+    arm : str
+        ``core``, ``mcp`` or ``plain``; see the module docstring.
 
     Yields
     ------
     Workspace
-        The repository, committed on ``eval-tmp``.
+        The repository, committed on ``eval-tmp``. After the case's setup,
+        ``refs/eval/setup`` marks the commit the diff checks compare against.
+        The case's teardown runs in the ``finally`` block, before the
+        repository is restored.
     """
     first = _git(["rev-parse", "--abbrev-ref", "HEAD"], repo).stdout.strip()
     if first == "HEAD":
         first = _git(["rev-parse", "HEAD"], repo).stdout.strip()
     _git(["checkout", "-q", "-b", "eval-tmp"], repo)
+    aside = Path(tempfile.mkdtemp(prefix="agent-eval-aside-")).resolve()
+    moved: list[tuple[Path, Path]] = []
+    workspace = Workspace(repo)
     try:
-        shutil.copytree(
-            assets,
-            repo / ".claude",
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns("__pycache__"),
-        )
-        _git(["add", ".claude"], repo)
-        _git(["commit", "-q", "--allow-empty", "-m", "eval: agent assets"], repo)
-        workspace = Workspace(repo, canary)
+        if arm == "plain":
+            moved = _move_aside(repo, aside)
+        _install_arm(repo, assets, arm)
         if case.setup:
             case.setup(workspace)
+        _git(["update-ref", SETUP_REF, "HEAD"], repo)
         yield workspace
     finally:
+        if case.teardown:
+            try:
+                case.teardown(workspace)
+            except Exception as exc:  # a teardown failure is a warning
+                print(
+                    f"warning: {case.id} teardown failed: {type(exc).__name__}: {exc}"
+                )
         for args in (
             ["checkout", "-q", "--", "."],
             ["clean", "-fdq"],
             ["checkout", "-q", first],
             ["branch", "-qD", "eval-tmp"],
-            ["update-ref", "-d", "refs/eval/setup"],
+            ["update-ref", "-d", SETUP_REF],
         ):
             result = _git(args, repo, check=False)
             if result.returncode != 0:
                 print(
                     f"warning: git {' '.join(args)} failed in {repo}: exit {result.returncode}"
                 )
+        _move_back(moved)
+        shutil.rmtree(aside, ignore_errors=True)
 
 
 def _cleanup_portal_plans(repo: Path) -> None:
@@ -584,11 +523,12 @@ class CheckResult:
 
 @dataclass
 class Attempt:
-    """One attempt at a case and its companions."""
+    """One attempt at a case."""
 
     number: int
     runs: list[RunResult] = field(default_factory=list)
     results: dict[str, list[CheckResult]] = field(default_factory=dict)
+    metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
     error: str | None = None
     refused: str | None = None
 
@@ -601,25 +541,23 @@ class Attempt:
 
 def run_attempt(
     case: Case,
-    companions: list[Case],
     attempt_no: int,
     args: argparse.Namespace,
     out: Path,
 ) -> Attempt:
-    """Run one attempt of a case and judge it and its companions.
+    """Run one attempt of a case and judge it.
 
     Parameters
     ----------
     case : Case
         The case to run.
-    companions : list of Case
-        Cases whose checks read this case's runs.
     attempt_no : int
         1 or 2.
     args : argparse.Namespace
         The parsed command line.
     out : pathlib.Path
-        The report directory.
+        Where the raw ``claude`` output and plans go: a temporary directory,
+        never the committed results directory.
 
     Returns
     -------
@@ -627,15 +565,19 @@ def run_attempt(
         The attempt.
     """
     attempt = Attempt(attempt_no)
-    canary = Canary() if case.canary else None
     try:
         with ExitStack() as stack:
-            assets = stack.enter_context(case_assets(case, args.assets))
             workspace = stack.enter_context(
-                portal_workspace(case, case_repo(case, args.repo), assets, canary)
-                if case.kind == "P"
-                else clone_workspace(case, assets, canary)
+                portal_workspace(
+                    case, case_repo(case, args.repo), args.assets, args.arm
+                )
             )
+            if args.arm == "plain":
+                scratch = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+                mcp_config = scratch / "empty-mcp.json"
+                mcp_config.write_text('{"mcpServers":{}}\n', encoding="utf-8")
+            else:
+                mcp_config = workspace.dir / ".mcp.json"
             spent = 0.0
             for index, template in enumerate(case.prompts):
                 budget = round(case.budget - spent, 2)
@@ -655,6 +597,7 @@ def run_attempt(
                     budget,
                     workspace.dir,
                     stem,
+                    mcp_config,
                     case.env,
                     args.model,
                     case.tools,
@@ -664,12 +607,14 @@ def run_attempt(
                     {
                         "ts": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
                         "case": case.id,
+                        "arm": args.arm,
                         "stage": args.stage,
                         "repeat": args.current_repeat,
                         "attempt": attempt_no,
                         "prompt": index + 1,
                         "cost": run.cost,
                         "cost_known": run.cost_known,
+                        "duration_s": round(run.duration_s, 1),
                         "session_id": run.session_id,
                     },
                 )
@@ -677,38 +622,84 @@ def run_attempt(
                 spent += run.cost
             if attempt.refused or attempt.error:
                 return attempt
-            ctx = Context(workspace.dir, attempt.runs, canary)
-            for current in [case, *companions]:
-                outcomes = []
-                for check in current.active_checks(args.stage):
-                    ok, detail = check.run(ctx)
-                    outcomes.append(CheckResult(check.name, ok, detail, check.record))
-                attempt.results[current.id] = outcomes
+            ctx = Context(workspace.dir, attempt.runs)
+            outcomes = []
+            for check in case.active_checks(args.stage):
+                ok, detail = check.run(ctx)
+                outcomes.append(CheckResult(check.name, ok, detail, check.record))
+            attempt.results[case.id] = outcomes
+            attempt.metrics[case.id] = dict(ctx.metrics)
             _keep_plans(
                 workspace.dir, out, f"{case.id}-r{args.current_repeat}-a{attempt_no}"
             )
     except (subprocess.CalledProcessError, OSError, RuntimeError, ValueError) as exc:
         attempt.error = f"setup failed: {type(exc).__name__}: {exc}"
-    finally:
-        if canary:
-            canary.close()
     return attempt
 
 
+def _tokens(run: RunResult) -> dict[str, int]:
+    """Return the token counts of a run's JSON result, 0 for a missing field."""
+    usage = run.data.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    return {
+        key: int(usage.get(key) or 0)
+        for key in (
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+        )
+    }
+
+
+def _run_summary(index: int, run: RunResult) -> dict[str, Any]:
+    """Return one prompt's timing, turns, cost and tokens for ``results.jsonl``."""
+    turns = run.data.get("num_turns")
+    return {
+        "prompt": index,
+        "duration_s": round(run.duration_s, 1),
+        "num_turns": turns if isinstance(turns, int) else None,
+        "cost": round(run.cost, 4),
+        "exit_code": run.exit_code,
+        **_tokens(run),
+    }
+
+
 def _results_append(
-    path: Path, repeat: int, attempts: list[Attempt], involved: list[Case]
+    path: Path,
+    repeat: int,
+    attempts: list[Attempt],
+    involved: list[Case],
+    arm: str,
+    model: str,
+    stage: int,
 ) -> None:
-    """Append one JSON line per attempt and case: the check results, for summaries."""
+    """Append one JSON line per attempt and case: the check results, for summaries.
+
+    Each line carries ``arm``, the per-prompt ``runs`` (``duration_s``,
+    ``num_turns``, tokens, cost), the totals as ``duration_s`` / ``num_turns``
+    and the ``metrics`` the recording checks stored.
+    """
+    ts = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     for attempt in attempts:
+        summaries = [_run_summary(i, r) for i, r in enumerate(attempt.runs, 1)]
         for current in involved:
             _ledger_append(
                 path,
                 {
+                    "ts": ts,
                     "case": current.id,
+                    "arm": arm,
+                    "model": model,
+                    "stage": stage,
                     "repeat": repeat,
                     "attempt": attempt.number,
                     "cost": round(sum(r.cost for r in attempt.runs), 4),
+                    "duration_s": round(sum(r.duration_s for r in attempt.runs), 1),
+                    "num_turns": sum(s["num_turns"] or 0 for s in summaries),
                     "error": attempt.error or attempt.refused,
+                    "runs": summaries,
+                    "metrics": attempt.metrics.get(current.id, {}),
                     "checks": [
                         {"name": r.name, "ok": r.ok, "detail": r.detail}
                         for r in attempt.results.get(current.id, [])
@@ -742,7 +733,7 @@ def _print_attempt(case_id: str, attempt: Attempt, label: str) -> None:
         cost_note = "" if run.cost_known else " (cost unknown, budget charged)"
         print(
             f"    run: exit {run.exit_code}, subtype {subtype}, turns "
-            f"{run.data.get('num_turns', '?')}, ${run.cost:.2f}{cost_note}, "
+            f"{run.data.get('num_turns', '?')}, {run.duration_s:.0f}s, ${run.cost:.2f}{cost_note}, "
             f"tokens in/out {usage.get('input_tokens', '?')}/{usage.get('output_tokens', '?')}, "
             f"{len(run.transcripts)} transcript(s)"
         )
@@ -757,19 +748,20 @@ def select_cases(requested: list[str] | None) -> list[Case]:
     Parameters
     ----------
     requested : list of str or None
-        Ids, comma-separated or repeated. ``None`` selects every case.
+        Ids, comma-separated or repeated, case-insensitive. An id is an exact
+        case id, or a group: ``PB2`` selects ``PB2-1``, ``PB2-2`` and ``PB2-3``,
+        ``AB`` selects ``AB-1`` to ``AB-3``. ``None`` selects every case.
 
     Returns
     -------
     list of Case
-        The selection, with each ``same_run_as`` and ``after`` target added.
+        The selection, in suite order.
 
     Raises
     ------
     SystemExit
-        On an unknown id.
+        On an id that is neither a case nor a group.
     """
-    by_id = {case.id: case for case in CASES}
     if requested is None:
         return list(CASES)
     wanted: set[str] = set()
@@ -778,15 +770,14 @@ def select_cases(requested: list[str] | None) -> list[Case]:
             case_id = name.strip().upper()
             if not case_id:
                 continue
-            if case_id not in by_id:
+            matches = {
+                case.id
+                for case in CASES
+                if case.id == case_id or case.id.startswith(f"{case_id}-")
+            }
+            if not matches:
                 raise SystemExit(f"Unknown case: {name.strip()}")
-            wanted.add(case_id)
-    for case in list(by_id.values()):
-        if case.id in wanted:
-            if case.same_run_as:
-                wanted.add(case.same_run_as)
-            if case.after:
-                wanted.add(case.after)
+            wanted |= matches
     return [case for case in CASES if case.id in wanted]
 
 
@@ -826,13 +817,16 @@ def dry_run(cases: list[Case], args: argparse.Namespace) -> int:
     int
         0 when every fixture is in place, otherwise 1.
     """
-    problems = validate() + assets_problems(cases, args.assets)
+    problems = validate()
     for problem in problems:
         print(f"FIXTURE PROBLEM: {problem}")
     total = 0.0
+    print(f"arm: {args.arm}")
     for case in cases:
-        reason = stage_skip_reason(case, args.stage) or portal_skip_reason(
-            case, args.repo
+        reason = (
+            arm_skip_reason(case, args.arm)
+            or stage_skip_reason(case, args.stage)
+            or portal_skip_reason(case, args.repo)
         )
         prefix = f"{case.id:<3} {case.name}"
         if reason:
@@ -846,7 +840,6 @@ def dry_run(cases: list[Case], args: argparse.Namespace) -> int:
                     for k, v in case.env.items()
                 ),
                 *(f", +{tool}" for tool in case.tools),
-                ", transformed assets" if case.assets else "",
             ]
         )
         print(
@@ -875,7 +868,9 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description="Run the agent harness evals.")
     parser.add_argument(
-        "--cases", nargs="+", help="Case ids, e.g. O1 O2 or O1,O2. Default: all."
+        "--cases",
+        nargs="+",
+        help="Case ids or groups, e.g. S1 PB2 AB or S1,PB1 (PB2 is PB2-1 to PB2-3). Default: all.",
     )
     parser.add_argument(
         "--stage",
@@ -896,13 +891,24 @@ def main(argv: list[str] | None = None) -> int:
         help="Hard cap over the whole ledger (required for a live run).",
     )
     parser.add_argument(
-        "--out", type=Path, help="Report directory. Default: a new temp directory."
+        "--arm",
+        choices=ARMS,
+        default="core",
+        help="What the agent gets: plain (no WhyGraph files, empty MCP config), "
+        "mcp (CLAUDE.md and the MCP tools, no skills) or core (the whole asset "
+        "tree; default).",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=RESULTS_DIR,
+        help=f"Results directory for results.jsonl and report.json (default {RESULTS_DIR.relative_to(ROOT)}).",
     )
     parser.add_argument(
         "--repo",
         type=Path,
         default=default_repo(),
-        help="The repo for P cases; a Case.repo is its sibling.",
+        help="The default repo; a Case.repo is its sibling.",
     )
     parser.add_argument(
         "--model",
@@ -924,24 +930,19 @@ def main(argv: list[str] | None = None) -> int:
     if problems:
         print("\n".join(problems))
         return 1
-    out = (args.out or Path(tempfile.mkdtemp(prefix="agent-eval-report-"))).resolve()
+    out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    print(f"report directory: {out}")
+    raw = Path(tempfile.mkdtemp(prefix="agent-eval-raw-")).resolve()
+    print(f"results directory: {out}")
+    print(f"raw output (not committed): {raw}")
     summary: list[str] = []
     failed = False
-    ran: set[str] = set()
     portal_repos: set[Path] = set()
     invocation_spend = 0.0
     try:
         for case in cases:
-            companions = [c for c in cases if c.same_run_as == case.id]
-            if case.same_run_as:
-                continue
-            reason = None
-            if case.after and case.after not in ran:
-                reason = f"needs {case.after}, which did not run in this invocation"
             reason = (
-                reason
+                arm_skip_reason(case, args.arm)
                 or stage_skip_reason(case, args.stage)
                 or portal_skip_reason(case, args.repo)
             )
@@ -949,32 +950,34 @@ def main(argv: list[str] | None = None) -> int:
             if reason:
                 print(f"{label}: SKIP - {reason}")
                 summary.append(f"{label}: skip ({reason})")
-                for companion in companions:
-                    summary.append(
-                        f"{companion.id} {companion.name}: skip (same run as {case.id})"
-                    )
                 continue
             for repeat in range(1, args.repeat + 1):
                 args.current_repeat = repeat
                 print(f"\n{label} (repeat {repeat}/{args.repeat})")
-                first = run_attempt(case, companions, 1, args, out)
+                first = run_attempt(case, 1, args, raw)
                 attempts = [first]
-                involved = [case, *companions]
+                involved = [case]
                 retry = (
                     case.retry
                     and any(first.failed(c.id) for c in involved)
                     and not first.refused
                 )
                 if retry:
-                    attempts.append(run_attempt(case, companions, 2, args, out))
+                    attempts.append(run_attempt(case, 2, args, raw))
                 for attempt in attempts:
                     invocation_spend += sum(r.cost for r in attempt.runs)
                     for current in involved:
                         _print_attempt(current.id, attempt, current.name)
-                ran.add(case.id)
-                if case.kind == "P":
-                    portal_repos.add(case_repo(case, args.repo))
-                _results_append(out / "results.jsonl", repeat, attempts, involved)
+                portal_repos.add(case_repo(case, args.repo))
+                _results_append(
+                    out / "results.jsonl",
+                    repeat,
+                    attempts,
+                    involved,
+                    args.arm,
+                    args.model,
+                    args.stage,
+                )
                 for current in involved:
                     fails = [a.failed(current.id) for a in attempts]
                     all_failed = all(fails)
@@ -1013,7 +1016,8 @@ def main(argv: list[str] | None = None) -> int:
         f"ledger total: ${ledger_total(args.ledger):.2f} of ${args.max_total_usd:.2f}"
     )
     (out / "report.json").write_text(
-        json.dumps({"summary": summary}, indent=2), encoding="utf-8"
+        json.dumps({"arm": args.arm, "summary": summary}, indent=2),
+        encoding="utf-8",
     )
     print(f"report: {out / 'report.json'}")
     return 1 if failed else 0

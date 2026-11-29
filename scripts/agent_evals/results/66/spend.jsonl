@@ -1,0 +1,4 @@
+{"ts": "2026-11-29T15:32:56+00:00", "case": "S1", "arm": "plain", "stage": 5, "repeat": 1, "attempt": 1, "prompt": 1, "cost": 0.1721686, "cost_known": true, "duration_s": 30.8, "session_id": "dc309371-a65c-474e-9c12-29bc3133576e"}
+{"ts": "2026-11-29T15:34:02+00:00", "case": "PB1", "arm": "plain", "stage": 5, "repeat": 1, "attempt": 1, "prompt": 1, "cost": 0.1042626, "cost_known": true, "duration_s": 21.8, "session_id": "839dc091-2a37-41ea-8653-92f665335b68"}
+{"ts": "2026-11-29T15:34:19+00:00", "case": "PB1", "arm": "mcp", "stage": 5, "repeat": 1, "attempt": 1, "prompt": 1, "cost": 0.1122292, "cost_known": true, "duration_s": 16.8, "session_id": "f94fb701-3172-4409-9dd1-a1a1c784b850"}
+{"ts": "2026-11-29T15:34:57+00:00", "case": "S1", "arm": "mcp", "stage": 5, "repeat": 1, "attempt": 1, "prompt": 1, "cost": 0.19234, "cost_known": true, "duration_s": 37.1, "session_id": "2c5cc745-7feb-4db0-90f3-11d86c54f2b3"}

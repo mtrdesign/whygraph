@@ -1,10 +1,20 @@
 {
-  "arm": "plain",
+  "arm": "mcp",
   "summary": [
-    "UI1 a status filter dropdown: pass $0.19 (1 attempt(s))",
-    "UI1 a status filter dropdown: pass $0.19 (1 attempt(s))",
-    "UI1 a status filter dropdown: pass $0.20 (1 attempt(s))",
-    "UI1 a status filter dropdown: pass $0.21 (1 attempt(s))",
-    "UI1 a status filter dropdown: pass $0.18 (1 attempt(s))"
+    "NB-1 note-only task 1, with the note: pass $0.20 (1 attempt(s))",
+    "NB-1 note-only task 1, with the note: pass $0.16 (1 attempt(s))",
+    "NB-1 note-only task 1, with the note: pass $0.16 (1 attempt(s))",
+    "NB-1 note-only task 1, with the note: pass $0.24 (1 attempt(s))",
+    "NB-1 note-only task 1, with the note: pass $0.16 (1 attempt(s))",
+    "NB-2 note-only task 2, with the note: pass $0.29 (1 attempt(s))",
+    "NB-2 note-only task 2, with the note: pass $0.28 (1 attempt(s))",
+    "NB-2 note-only task 2, with the note: pass $0.24 (1 attempt(s))",
+    "NB-2 note-only task 2, with the note: pass $0.22 (1 attempt(s))",
+    "NB-2 note-only task 2, with the note: pass $0.24 (1 attempt(s))",
+    "NB-3 note-only task 3, with the note: pass $0.22 (1 attempt(s))",
+    "NB-3 note-only task 3, with the note: pass $0.25 (1 attempt(s))",
+    "NB-3 note-only task 3, with the note: pass $0.23 (1 attempt(s))",
+    "NB-3 note-only task 3, with the note: pass $0.24 (1 attempt(s))",
+    "NB-3 note-only task 3, with the note: pass $0.23 (1 attempt(s))"
   ]
 }

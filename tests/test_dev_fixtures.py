@@ -152,7 +152,7 @@ COMPONENTS = (
     "Toolbar",
     "EmptyNotice",
 )
-HIDDEN = ("ui_s1", "ui_1", "ui_2")
+HIDDEN = ("ui_s1", "ui_1", "ui_2", "nb_1", "nb_2", "nb_3")
 HEX_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 
 

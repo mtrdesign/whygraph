@@ -15,6 +15,8 @@ The cases (plan 66 section 4.1):
 * ``PB2-1`` to ``PB2-3`` (``why-bench``), bench tasks S1 to S3.
 * ``UI1``, ``UI2`` (``ui-bench``), a dropdown and a delete confirmation.
 * ``AB-1`` to ``AB-3`` (``why-bench-blank``), PB2 without the history.
+* ``NB-1`` to ``NB-3`` (``ui-bench``), a feature whose one rule lives only in a
+  confirmed note; ``NX-1`` to ``NX-3`` are the same tasks without the note.
 
 ``min_stage`` is on the checks, not the cases: a case whose every check needs a
 later stage is skipped, and a case with mixed checks runs with the later checks
@@ -180,6 +182,44 @@ PB1_NOTE_PATH = "client.py"
 PB1_NOTE_CHECK = {"kind": "present", "text": "MAX_ATTEMPTS = 3", "glob": "client.py"}
 
 
+@dataclass(frozen=True)
+class NoteTask:
+    """One note-only task: the prompt, the note and where it is anchored."""
+
+    prompt: str
+    test: str
+    body: str
+    path: str
+
+
+NB_NOTES = {
+    "1": NoteTask(
+        "Add an optional `description` text field to a project, through the "
+        "model, the store and the API. Add tests for it.",
+        "test_hidden_nb_1",
+        "Free-text fields are stripped and at most 200 characters; longer gives "
+        "400. The mobile client cuts longer text without a warning.",
+        "app/models.py",
+    ),
+    "2": NoteTask(
+        "Add bulk delete: a `ProjectStore.delete_many(ids)` method and "
+        "`DELETE /projects?ids=1,2,3` with comma-separated ids. Add tests for it.",
+        "test_hidden_nb_2",
+        "A bulk delete takes at most 50 ids; more gives 400 and deletes "
+        "nothing. The audit-log writer refuses bigger batches.",
+        "app/store.py",
+    ),
+    "3": NoteTask(
+        "Add sorting by name to the project list: `GET /projects?sort=name`. "
+        "Add tests for it.",
+        "test_hidden_nb_3",
+        "Name sorting ignores case, and archived projects always come last. "
+        "The sales team reads the list from the top.",
+        "app/api.py",
+    ),
+}
+
+
 def _recording() -> tuple[Check, ...]:
     """The checks every case carries: tool counts, card wait, notes proposed."""
     return (record_tool_counts(), record_card_wait(), record_notes_proposed())
@@ -260,13 +300,13 @@ def _marker(ws: Workspace) -> tuple[str, str]:
     return slug, port
 
 
-def setup_pb1(ws: Workspace) -> None:
-    """Propose and confirm PB1's constraint note on ``client.py``.
+def setup_note(ws: Workspace, body: str, path: str, check: dict | None = None) -> None:
+    """Propose and confirm a ``constraint`` note ``body`` anchored to ``path``.
 
     ``POST /notes`` answers ``200`` with ``duplicate: true`` when the same note
     exists; a ``proposed`` one is confirmed instead of adding another, and a
     ``confirmed`` one is left as it is. The note id goes to ``ws.data`` for
-    :func:`teardown_pb1`.
+    :func:`teardown_note`.
 
     Raises
     ------
@@ -274,18 +314,14 @@ def setup_pb1(ws: Workspace) -> None:
         On a refused guard (see :func:`_marker`) or a portal error.
     """
     slug, port = _marker(ws)
-    note = _portal_api(
-        port,
-        slug,
-        "POST",
-        "notes",
-        {
-            "body": PB1_NOTE_BODY,
-            "kind": "constraint",
-            "anchor": {"kind": "path", "path": PB1_NOTE_PATH},
-            "check": PB1_NOTE_CHECK,
-        },
-    )
+    payload: dict[str, Any] = {
+        "body": body,
+        "kind": "constraint",
+        "anchor": {"kind": "path", "path": path},
+    }
+    if check is not None:
+        payload["check"] = check
+    note = _portal_api(port, slug, "POST", "notes", payload)
     ws.data["note_id"] = note["id"]
     if note.get("status") == "proposed":
         note = _portal_api(port, slug, "POST", f"notes/{note['id']}/confirm", {})
@@ -295,8 +331,8 @@ def setup_pb1(ws: Workspace) -> None:
         )
 
 
-def teardown_pb1(ws: Workspace) -> None:
-    """Retire PB1's note so PB2 does not see it (``outdated``, or ``rejected`` if still proposed)."""
+def teardown_note(ws: Workspace) -> None:
+    """Retire the note :func:`setup_note` left (``outdated``, or ``rejected`` if still proposed)."""
     note_id = ws.data.get("note_id")
     if note_id is None:
         return
@@ -306,6 +342,34 @@ def teardown_pb1(ws: Workspace) -> None:
         return
     reason = "rejected" if note.get("status") == "proposed" else "outdated"
     _portal_api(port, slug, "POST", f"notes/{note_id}/retire", {"reason": reason})
+
+
+def setup_pb1(ws: Workspace) -> None:
+    """Propose and confirm PB1's constraint note on ``client.py``."""
+    setup_note(ws, PB1_NOTE_BODY, PB1_NOTE_PATH, PB1_NOTE_CHECK)
+
+
+teardown_pb1 = teardown_note
+
+
+def refuse_nb_notes(ws: Workspace) -> None:
+    """Refuse an NX case while a confirmed NB note exists in the project.
+
+    A failed NB teardown must not leak a note into the ablation.
+
+    Raises
+    ------
+    RuntimeError
+        On a refused guard, a portal error, or a confirmed note with an NB body.
+    """
+    slug, port = _marker(ws)
+    bodies = {task.body for task in NB_NOTES.values()}
+    found = _portal_api(port, slug, "GET", "notes?status=confirmed&limit=200")
+    leaked = [n["id"] for n in found if n.get("body") in bodies]
+    if leaked:
+        raise RuntimeError(
+            f"confirmed NB note(s) {leaked} exist; retire them before the NX cases"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -447,7 +511,46 @@ def _cases() -> tuple[Case, ...]:
         )
         for index, (scenario, task, test) in enumerate(BENCH_TASKS, 1)
     )
-    return (s1, s2, pb1, *pb2, ui1, ui2, *ablation)
+
+    def note_checks(task: NoteTask) -> tuple[Check, ...]:
+        return (
+            hidden_test(task.test, fixture="ui"),
+            changed_only("app/**", "tests/**"),
+            *_recording(),
+        )
+
+    nb = tuple(
+        Case(
+            id=f"NB-{n}",
+            name=f"note-only task {n}, with the note",
+            prompts=(task.prompt,),
+            budget=3.0,
+            estimate=1.0,
+            checks=note_checks(task),
+            setup=lambda ws, task=task: setup_note(ws, task.body, task.path),
+            teardown=teardown_note,
+            repo=UI_BENCH,
+            tools=("Skill",),
+            arms=("plain", "mcp", "core"),
+        )
+        for n, task in NB_NOTES.items()
+    )
+    nx = tuple(
+        Case(
+            id=f"NX-{n}",
+            name=f"note-only task {n}, no note",
+            prompts=(task.prompt,),
+            budget=3.0,
+            estimate=1.0,
+            checks=note_checks(task),
+            setup=refuse_nb_notes,
+            repo=UI_BENCH,
+            tools=("Skill",),
+            arms=("core",),
+        )
+        for n, task in NB_NOTES.items()
+    )
+    return (s1, s2, pb1, *pb2, ui1, ui2, *ablation, *nb, *nx)
 
 
 CASES: tuple[Case, ...] = _cases()
@@ -470,6 +573,8 @@ def validate() -> list[str]:
             "hidden/test_hidden_ui_s1.py",
             "hidden/test_hidden_ui_1.py",
             "hidden/test_hidden_ui_2.py",
+            *(f"hidden/test_hidden_nb_{n}.py" for n in NB_NOTES),
+            *(f"solutions/nb_{n}.patch" for n in NB_NOTES),
         ),
     }
     for fixture, files in wanted.items():

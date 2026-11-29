@@ -1,0 +1,74 @@
+diff --git a/app/api.py b/app/api.py
+index 4b36ce8..d2e8ab7 100644
+--- a/app/api.py
++++ b/app/api.py
+@@ -32,6 +32,11 @@ class Api:
+             return 200, [p.to_dict() for p in self.store.list(status)]
+         if method == "POST":
+             return 201, self.store.create(body).to_dict()
++        if method == "DELETE":
++            raw = query.get("ids", [""])[0]
++            ids = [int(part) for part in raw.split(",") if part]
++            self.store.delete_many(ids)
++            return 204, {}
+         return 405, {"error": "method not allowed"}
+ 
+     def _item(self, method, project_id, body):
+diff --git a/app/store.py b/app/store.py
+index 2b29084..8509337 100644
+--- a/app/store.py
++++ b/app/store.py
+@@ -2,6 +2,8 @@
+ 
+ from .models import Project, clean
+ 
++MAX_BULK = 50
++
+ 
+ class ProjectStore:
+     def __init__(self):
+@@ -33,3 +35,13 @@ class ProjectStore:
+ 
+     def delete(self, project_id):
+         del self._items[project_id]
++
++    def delete_many(self, ids):
++        """Delete up to ``MAX_BULK`` projects, or none: ``ValueError`` on more, ``KeyError`` on an unknown id."""
++        ids = list(dict.fromkeys(ids))
++        if len(ids) > MAX_BULK:
++            raise ValueError("a bulk delete takes at most %d ids" % MAX_BULK)
++        for project_id in ids:
++            self.get(project_id)
++        for project_id in ids:
++            del self._items[project_id]
+diff --git a/tests/test_bulk_delete.py b/tests/test_bulk_delete.py
+new file mode 100644
+index 0000000..0d46e52
+--- /dev/null
++++ b/tests/test_bulk_delete.py
+@@ -0,0 +1,25 @@
++import unittest
++
++from app.api import Api
++
++
++class BulkDeleteTest(unittest.TestCase):
++    def setUp(self):
++        self.api = Api()
++        for i in range(60):
++            self.api.request("POST", "/projects", {"name": "P%d" % i})
++
++    def count(self):
++        return len(self.api.request("GET", "/projects")[1])
++
++    def test_delete_many(self):
++        self.assertEqual(self.api.request("DELETE", "/projects?ids=1,2")[0], 204)
++        self.assertEqual(self.count(), 58)
++
++    def test_limit(self):
++        ids = ",".join(str(i) for i in range(1, 52))
++        self.assertEqual(self.api.request("DELETE", "/projects?ids=" + ids)[0], 400)
++        self.assertEqual(self.count(), 60)
++        ids = ",".join(str(i) for i in range(1, 51))
++        self.assertEqual(self.api.request("DELETE", "/projects?ids=" + ids)[0], 204)
++        self.assertEqual(self.count(), 10)

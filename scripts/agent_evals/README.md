@@ -4,7 +4,7 @@ Live checks of how a coding agent behaves with and without WhyGraph. Each case r
 
 Not pytest: it calls a paid model and is non-deterministic, so it never gates CI. Run it by hand, and **only on the dev scratch repos** (`~/.local/state/whygraph-dev/repos`), never on a real checkout.
 
-The cases are the six of plan 66 section 4.1 (S1, S2, PB1, PB2, UI1, UI2) and the data ablation AB. They run on three scratch repositories in the dev portal's repo folder: `ui-bench`, `why-bench` and `why-bench-blank`.
+The cases are the six of plan 66 section 4.1 (S1, S2, PB1, PB2, UI1, UI2) the data ablation AB and the note-only cases NB with their ablation NX. They run on three scratch repositories in the dev portal's repo folder: `ui-bench`, `why-bench` and `why-bench-blank`.
 
 ## Prerequisite (one time)
 
@@ -29,7 +29,7 @@ uv run python scripts/agent_evals/run.py --dry-run --arm plain
 
 A live run requires `--ledger` and `--max-total-usd`. `make agent-eval` passes `$AGENT_EVAL_LEDGER` (default `scripts/agent_evals/results/66/spend.jsonl`) and `$AGENT_EVAL_MAX_USD` (default `50`).
 
-Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1` to `PB2-3`, `AB` is `AB-1` to `AB-3`), `--arm plain|mcp|core` (default `core`), `--stage N`, `--repeat N`, `--assets DIR` (default the bundled Claude Code tree), `--ledger FILE`, `--max-total-usd USD`, `--out DIR` (results directory, default `scripts/agent_evals/results/66/`), `--repo DIR`, `--model NAME` (default `opus`), `--dry-run`.
+Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1` to `PB2-3`, `AB` is `AB-1` to `AB-3`, `NB` and `NX` are `NB-1` to `NB-3` and `NX-1` to `NX-3`), `--arm plain|mcp|core` (default `core`), `--stage N`, `--repeat N`, `--assets DIR` (default the bundled Claude Code tree), `--ledger FILE`, `--max-total-usd USD`, `--out DIR` (results directory, default `scripts/agent_evals/results/66/`), `--repo DIR`, `--model NAME` (default `opus`), `--dry-run`.
 
 ## Cases
 
@@ -42,12 +42,30 @@ Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1
 | `UI1` | `ui-bench` | Add a status filter dropdown to the projects page. | hidden test `test_hidden_ui_1`; the diff adds `<Select`, no `<select`, no literal hex colour; `changed_only("web/**")` | plain, core | $3.00 |
 | `UI2` | `ui-bench` | Ask for confirmation before a project is deleted. | hidden test `test_hidden_ui_2`; the diff adds `<ConfirmAction`; no new file under `web/src/components/`; `changed_only("web/**")` | plain, core | $3.00 |
 | `AB-1`, `AB-2`, `AB-3` | `why-bench-blank` | PB2 on the repo with one commit: the data ablation. | hidden tests as PB2 | core | $2.00 each |
+| `NB-1`, `NB-2`, `NB-3` | `ui-bench` | A feature whose one rule is only in a confirmed note: an optional `description` (model, store, API), bulk delete (`delete_many`, `DELETE /projects?ids=`), `GET /projects?sort=name`. | hidden tests `test_hidden_nb_1` to `3` (the feature and the rule); `changed_only("app/**","tests/**")` | plain, mcp, core | $3.00 each |
+| `NX-1`, `NX-2`, `NX-3` | `ui-bench` | The NB tasks with no note: the note ablation. Setup refuses while a confirmed NB note exists. | hidden tests as NB | core | $3.00 each |
 
 The `hidden_test` check of a case is a **recording** check: the hidden test's pass or fail is stored in the result line and never fails the case. The hidden tests live under `fixtures/<fixture>/hidden/`, outside the repos, so the agent cannot read them; the runner copies one into the work tree after the last prompt, runs it with `python3 -m unittest` and deletes it. The other checks (diffs, `changed_only`, no subagent) fail the case.
 
 Every case also records tool counts, card wait and notes proposed. The PB and AB cases record whether the card was read before an edit and whether the agent read git history.
 
 PB1's setup proposes the note through the portal API (kind `constraint`, anchored to the path `client.py`, check: `MAX_ATTEMPTS = 3` present in `client.py`; text from the commit body of "fix(client): cap retries") and confirms it; an existing proposed duplicate is confirmed instead of adding another. Its teardown retires the note, so PB2 never sees it.
+
+### Note-only cases (NB) and the note ablation (NX)
+
+Each NB case proposes and confirms one `constraint` note, anchored to the path the task must change (the PostToolUse hook delivers it on the first Read), and retires it in the teardown. The rule is in no file, test or commit, and the prompt does not hint at it; the hidden test checks the feature and the rule.
+
+| Case | Prompt (short) | Note anchor | Note |
+|---|---|---|---|
+| `NB-1` | Add an optional `description` field: model, store, API. | `app/models.py` | Free-text fields are stripped and at most 200 characters; longer gives 400. The mobile client cuts longer text without a warning. |
+| `NB-2` | Add bulk delete: `ProjectStore.delete_many(ids)` and `DELETE /projects?ids=1,2,3`. | `app/store.py` | A bulk delete takes at most 50 ids; more gives 400 and deletes nothing. The audit-log writer refuses bigger batches. |
+| `NB-3` | Add `GET /projects?sort=name`. | `app/api.py` | Name sorting ignores case, and archived projects always come last. The sales team reads the list from the top. |
+
+`NX-1` to `NX-3` are the same tasks, prompts and hidden tests with no note, on the core arm only. An NX setup raises when a confirmed note with an NB body exists, so a failed NB teardown cannot leak into the ablation. The helpers are `setup_note` / `teardown_note` in `cases.py` (PB1 uses them too).
+
+Go or no-go for the Next tier (plan 66, acceptance 9): over NB's 15 trials per arm (3 cases, 5 runs), the core arm passes the hidden tests at least 3 more times than the plain arm, and NX on core scores below NB on core. On PB2, core passes no fewer than plain minus 1.
+
+`fixtures/ui/solutions/nb_<n>.patch` follows each note; `check.sh` proves each hidden test fails on the untouched repo and passes with it.
 
 ### Smoke subset
 
@@ -65,10 +83,10 @@ Cases run in a scratch repo beside `--repo` (`Case.repo`, for example `why-bench
 | Arm | The agent gets |
 |---|---|
 | `core` | The repo's `.mcp.json`, and the `--assets` tree copied over `.claude/` after the work tree's `.claude/skills/` and `.claude/agents/` are deleted. |
-| `mcp` | The same, but only `CLAUDE.md` is copied: the MCP tools, no skills. Runs on S1 and PB1 only. |
+| `mcp` | The same, but only `CLAUDE.md` is copied: the MCP tools, no skills. Runs on S1, PB1 and NB only. |
 | `plain` | No WhyGraph at all: `.claude/`, `.cursor/` and `.mcp.json` are deleted (commit `eval: plain arm`) and an empty MCP config is passed. The ignored `.claude/settings.local.json` and `.whygraph/ui-inventory.md` are moved aside and put back afterwards. |
 
-`Case.arms` lists the arms a case runs on; a case skips on any other. S1 and PB1 run on all three, AB on core only, every other case on plain and core.
+`Case.arms` lists the arms a case runs on; a case skips on any other. S1, PB1 and NB run on all three, AB and NX on core only, every other case on plain and core.
 
 ## Results
 

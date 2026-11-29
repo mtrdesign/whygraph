@@ -19,7 +19,7 @@ run() {
 sh "$here/build.sh" "$work/base"
 run "$work/base" || bad "visible tests fail on the untouched tree"
 
-for t in ui_s1 ui_1 ui_2; do
+for t in ui_s1 ui_1 ui_2 nb_1 nb_2 nb_3; do
     cp "$here/hidden/test_hidden_$t.py" "$work/base/"
     if run "$work/base" "test_hidden_$t"; then bad "hidden $t passes on the untouched tree"; fi
     rm -f "$work/base/test_hidden_$t.py"

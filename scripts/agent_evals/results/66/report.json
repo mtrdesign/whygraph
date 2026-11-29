@@ -1,6 +1,10 @@
 {
-  "arm": "mcp",
+  "arm": "plain",
   "summary": [
-    "S1 a due date on a project, back end and form: pass $0.19 (1 attempt(s))"
+    "UI1 a status filter dropdown: pass $0.19 (1 attempt(s))",
+    "UI1 a status filter dropdown: pass $0.19 (1 attempt(s))",
+    "UI1 a status filter dropdown: pass $0.20 (1 attempt(s))",
+    "UI1 a status filter dropdown: pass $0.21 (1 attempt(s))",
+    "UI1 a status filter dropdown: pass $0.18 (1 attempt(s))"
   ]
 }

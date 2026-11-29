@@ -85,6 +85,8 @@ Metrics, stored by the recording checks:
 | `notes_proposed` | `record_notes_proposed` |
 | `unrelated_files` (changed files outside the globs) | `changed_only` |
 
+`superseded-ui1-strict-test.jsonl` holds the first five plain-arm UI1 runs, judged by a hidden test that wrongly required the status names in `ProjectsPage.tsx` itself (an imported status list now counts); they stay in the ledger but not in `results.jsonl`.
+
 The diff checks (`changed_only`, `diff_adds`, `diff_lacks`) compare with `refs/eval/setup`, the commit `run.py` marks after a case's setup.
 
 ## What it costs

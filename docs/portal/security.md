@@ -557,6 +557,8 @@ Only when you initialize a project, only what the preview listed, and only after
 `.whygraph/`. Agent files you did not name are not touched, unparseable files are refused rather than
 overwritten, tracked files need your confirmation, and a backup is kept under `.whygraph/backups/`.
 
+A scan of a local or linked project also writes `.whygraph/ui-inventory.md`, a gitignored list of the shared UI components found in the code index. It is written through a temporary file, never through a symlink, never over a file git tracks, and with strict limits on the names it holds, because every name in it comes from the repository.
+
 Adding a project without initializing it writes nothing.
 
 The hosted CodeGraph writes inside the portal's data directory, never the repository:

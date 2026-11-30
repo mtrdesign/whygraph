@@ -1070,6 +1070,149 @@ def test_codegraph_only_scan_fails_on_codegraph_error(
 
 
 # --------------------------------------------------------------------------- #
+# The UI inventory (plan 66 test 8)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def inventory_calls(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Record ``write_ui_inventory`` calls instead of reading an index."""
+    calls: list[Path] = []
+    monkeypatch.setattr(child, "write_ui_inventory", lambda root: calls.append(root))
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("local", True), ("platform", True), ("github", False), (None, False)],
+)
+def test_a_full_scan_writes_the_inventory_for_local_and_platform_only(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    inventory_calls: list[Path],
+    source: str | None,
+    expected: bool,
+) -> None:
+    _patch_crawlers(monkeypatch)
+    if source is None:
+        monkeypatch.delenv("WHYGRAPH_SCAN_SOURCE", raising=False)
+    else:
+        monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", source)
+
+    status, events, _ = _run(capsys, "--skip-analyze", "--no-remote")
+
+    assert status == 0
+    assert len(inventory_calls) == int(expected)
+    # Not a phase: the titles and the phase count do not move.
+    assert events[0]["phases"] == ["Structural crawl", "Author identity", "Plans"]
+
+
+def test_a_scan_without_codegraph_writes_no_inventory(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    inventory_calls: list[Path],
+) -> None:
+    _patch_crawlers(monkeypatch)
+    monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", "local")
+
+    status, _, _ = _run(capsys, "--skip-analyze", "--no-remote", "--no-codegraph")
+
+    assert status == 0
+    assert inventory_calls == []
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_a_codegraph_warning_or_error_writes_no_inventory(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    inventory_calls: list[Path],
+    failing: bool,
+) -> None:
+    _patch_crawlers(monkeypatch, failing=("codegraph",) if failing else ())
+    if not failing:
+
+        def warn(crawler: object) -> None:
+            crawler.warning = "refusing a symbolic link"  # type: ignore[attr-defined]
+
+        monkeypatch.setattr(child, "CodeGraphCrawler", _stub("codegraph", on_init=warn))
+    monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", "local")
+
+    _run(capsys, "--skip-analyze", "--no-remote")
+
+    assert inventory_calls == []
+
+
+def test_an_inventory_exception_leaves_the_scan_result_unchanged(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _patch_crawlers(monkeypatch)
+    monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", "local")
+    monkeypatch.setattr(child, "write_ui_inventory", lambda root: None)
+    _, baseline, _ = _run(capsys, "--skip-analyze", "--no-remote")
+
+    def boom(root: Path) -> bool:
+        raise RuntimeError("inventory exploded")
+
+    monkeypatch.setattr(child, "write_ui_inventory", boom)
+    status, events, _ = _run(capsys, "--skip-analyze", "--no-remote")
+
+    assert status == 0
+    assert events[-1]["status"] == "ok"
+    assert events[-1]["codegraph"] == baseline[-1]["codegraph"]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("local", True), ("platform", True), ("github", False), (None, False)],
+)
+def test_a_codegraph_only_scan_writes_the_inventory_for_local_and_platform_only(
+    codegraph_only_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    inventory_calls: list[Path],
+    source: str | None,
+    expected: bool,
+) -> None:
+    monkeypatch.setattr(
+        "whygraph.scan.codegraph_crawler.refresh_codegraph_index",
+        lambda root, **kw: None,
+    )
+    if source is None:
+        monkeypatch.delenv("WHYGRAPH_SCAN_SOURCE", raising=False)
+    else:
+        monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", source)
+
+    status, events, _ = _run(capsys, "--codegraph-only")
+
+    assert status == 0
+    assert inventory_calls == ([codegraph_only_repo] if expected else [])
+    assert events[0]["phases"] == ["Code index"]
+
+
+def test_a_failed_codegraph_only_scan_writes_no_inventory(
+    codegraph_only_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    inventory_calls: list[Path],
+) -> None:
+    def boom(root: Path, **kw: object) -> None:
+        raise CodeGraphBootstrapError("codegraph exited with status 3")
+
+    monkeypatch.setattr("whygraph.scan.codegraph_crawler.refresh_codegraph_index", boom)
+    monkeypatch.setenv("WHYGRAPH_SCAN_SOURCE", "platform")
+
+    status, _, _ = _run(capsys, "--codegraph-only")
+
+    assert status == 1
+    assert inventory_calls == []
+
+
+# --------------------------------------------------------------------------- #
 # The run log (stderr)
 # --------------------------------------------------------------------------- #
 

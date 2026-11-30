@@ -48,7 +48,7 @@ misses, a row of the same file, provider, model and qualified name whose
 Ring 0 fingerprint matches is moved to the request's range, so a card
 survives an edit above its symbol.
 
-A ``cached_only`` call (``/whygraph-review``) is looser than a generating
+A ``cached_only`` call (a review) is looser than a generating
 one: :func:`lookup_exact` returns the key's row whatever its fingerprint,
 and :func:`lookup_overlapping` the best row of the same file whose range
 overlaps the request, so a card survives its symbol drifting by a few

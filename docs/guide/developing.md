@@ -253,27 +253,17 @@ horizontally (except an element marked `data-scroll-x`, an opted-in scroller) an
 
 ## Writing harness prompts
 
-The agent, skill and rule files under `src/whygraph/assets/` are prompts that a model reads and follows. New and changed prompt text should follow the small subset of ASD-STE100 (Simplified Technical English) below, so that a model has one way to read each instruction. Existing prompts were not rewritten to it: `plan-tool.sh check` applies the sentence rules to plan text, and a test enforces the glossary across the prompts.
+The files under `src/whygraph/assets/` are texts that a model reads and follows: the always-on block (`claude-code/CLAUDE.md`, `cursor/rules/whygraph.mdc`) and the two skills `wg-why` and `wg-note` in each tree. They follow a small subset of ASD-STE100 (Simplified Technical English), so that a model has one way to read each instruction, and `tests/test_assets_text.py` enforces it. Each failure prints the rule, the file and the line (`STE-n <file>:<line>: <text>`).
 
-- **One action per sentence.** Do not join two actions with "and then", "and also" or "then".
-- **At most 20 words per sentence.** A backticked span counts as one word.
-- **One name for one thing.** Use the same word each time, and do not swap in a synonym.
-- **Start each instruction with its verb.** Write "Run the check", not "The check should be run".
+- **One action per sentence, and at most 20 words in an instruction** (a list item), **25 in other prose** (`STE-1`, `STE-2`). A code span or a quoted text does not count. The `description` of a skill counts as prose.
+- **One name for one thing** (`STE-4`). The lint bans the synonyms `the owner`, `plan markdown`, `entry point`, `agent harness`, `rationale brief`, `rationale card`, `project rule`, `once`, and the verbs `edit` and `fix`. Write "change" for the verb, "card" for the rationale card, and "one time" for "once". A tool name such as "the Edit tool" is allowed.
+- **No filler** (`STE-5`): `simply`, `basically`, `just`, `in order to`, `please note`.
+- **No dash and no semicolon in prose** (`STE-6`, `STE-8`). A description may hold one spaced hyphen.
+- **No passive voice and no perfect tense in an instruction** (`STE-7`, `STE-10`). Write "Run the check", not "The check should be run".
+- **No phrasal verb** from the lint's list, such as "set up", "look up" and "go on" (`STE-9`).
 - **Keep the modality of the source.** A rewrite keeps every "may", "might" and "can". A generator keeps the strength that its evidence states.
 
-Use these words for the harness terms:
-
-| Use | Do not use | Note |
-|---|---|---|
-| the user | the owner | The person who runs the slash command. |
-| plan | plan markdown | The plan file and its contents. |
-| slash command | entry point | `caller` and `slash prompt` stay allowed. |
-| report | - | A subagent's result that has a heading. |
-| reply | - | The text any agent returns. |
-| halt | - | The implementor stops on a failure. |
-| stop | - | A slash command ends its run. |
-
-A change to a prompt lands in all four trees (`claude-code`, `cursor`, `vscode`, `codex`), so that `test_body_parity` stays true. `test_harness_prompts_use_glossary_terms` in `tests/test_assets.py` fails when an asset uses a banned term. The plan checker applies the same length and one-action rules to a plan.
+The two copies of a text must match: the Claude Code and Cursor copies of a skill share one body below the frontmatter, and the two blocks differ only in the Claude-only ToolSearch line. A change to a prompt therefore lands in both trees. `src/whygraph/assets/retired.json` holds the hashes of every file and block that an earlier release shipped, so that an update can recognise them. `scripts/gen_retired_assets.py` regenerates it from every `v*` tag; run it after an asset is renamed or removed.
 
 ## Agent evals
 

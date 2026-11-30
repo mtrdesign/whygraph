@@ -12,13 +12,11 @@ Each prompt expands into a single ``UserMessage`` that instructs the host
 model to call the relevant WhyGraph tools / read the relevant resources
 in the right order, then synthesize the result.
 
-Claude Code already has equivalent orchestration via the bundled skills
-(``/whygraph-plan``, ``/rationale``, and the auto-triggered ``pre-edit``),
-which can spawn subagents. Prompts can't spawn subagents — they only
-emit messages — so these prompts deliberately stay leaner than the
-skill flows. The audience is Cursor, Claude Desktop, VS Code,
-Codex, and any other MCP client that doesn't have local orchestration
-hooks.
+Claude Code and Cursor already read the bundled ``wg-why`` skill, which
+reads the card and the notes before a change. Prompts can't run a skill —
+they only emit messages — so these prompts deliberately stay leaner. The
+audience is Claude Desktop, VS Code, Codex, and any other MCP client that
+doesn't have the bundled skills.
 """
 
 from __future__ import annotations

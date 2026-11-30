@@ -290,7 +290,7 @@ export function PlansPage() {
           <EmptyState
             icon={<ClipboardListIcon />}
             title="No plans yet"
-            description={`No plans in ${dir} yet. Publish one with /whygraph-plan --publish <stem>, commit it, and the next scan picks it up.`}
+            description={`No plans in ${dir} yet. Commit a plan there, and the next scan picks it up.`}
           />
         )
       )}

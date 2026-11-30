@@ -43,8 +43,8 @@ it there - and serves that story to any AI editor over MCP, or to you in the Why
 
     ---
 
-    Every project gets a standard HTTP MCP endpoint on the portal. Claude Code, Cursor, VS Code, Codex -
-    any editor that speaks MCP can call it, and the portal wires each one for you.
+    Every project gets a standard HTTP MCP endpoint on the portal. any agent that speaks MCP over HTTP can call it, and
+    the portal wires Claude Code and Cursor for you.
 
     [:octicons-arrow-right-24: Wire your editor](guide/editors.md)
 

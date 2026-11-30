@@ -57,7 +57,7 @@ you come from:
   now defaults to 4, so a project that never set it describes twice as many commits at once. See
   [WhyGraph 2.4.0](../releases/2.4.0.md#changes-to-know-about).
 - **From 2.4.0**, `whygraph update`; no database changes. Run **Update agent files** in each project
-  to get the new `/whygraph-implement` and `/whygraph-plan`. See [WhyGraph 2.5.0](../releases/2.5.0.md).
+  to get the new planning commands (2.11 removed them again). See [WhyGraph 2.5.0](../releases/2.5.0.md).
 - **From 2.5.0**, `whygraph update`; each project's database is upgraded on first use. Run **Update
   agent files** in each project, and update a linked portal and its platform together (platform API
   version 2). See [WhyGraph 2.6.0](../releases/2.6.0.md).
@@ -68,7 +68,7 @@ you come from:
 - **From 2.7.0**, `whygraph update`; 2.7.1 changes only the portal's UI. See
   [WhyGraph 2.7.1](../releases/2.7.1.md).
 - **From 2.7.1**, `whygraph update`; no database changes. Run **Update agent files** in each project
-  to get the new `/whygraph-claude-md`. See [WhyGraph 2.8.0](../releases/2.8.0.md).
+  to get the new CLAUDE.md command (2.11 removed it again). See [WhyGraph 2.8.0](../releases/2.8.0.md).
 - **From 2.8.0**, `whygraph update`; each project's database is upgraded on first use. Run **Update
   agent files** in each project to get the plan publish step. See [WhyGraph 2.9.0](../releases/2.9.0.md).
 - **From 2.9.0**, `whygraph update`; each project's database is upgraded on first use. Run **Update
@@ -78,6 +78,21 @@ you come from:
   production platform you can also subscribe the GitHub App to **Issue comment** and **Pull request
   review comment** (see [The GitHub App](../deploy/production.md#the-github-app)); it works without
   them. See [WhyGraph 2.10.0](../releases/2.10.0.md).
+- **From 2.10.0**, the agent harness is rebuilt, so this release is marked as needing manual steps:
+  `whygraph update` prints the release notes and stops, and you re-run it with `--force` after you have
+  read them. There are no database changes. Then open each project's Settings > Agents and run **Update
+  agent files**, and confirm what it lists. The old slash commands (planning, implementing, reviewing, writing
+  `CLAUDE.md` and noting) and their subagents are gone;
+  the always-on block and the `wg-why` and `wg-note` skills replace them (see
+  [Planning a change](../guide/planning.md#working-with-an-agent)). The old files are removed, and a
+  file you edited is kept until you confirm it. **VS Code and Codex are no longer supported**: the same
+  update removes the wiring WhyGraph wrote for them, the MCP entries, the installed files and the block
+  in `AGENTS.md` or `.github/copilot-instructions.md`, and keeps your own text and any entry you wrote
+  by hand. Stay on 2.10.0 if you need that wiring. In a **shared repository** those files are often
+  tracked by git: the update asks before it removes one, and once you commit the removal, it removes
+  the file for every teammate. Old drafts in `.whygraph/plans/` stay in place and are not used any
+  more. See the [release notes](../releases/unreleased.md) and
+  [Removing or changing agents](agents.md#removing-or-changing-agents).
 - **Agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you
   have not edited update silently and edited ones are listed first (a project set up before the

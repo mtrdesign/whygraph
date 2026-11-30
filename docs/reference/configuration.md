@@ -175,8 +175,7 @@ timeout_sec = 120
 
 `[plans].dir` is the repository folder where a team commits its plans (see
 [Sharing plans with your team](../guide/planning.md#sharing-plans)). The scan's Plans phase indexes
-the Markdown files in it, reading `HEAD`'s git objects and never the working tree, and
-`/whygraph-plan --publish` and a passing `/whygraph-implement` run write into it.
+the Markdown files in it, reading `HEAD`'s git objects and never the working tree. WhyGraph never writes a plan into it: you or your agent commit the file.
 
 ```toml
 [plans]

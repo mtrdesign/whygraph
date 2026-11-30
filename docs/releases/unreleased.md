@@ -1,15 +1,41 @@
 # Unreleased
 
-Linked checkouts can now propose project notes to their platform and read the team's notes back.
+The agent harness is rebuilt around one always-on block and two skills, and VS Code and Codex are no
+longer supported. Linked checkouts can now propose project notes to their platform and read the team's
+notes back.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
 
 ## What's new
 
-- **Propose notes from a linked checkout.** `whygraph_propose_note`, `/whygraph-note`,
-  `/whygraph-claude-md` and the `/whygraph-implement` flows now work on a checkout [linked to a
-  platform](../portal/platform-projects.md#notes). The proposal lands in the platform's review queue
+- **A smaller agent harness.** WhyGraph now installs an always-on block (`.claude/CLAUDE.md` for
+  Claude Code, `.cursor/rules/whygraph.mdc` for Cursor) and two skills, `wg-why` and `wg-note`, in place
+  of the planning pipeline. `wg-why` reads the rationale card and the notes before the agent changes
+  code, for at most three targets, and `wg-note` proposes a note after you correct the agent. A task
+  that changed files ends with a hand-off report: what changed, what was verified and what was not.
+  The commands `/whygraph-plan`, `/whygraph-implement`, `/whygraph-review`, `/whygraph-claude-md`,
+  `/whygraph-note`, `/rationale` and `/whygraph-ui-check`, and the planner, researcher, implementor
+  and evaluator agents, are removed. **Update agent files** deletes the installed copies, and asks first
+  about a file you edited. With Claude Code and Cursor both selected, the skills are installed once,
+  because Cursor reads `.claude/skills/`. See [Planning a change](../guide/planning.md).
+- **VS Code / Copilot and Codex are no longer supported.** Initialize offers Claude Code and Cursor
+  only. Initialize and **Update agent files** remove the wiring WhyGraph wrote for the other two: the
+  MCP entries, the installed files and the block in `AGENTS.md` or `.github/copilot-instructions.md`.
+  A file that you edited or that git tracks asks first, text of yours outside the markers stays, and an
+  entry you wrote by hand is kept. Stay on 2.10.0 to keep that wiring. The Set up panel shows such an
+  entry as "Will be removed".
+- **Removing an agent removes its files.** Removing any agent from a project now deletes the files and
+  the block that WhyGraph installed for it, under the same rules. Before, it removed only the MCP entry.
+- **Note paths at session start.** On a local project, the Claude Code SessionStart answer now also
+  lists up to 20 files that have confirmed notes, so an agent that reads through Bash knows which
+  files to open with `Read` first. Linked projects do not get the line.
+- **A UI inventory.** A scan of a local or linked project writes `.whygraph/ui-inventory.md`, a
+  gitignored list of the shared UI components in the code. `wg-why` reads it before a UI change, so the
+  agent reuses a component instead of writing a new one. See
+  [Connecting agents](../portal/agents.md#ui-inventory).
+- **Propose notes from a linked checkout.** `whygraph_propose_note` and the `wg-note` skill now work
+  on a checkout [linked to a platform](../portal/platform-projects.md#notes). The proposal lands in the platform's review queue
   as an agent proposal from you, and the result carries a review link (a platform URL). The platform's
   Notes page shows the machine it came from to every member of the project. Anchors are narrowed to
   what is pushed (`anchor_downgraded`, `dropped_refs`); there is no offline queue.
@@ -48,6 +74,8 @@ Linked checkouts can now propose project notes to their platform and read the te
 
 ## Upgrading
 
-Update the **platform first**. A platform that has not been updated answers a linked checkout's note
-proposal with `note_unsupported` and delivers no notes; the link stays `ok`. Nothing else needs
-doing.
+This release needs manual steps, so `whygraph update` stops and asks for `--force`. Update the
+**platform first**. A platform that has not been updated answers a linked checkout's note proposal
+with `note_unsupported` and delivers no notes; the link stays `ok`. Then run **Update agent files** in
+each project and confirm the files it lists: the old commands are removed, and the wiring for VS Code
+and Codex too. See [Upgrading](../portal/upgrading.md).

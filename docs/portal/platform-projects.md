@@ -134,7 +134,7 @@ them; the portal never fetches for you.
 
 **Note text is the exception.** A note's body, check text, glob and area name are written by you or
 by your agent and are sent as written, so they can describe unpushed work. This includes the agent
-flows that propose on their own, such as `/whygraph-implement`. Text that looks like a token or an
+agent skills that propose, such as `wg-note`. Text that looks like a token or an
 AI provider key is refused before anything is sent, and the platform refuses it too. If your checkout is a fork, "pushed" may mean pushed to the fork's
 `origin`, which the platform may not have.
 
@@ -170,7 +170,7 @@ The platform indexes your team's [committed plans](../guide/planning.md#sharing-
 scan, reading the repository's **default branch** (the folder is the platform's `[plans].dir`), and
 serves them to linked checkouts. So an agent on a linked checkout sees a plan only once it has been
 merged into the default branch and the platform has synced; a plan on your feature branch, or one
-you have only published locally, is not there yet. The planning guide has the
+you have not merged, is not there yet. The planning guide has the
 [push flow](../guide/planning.md#pushing-plans). Plans are **intent, ranked below commits and PRs**,
 and a linked project's `whygraph_area_history` and `whygraph_rationale_brief` carry them as pointers
 just as a local project's do (see [Plans in the MCP reference](../reference/mcp.md#plans)).
@@ -186,8 +186,7 @@ Three routes carry them, all bearer-only like the rest of `/api/v1`:
 A platform advertises the `plans` capability in `GET /api/v1/meta`. Against an older platform that
 lacks it, your portal makes no plans request: the results leave `plans` out and carry
 `"plans": "unsupported"` in their `platform` block, and the link stays `ok`. The platform also tells
-your portal its plans folder, which your portal writes to the untracked `.whygraph/portal.env`, so
-`/whygraph-plan --publish` and an auto-publish publish into the right folder. The platform shows the
+your portal its plans folder, which your portal writes to the untracked `.whygraph/portal.env`. The platform shows the
 same read-only **Plans** page as a local project, so teammates can browse the plans there; the linked
 project has no Plans page of its own.
 
@@ -196,8 +195,7 @@ project has no Plans page of its own.
 A linked project has no local WhyGraph database, so it keeps no notes of its own; the platform holds
 them and its **Notes** page is where they are reviewed. See [project notes](../guide/notes.md).
 
-**Proposing.** `whygraph_propose_note` (and `/whygraph-note`, `/whygraph-claude-md` and the
-`/whygraph-implement` flows) works on a linked project. Your portal validates the note as for a local
+**Proposing.** `whygraph_propose_note` (and the `wg-note` skill) works on a linked project. Your portal validates the note as for a local
 project, refuses text that looks like a token or an AI provider key, and sends it to the platform, where it lands in the
 review queue as an agent proposal by you (the user of the connection token), with origin
 `link:<connection id>`. The platform's Notes page shows the machine name your portal gave the

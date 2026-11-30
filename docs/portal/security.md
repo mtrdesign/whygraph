@@ -566,7 +566,7 @@ overwritten, tracked files need your confirmation, and a backup is kept under `.
 
 The portal also **deletes** files, and only files it wrote: when you remove an agent, or when an agent is no longer supported (VS Code and Codex), it removes that agent's MCP entries, its installed files and the block it added to a shared file such as `AGENTS.md`. The preview lists each one. A file you edited, or that git tracks, asks first; text outside WhyGraph's markers is never removed; an entry you wrote by hand is kept; and a symbolic link is never followed.
 
-A scan of a local or linked project also writes `.whygraph/ui-inventory.md`, a gitignored list of the shared UI components found in the code index. It is written through a temporary file, never through a symlink, never over a file git tracks, and with strict limits on the names it holds, because every name in it comes from the repository.
+A scan no longer writes `.whygraph/ui-inventory.md` (2.11.0 and 2.11.1 did). It deletes the old file once, never through a symlink, and never a file git tracks in any letter case.
 
 Adding a project without initializing it writes nothing.
 

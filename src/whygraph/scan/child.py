@@ -72,10 +72,10 @@ from .github_crawler import GitHubCrawler
 from .json_progress import JsonProgress, JsonUsageSink
 from .plans_crawler import PlansCrawler
 from .pr_origin_enricher import PROriginEnricher
-from .ui_inventory import write_ui_inventory
+from whygraph.core.safe_paths import check_inside
+from whygraph.services.git import Repository
 
 if TYPE_CHECKING:
-    from whygraph.services.git import Repository
     from whygraph.services.github import GitHubClient
 
     from .crawler import Crawler
@@ -83,6 +83,9 @@ if TYPE_CHECKING:
 # Named explicitly: under ``python -m`` this module's ``__name__`` is
 # ``__main__``, which is outside the ``whygraph`` logger the child configures.
 _log = logging.getLogger("whygraph.scan.child")
+
+_OLD_UI_INVENTORY = ".whygraph/ui-inventory.md"
+"""The file 2.11.0 and 2.11.1 wrote; :func:`_remove_old_ui_inventory` deletes it."""
 
 _LOGGER_NAME = "whygraph"
 _HANDLER_FLAG = "_whygraph_scan_child"
@@ -476,7 +479,7 @@ def _scan(
 
         if codegraph_crawler is not None:
             codegraph_crawler.join()
-            _write_ui_inventory(repository.root, codegraph_crawler)
+        _remove_old_ui_inventory(repository.root)
 
         crawlers = list(ran)
         if codegraph_crawler is not None:
@@ -545,7 +548,7 @@ def _scan_codegraph_only() -> int:
         )
         crawler.start()
         crawler.join()
-        _write_ui_inventory(root, crawler)
+        _remove_old_ui_inventory(root)
 
         elapsed = time.monotonic() - t0
         progress.flush()
@@ -614,23 +617,25 @@ def _scan_github_only() -> int:
     return 1 if failed else 0
 
 
-def _write_ui_inventory(root: Path, crawler: Crawler | None) -> None:
-    """Write ``.whygraph/ui-inventory.md`` after a clean CodeGraph refresh (plan 66 section 4.5).
+def _remove_old_ui_inventory(root: Path) -> None:
+    """Delete the ``.whygraph/ui-inventory.md`` that 2.11.0 and 2.11.1 wrote.
 
-    Only for a ``local`` or ``platform`` project (never ``github``), and only
-    when the refresh ran and neither failed nor warned. Not a phase: no
-    progress event. Never raises.
+    The UI inventory was dropped (plan 66 decision 39), so no skill reads the
+    file any more and a stale copy must not stay behind. A symlinked path is
+    refused, and a file git tracks (in any letter case, since a repository can
+    commit ``.WhyGraph/UI-Inventory.md`` on a case-insensitive disk) is left
+    alone. Never raises. Remove this cleanup in a later release.
     """
-    if os.environ.get(SCAN_SOURCE_ENV) not in ("local", "platform"):
-        return
-    if crawler is None or crawler.error is not None:
-        return
-    if getattr(crawler, "warning", None):
-        return
     try:
-        write_ui_inventory(root)
+        target = check_inside(root, _OLD_UI_INVENTORY)
+        if target.is_symlink() or not target.is_file():
+            return
+        if Repository(root).index_paths(f":(top,icase){_OLD_UI_INVENTORY}"):
+            return
+        target.unlink()
+        _log.info("removed the old %s", _OLD_UI_INVENTORY)
     except Exception as exc:  # noqa: BLE001 - the scan result must not change
-        _log.warning("ui inventory: skipped (%s)", exc)
+        _log.warning("could not remove the old %s (%s)", _OLD_UI_INVENTORY, exc)
 
 
 def _codegraph_summary(crawler: Crawler | None, root: Path) -> dict:

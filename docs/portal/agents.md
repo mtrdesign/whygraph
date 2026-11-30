@@ -54,12 +54,11 @@ update.
 
 ### The UI inventory { #ui-inventory }
 
-A scan of a local or linked project also writes `.whygraph/ui-inventory.md`: a gitignored list of the
-shared UI components of the repository (`.tsx`, `.jsx`, `.vue` and `.svelte` files that other files
-import), grouped by directory, from the code index. It is capped at 4,000 characters. `wg-why` reads it
-when a change touches UI files, so that the agent reuses a component that exists instead of writing a
-new one, and it ignores the file when git tracks it. The file is advice, not truth, and it holds
-repository content, never an instruction. See [Security](security.md#what-the-portal-writes-to-your-repository).
+WhyGraph 2.11.0 and 2.11.1 wrote `.whygraph/ui-inventory.md`, a list of shared UI components from the
+code index, and `wg-why` read it before a UI change. It is removed: its detection fit only a few
+project layouts. The next scan deletes the old file, unless git tracks it. For UI files, `wg-why` now
+tells the agent to search the code for a shared component before it writes a new one, and to ask you
+before it adds a new shared component. Run **Update agent files** to get the new skill text.
 
 ### Keeping the agent files up to date { #agent-files-upgrade }
 

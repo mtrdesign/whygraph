@@ -1,0 +1,14 @@
+# Unreleased
+
+The UI inventory is removed, to keep the agent harness simple.
+
+!!! note "Not released yet"
+    This page describes what is on `main` and will become the next release's notes.
+
+## Changes
+
+- **No more UI inventory.** A scan no longer writes `.whygraph/ui-inventory.md`, and `wg-why` no longer
+  reads it: its detection fit only a few project layouts, and no test showed that agents did better with
+  it. The next scan deletes the old file, unless git tracks it. For UI files, `wg-why` now tells the
+  agent to search the code for a shared component before it writes a new one. Run **Update agent
+  files** once in each project. See [The UI inventory](../portal/agents.md#ui-inventory).

@@ -58,9 +58,9 @@ example `/wg-why parse_config`.
    source (a note, a PR or a commit), each risk that applies, and "no recorded rule" when a card has
    none.
 
-For UI files (`.tsx`, `.jsx`, `.vue`, `.svelte` and style sheets) the skill also reads the
-[UI inventory](../portal/agents.md#ui-inventory), so that the agent reuses a shared component instead of
-writing a new one.
+For UI files (`.tsx`, `.jsx`, `.vue`, `.svelte` and style sheets) the skill also tells the agent to
+search the code for a shared component before it writes a new one, and to ask you before it adds a new
+shared component.
 
 ### The skill wg-note { #wg-note }
 
@@ -285,8 +285,8 @@ There is no polish run.
 
 ### UI evidence { #ui-evidence }
 
-WhyGraph no longer captures screens. For UI files, `wg-why` reads the
-[UI inventory](../portal/agents.md#ui-inventory), and the hand-off report has three UI lines.
+WhyGraph no longer captures screens. For UI files, `wg-why` asks the agent to reuse a shared component
+it finds in the code, and the hand-off report has three UI lines.
 
 ### Capturing behind a login { #capturing-behind-a-login }
 

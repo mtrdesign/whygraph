@@ -2582,8 +2582,8 @@ def test_a_1x_repo_migrates_through_the_wizard_and_its_db_is_ignored(
     assert hook.read_text() == _V1_HOOK  # the 1.x helper rescans until Initialize
     assert legacy.read_text() == _V1_HELPER
 
-    # Initialize, migrating both agent files. Its first scan runs the real
-    # child (below).
+    # Initialize: migrate Claude Code and remove the retired VS Code entry.
+    # Its first scan runs the real child (below).
     monkeypatch.setenv(
         "WHYGRAPH_SCAN_CMD",
         f"{shlex.quote(sys.executable)} -m whygraph.scan.child --no-codegraph",
@@ -2591,8 +2591,8 @@ def test_a_1x_repo_migrates_through_the_wizard_and_its_db_is_ignored(
     response = portal.post(
         "/api/projects/legacy/init",
         json={
-            "agents": ["claude", "vscode"],
-            "agent_actions": {"claude": "migrate", "vscode": "migrate"},
+            "agents": ["claude"],
+            "agent_actions": {"claude": "migrate", "vscode": "remove"},
         },
     )
     assert response.status_code == 200, response.text
@@ -2612,8 +2612,7 @@ def test_a_1x_repo_migrates_through_the_wizard_and_its_db_is_ignored(
     assert claude["mcpServers"]["whygraph"] == {"type": "http", "url": url}
     vscode = json.loads((root / ".vscode" / "mcp.json").read_text())
     assert "whygraph" not in vscode.get("mcpServers", {})
-    entry = vscode["servers"]["whygraph"]  # VS Code's own form (an input for the port)
-    assert entry["type"] == "http" and entry["url"].endswith("/mcp/legacy")
+    assert "whygraph" not in vscode.get("servers", {})
 
     # The first scan (the real child) writes both commits to the data-dir
     # history; the in-repo DB is untouched.

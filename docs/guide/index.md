@@ -32,7 +32,7 @@ Start with the concepts, then dig into whichever piece you need.
 
     ---
 
-    The agents the portal connects: Claude Code, Cursor, VS Code, and Codex.
+    The agents the portal connects: Claude Code and Cursor.
 
     [:octicons-arrow-right-24: Editors](editors.md)
 

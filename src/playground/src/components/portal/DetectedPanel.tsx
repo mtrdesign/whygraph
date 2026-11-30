@@ -1,6 +1,6 @@
 import { DatabaseIcon, GitBranchIcon, PlugIcon, TriangleAlertIcon } from "lucide-react";
 import type { CustomDbPath, Detected } from "../../api";
-import { agentInfo } from "../../lib/agents";
+import { agentInfo, isRetiredAgent, RETIRED_REASON } from "../../lib/agents";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -163,6 +163,28 @@ export function DetectedPanel({
         {detected_agents.map((entry) => {
           const info = agentInfo(entry.agent);
           const action = removed.includes(entry.agent) ? "remove" : "migrate";
+          if (isRetiredAgent(entry.agent)) {
+            return (
+              <Item
+                key={`${entry.file}:${entry.key}`}
+                icon={<PlugIcon />}
+                title={`${info?.label ?? entry.agent} entry`}
+              >
+                <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <span className="font-mono">{entry.file}</span>
+                  <span className="font-mono">{entry.key}</span>
+                  <Badge variant="outline" data-testid={`retired-${entry.agent}`}>
+                    Will be removed
+                  </Badge>
+                  {entry.tracked && <Badge variant="secondary">committed to git</Badge>}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {RETIRED_REASON}. Setting up removes the entry, files and instructions WhyGraph
+                  wrote for it. An entry that you wrote yourself stays.
+                </p>
+              </Item>
+            );
+          }
           return (
             <Item
               key={`${entry.file}:${entry.key}`}

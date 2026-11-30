@@ -189,7 +189,7 @@ The hooks run a shared helper that lives in the git directory, at `.git/whygraph
 linked worktree, the main repository's git directory), never in the working tree - a checkout or pull
 cannot replace it. Repositories set up by an earlier build had it at `.whygraph/hooks/whygraph-scan`;
 the next set-up or hooks change moves it. The helper finds the portal through
-`.whygraph/portal.env`, a small file of `key=value` lines it **parses and never sources** (it reads only `slug` and `port`; the third line, `plans_dir`, is read by the plan-publish tool, [not by the hooks](planning.md#sharing-plans)), and ignores
+`.whygraph/portal.env`, a small file of `key=value` lines it **parses and never sources** (it reads only `slug` and `port`; the third line, `plans_dir`, names the [plans folder](planning.md#sharing-plans) and is not read by the hooks), and ignores
 if git tracks it or it is a symbolic link. It never writes through a symbolic link either. An existing hook of your own is appended to behind a
 sentinel guard, never overwritten. `post-checkout` skips the two cases that can't have changed
 anything - a file checkout (`git checkout -- somefile`) and `git switch -c` at the current commit.

@@ -2479,9 +2479,9 @@ def test_uninitialized_project_gates_data_routes_and_creates_no_db(
     manifest = root / ".whygraph" / "assets.json"
     data = json.loads(manifest.read_text())
     data["version"] = "0.0.1"
-    data["files"]["claude/agents/planner.md"] = "0" * 64
+    data["files"]["claude/skills/wg-why/SKILL.md"] = "0" * 64
     manifest.write_text(json.dumps(data))
-    planner = root / ".claude" / "agents" / "planner.md"
+    planner = root / ".claude" / "skills" / "wg-why" / "SKILL.md"
     planner.write_text("MINE")
     assert ready.get("/api/projects/demo").json()["agent_files"] == {
         "installed_version": "0.0.1",
@@ -2490,7 +2490,7 @@ def test_uninitialized_project_gates_data_routes_and_creates_no_db(
     }
     plan = init_project(ready, "demo", agents=["claude"], dry_run=True)
     edited = [f for f in plan["asset_files"] if f["status"] == "needs_confirmation"]
-    assert [f["file"] for f in edited] == [".claude/agents/planner.md"]
+    assert [f["file"] for f in edited] == [".claude/skills/wg-why/SKILL.md"]
     assert "-MINE" in edited[0]["diff"] and plan["needs_confirmation"] == []
     assert planner.read_text() == "MINE"
     init_project(ready, "demo", agents=["claude"], force=True)
@@ -2555,21 +2555,57 @@ def test_init_waits_for_tracked_agent_files(
     assert set(servers) == {"other", "whygraph", "codegraph"}
 
 
+def test_init_removes_retired_agents_and_keeps_a_foreign_entry(
+    ready: TestClient, env: SimpleNamespace
+) -> None:
+    """Plan 66 section 4.11: VS Code and Codex wiring is removed, never written."""
+    root = make_repo(env.shared, "demo")
+    ours = {"type": "http", "url": "http://127.0.0.1:${input:whygraph-port}/mcp/demo"}
+    (root / ".vscode").mkdir()
+    (root / ".vscode" / "mcp.json").write_text(
+        json.dumps({"servers": {"whygraph": ours}})
+    )
+    (root / ".codex").mkdir()
+    foreign = '[mcp_servers.whygraph]\nurl = "https://example.com/mine"\n'
+    (root / ".codex" / "config.toml").write_text(foreign)
+    add_local(ready, root)
+
+    migrate = ready.post(
+        "/api/projects/demo/init",
+        json={"agents": ["claude"], "agent_actions": {"vscode": "migrate"}},
+    )
+    assert migrate.status_code == 422
+    assert migrate.json()["code"] == "agent_retired"
+
+    # The SPA sends the detected agents back: a retired one becomes remove.
+    plan = init_project(ready, "demo", agents=["claude", "vscode"], dry_run=True)
+    done = init_project(ready, "demo", agents=["claude", "vscode"])
+    assert plan["agent_files"] == done["agent_files"]
+    by = {(f["agent"], f["file"]): f for f in done["agent_files"]}
+    assert by[("vscode", ".vscode/mcp.json")]["status"] == "overwrite"
+    assert (
+        "whygraph"
+        not in json.loads((root / ".vscode" / "mcp.json").read_text())["servers"]
+    )
+    # A hand-written Codex entry is not ours: kept byte for byte.
+    assert (root / ".codex" / "config.toml").read_text() == foreign
+    assert not any(f["agent"] == "codex" for f in done["agent_files"])
+    assert ready.get("/api/projects/demo").json()["agents"] == ["claude"]
+
+
 def test_init_preview_reports_overrides_and_overlay_warnings(
     ready: TestClient, env: SimpleNamespace
 ) -> None:
     root = make_repo(env.shared, "demo")
     add_local(ready, root)
     overlay = root / ".whygraph-overrides"
-    planner = overlay / "claude-code" / "agents" / "planner.md"
+    planner = overlay / "claude-code" / "skills" / "wg-why" / "SKILL.md"
     planner.parent.mkdir(parents=True)
     planner.write_text("TEAM PLANNER\n")
     (overlay / "claude").mkdir()
 
     plan = init_project(ready, "demo", agents=["claude"], dry_run=True)
-    row = next(
-        f for f in plan["asset_files"] if f["file"].endswith("agents/planner.md")
-    )
+    row = next(f for f in plan["asset_files"] if f["file"].endswith("wg-why/SKILL.md"))
     assert row["override"] == "replace" and row["upstream_diff"] is None
     assert plan["overlay_warnings"] == [
         {"path": ".whygraph-overrides/claude", "kind": "unknown_path", "detail": ""}
@@ -2577,7 +2613,9 @@ def test_init_preview_reports_overrides_and_overlay_warnings(
 
     done = init_project(ready, "demo", agents=["claude"], acknowledge_upstream=True)
     assert done["marker_written"] is True
-    assert (root / ".claude" / "agents" / "planner.md").read_text() == "TEAM PLANNER\n"
+    assert (root / ".claude" / "skills" / "wg-why" / "SKILL.md").read_text() == (
+        "TEAM PLANNER\n"
+    )
 
 
 def test_init_refuses_a_symlinked_asset_bases(

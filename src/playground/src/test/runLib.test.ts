@@ -440,20 +440,6 @@ describe("mcpSnippet", () => {
     expect(JSON.parse(mcpSnippet("cursor", url))).toEqual({
       mcpServers: { whygraph: { url }, codegraph: { url: `${url}/code` } },
     });
-    // One port input serves both entries.
-    const vscode = (suffix: string) => ({
-      type: "http",
-      url: `http://127.0.0.1:\${input:whygraph-port}/mcp/alpha${suffix}`,
-    });
-    expect(JSON.parse(mcpSnippet("vscode", url))).toEqual({
-      inputs: [{ id: "whygraph-port", type: "promptString", description: "WhyGraph portal port", default: "8765" }],
-      servers: { whygraph: vscode(""), codegraph: vscode("/code") },
-    });
-    // Codex: the long tool timeout on both tables.
-    expect(mcpSnippet("codex", url)).toBe(
-      `[mcp_servers.whygraph]\nurl = "${url}"\ntool_timeout_sec = 120\n\n` +
-        `[mcp_servers.codegraph]\nurl = "${url}/code"\ntool_timeout_sec = 120\n`,
-    );
   });
 });
 

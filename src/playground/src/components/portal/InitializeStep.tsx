@@ -12,7 +12,7 @@ import {
   type InitResult,
   type ProjectDetails,
 } from "../../api";
-import { CLAUDE_SETTINGS_FILE } from "../../lib/agents";
+import { CLAUDE_SETTINGS_FILE, isRetiredAgent } from "../../lib/agents";
 import { errorInfo } from "../../lib/apiErrors";
 import { loadDetected } from "../../lib/detected";
 import { usePortalState } from "../../lib/identity";
@@ -98,10 +98,13 @@ export function InitializeStep({
           null),
     [settings, detectedProp, slug, queryClient],
   );
+  // A retired agent (VS Code, Codex) is never set up again: the backend removes
+  // the wiring WhyGraph wrote for it on this request.
   const [agents, setAgents] = useState<string[]>(() =>
-    settings
+    (settings
       ? [...configured]
-      : [...new Set((detected?.detected_agents ?? []).map((d) => d.agent))],
+      : [...new Set((detected?.detected_agents ?? []).map((d) => d.agent))]
+    ).filter((a) => !isRetiredAgent(a)),
   );
   // Files whose foreign `codegraph` entry becomes the portal's.
   const [replaceCodegraph, setReplaceCodegraph] = useState<string[]>([]);

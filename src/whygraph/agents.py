@@ -51,6 +51,7 @@ CODEX_TOOL_TIMEOUT_SEC = 120
 """Codex ``tool_timeout_sec`` on both tables (a call may wait on a sync)."""
 
 _CODEGRAPH_URL_RE = re.compile(r"^https?://[^/]+/mcp/[a-z0-9][a-z0-9-]{0,62}/code$")
+_WHYGRAPH_URL_RE = re.compile(r"^https?://[^/]+/mcp/[a-z0-9][a-z0-9-]{0,62}$")
 
 CodegraphMode = Literal["add", "update", "skip"]
 
@@ -60,6 +61,18 @@ Format = Literal["json", "toml"]
 
 class UnknownAgentError(ValueError):
     """Raised when a caller asks for an agent name that isn't registered."""
+
+
+class AgentRetired(ValueError):
+    """Raised when a caller asks to set up an agent WhyGraph no longer supports.
+
+    VS Code / Copilot and Codex are retired (plan 66): their wiring can only
+    be removed, never written.
+    """
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name} is no longer supported by WhyGraph")
+        self.name = name
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +120,10 @@ class AgentTarget:
         (idempotent) or appending after any existing user content.
         Empty default — only agents with repo-shared instruction files
         (e.g. ``copilot-instructions.md``, ``AGENTS.md``) populate this.
+    retired : bool
+        ``True`` for an agent WhyGraph no longer supports (VS Code /
+        Copilot, Codex). Its wiring can be detected and removed, never
+        written; its bundled tree no longer exists.
     """
 
     name: str
@@ -119,6 +136,7 @@ class AgentTarget:
     assets_dest: tuple[str, ...] | None = None
     assets_merge_files: tuple[str, ...] = ()
     servers_key: str = "mcpServers"
+    retired: bool = False
 
     @property
     def has_assets(self) -> bool:
@@ -165,6 +183,7 @@ _VSCODE = AgentTarget(
     assets_dest=(".github",),
     assets_merge_files=("copilot-instructions.md",),
     servers_key="servers",
+    retired=True,
 )
 
 _CODEX = AgentTarget(
@@ -178,12 +197,24 @@ _CODEX = AgentTarget(
     assets_dest=(),
     assets_merge_files=("AGENTS.md",),
     servers_key="mcp_servers",
+    retired=True,
 )
 
 
 AGENTS: dict[str, AgentTarget] = {
     t.name: t for t in (_CLAUDE, _CURSOR, _VSCODE, _CODEX)
 }
+
+
+def supported_agents() -> list[AgentTarget]:
+    """Return the agents WhyGraph can set up (not :attr:`AgentTarget.retired`).
+
+    Returns
+    -------
+    list[AgentTarget]
+        Claude Code and Cursor, in registry order.
+    """
+    return [t for t in AGENTS.values() if not t.retired]
 
 
 def known_agent_names() -> list[str]:
@@ -469,6 +500,58 @@ def _is_whygraph_codegraph(entry: object) -> bool:
         return False
     url = entry.get("url")
     return isinstance(url, str) and _CODEGRAPH_URL_RE.match(url) is not None
+
+
+def entry_is_ours(target: AgentTarget, project_root: Path, slug: str) -> bool:
+    """Return ``True`` when ``target``'s ``whygraph`` entry is this portal's.
+
+    Ours has the shape :func:`_is_whygraph_codegraph` checks for the
+    ``codegraph`` entry: an object / table with a string ``url``, no
+    ``command``, and a URL ``http(s)://<host>/mcp/<slug>`` for this
+    project's slug (any port form: a Codex entry may keep an old literal
+    port). A 1.x stdio entry that runs ``whygraph-mcp`` is ours too (1.x
+    wrote it; VS Code's stale ``mcpServers`` location included). A
+    hand-written entry, another stdio one or one for another slug is not
+    ours. An unreadable file has no entry of ours.
+
+    Parameters
+    ----------
+    target : AgentTarget
+        A project-scoped agent.
+    project_root : Path
+        Repository root.
+    slug : str
+        This project's slug.
+    """
+    try:
+        data = _load_config(
+            target, config_path_for(target, project_root), strict_toml=False
+        )
+    except _Unmergeable:
+        return False
+    tables = [data.get(target.servers_key)] if data else []
+    if data and target.name == "vscode":
+        tables.append(data.get("mcpServers"))  # the stale 1.x location
+    for table in tables:
+        entry = table.get(MCP_SERVER_NAME) if isinstance(table, dict) else None
+        if _whygraph_entry_is_ours(entry, slug):
+            return True
+    return False
+
+
+def _whygraph_entry_is_ours(entry: object, slug: str) -> bool:
+    """Return ``True`` for this portal's HTTP entry or a 1.x ``whygraph-mcp`` one."""
+    if not isinstance(entry, dict):
+        return False
+    command = entry.get("command")
+    if command is not None:
+        return isinstance(command, str) and command.rsplit("/", 1)[-1] == "whygraph-mcp"
+    url = entry.get("url")
+    return (
+        isinstance(url, str)
+        and _WHYGRAPH_URL_RE.match(url) is not None
+        and url.rsplit("/", 1)[1] == slug
+    )
 
 
 def _codegraph_entry(target: AgentTarget, mcp: HttpMcp) -> dict:
@@ -1390,6 +1473,7 @@ def detect_codegraph_hooks(project_root: Path) -> list[str]:
 __all__ = [
     "AGENTS",
     "AgentAction",
+    "AgentRetired",
     "AgentTarget",
     "CLAUDE_HOOK_MATCHER",
     "CLAUDE_HOOK_POST_TOOL",
@@ -1413,6 +1497,7 @@ __all__ = [
     "detect_codegraph_hooks",
     "detect_codegraph_sections",
     "detect_entries",
+    "entry_is_ours",
     "is_git_tracked",
     "known_agent_names",
     "remove_claude_hooks",
@@ -1420,4 +1505,5 @@ __all__ = [
     "render_claude_hooks_snippet",
     "render_http_snippet",
     "resolve_agent",
+    "supported_agents",
 ]

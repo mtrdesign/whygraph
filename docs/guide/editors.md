@@ -2,24 +2,30 @@
 
 WhyGraph reaches your editor over **HTTP MCP**. Each project has two endpoints on the
 [portal](../portal/index.md): `http://127.0.0.1:<port>/mcp/<slug>`, WhyGraph's own tools, and
-`http://127.0.0.1:<port>/mcp/<slug>/code`, CodeGraph's graph tools served by the portal. Any agent that
-speaks MCP over HTTP can use them. You don't write that config yourself: when you
-[set up a project](../portal/projects.md#set-up), you pick the agents and the portal writes
-each one's entry, after showing you a preview.
+`http://127.0.0.1:<port>/mcp/<slug>/code`, CodeGraph's graph tools served by the portal. You don't
+write that config yourself: when you [set up a project](../portal/projects.md#set-up), you pick the
+agents and the portal writes each one's entry, after showing you a preview.
 
 ## Supported agents
 
-Four agents are supported. **All of them are project-scoped** - the config file is written or merged
-inside the repo, so you can commit it and every teammate's editor picks it up.
+Two agents are supported. **Both are project-scoped** - the config file is written or merged inside
+the repo, so you can commit it and every teammate's editor picks it up.
 
 | Agent | Editor | Config file | Assets land in |
 |---|---|---|---|
 | `claude` | Claude Code | `.mcp.json` (repo root) | `.claude/` |
 | `cursor` | Cursor | `.cursor/mcp.json` | `.cursor/` |
-| `vscode` (alias `copilot`) | VS Code / GitHub Copilot | `.vscode/mcp.json` | `.github/` |
-| `codex` | OpenAI Codex | `.codex/config.toml` | repo root + `.codex/agents/` |
 
-You can select several agents for one project, and change the set later in the project's **Settings**.
+You can select both agents for one project, and change the set later in the project's **Settings**.
+
+!!! note "VS Code / Copilot and Codex"
+    Versions before 2.11 also wired VS Code (GitHub Copilot) and OpenAI Codex. That support is
+    withdrawn, and it returns in a later release. A project that still has the wiring WhyGraph wrote
+    for them gets it **removed** the next time you set it up or run **Update agent files**: the MCP
+    entries, the installed files and the block in `AGENTS.md` or `.github/copilot-instructions.md`. A
+    file that you edited, or that git tracks, asks first, and text of yours outside WhyGraph's markers
+    stays. An entry that you wrote by hand is kept. To keep the old wiring, stay on 2.10.0. See
+    [Upgrading](../portal/upgrading.md).
 
 ## What to know
 
@@ -27,33 +33,29 @@ The details live on [Connecting agents](../portal/agents.md):
 
 - the exact entry each agent gets, and why it is **safe to commit** on the default port;
 - what to do after a **non-default port** (export `WHYGRAPH_PORT` for Claude Code, edit the literal port
-  for Cursor and Codex, enter it in VS Code's prompt);
-- Claude Code's **approval prompt** for project-scoped servers, Codex's **trusted-project** rule, and VS
-  Code **listing the server twice** when `.mcp.json` is also written;
+  for Cursor);
+- Claude Code's **approval prompt** for project-scoped servers;
 - migrating a 1.x entry that still runs `whygraph-mcp`, which no longer exists.
 
 ## Bundled assets
 
-**Every agent gets an asset tree**, not just Claude Code - subagents, commands, and skills that teach
-your editor how to use WhyGraph's tools. Re-initializing leaves your existing files alone; **Update
-agent files** in the project's Settings overwrites them.
+Each agent gets a small set of files that teach it how to use WhyGraph's tools. Re-initializing leaves
+your existing files alone; **Update agent files** in the project's Settings updates the ones you did
+not edit.
 
-The planning commands take flags: `/whygraph-plan` accepts `--shallow`, `--deep`, `--split`,
-`--no-split`, `--sources <a,b>`, `--no-questions`, `--review`, `--no-review`, `--out <path>` and `--publish <stem> [--force]`; `/whygraph-implement` accepts
-`--from-step N`, `--step N`, `--commit-each-step`, `--fix-attempts N`, `--model`, `--no-review`,
-`--no-eval`, `--no-capture`, `--eval-fix-attempts N` and `--no-publish`. `--publish` and `--no-publish` share a plan into the repository's [plans folder](planning.md#sharing-plans); VS Code prints the `--publish` command for you to run in a terminal. See
-[Planning a change](planning.md). Claude Code also gets `/whygraph-claude-md`, which writes the project's
-`CLAUDE.md`; see [Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md).
+| | Claude Code | Cursor |
+|---|---|---|
+| Always-on block | `.claude/CLAUDE.md` | `.cursor/rules/whygraph.mdc` (`alwaysApply: true`) |
+| Skills `wg-why` and `wg-note` | `.claude/skills/` | `.cursor/skills/`, **only when Claude Code is not selected** |
 
-Cursor's slash commands (`/rationale`, `/whygraph-plan`, `/whygraph-implement`, `/whygraph-ui-check`, `/whygraph-note`) are installed as skills under
-`.cursor/skills/`. Cursor also loads `.claude/skills/`, so with both Claude Code and Cursor selected each
-command shows up twice in Cursor's slash menu. A project initialized by an earlier build has old
-`.cursor/commands/` files: **Update agent files** removes them (it asks first if you edited one). Copilot also reads
-`AGENTS.md`, so with both VS Code and Codex selected the two always-on blocks overlap.
+Cursor also reads `.claude/skills/`, so with both agents selected the skills are installed once, for
+Claude Code, and Cursor uses them from there. The block carries the CodeGraph usage guidance (prefer
+the portal's `codegraph_*` tools over grep) and the WhyGraph rules, and the skills are described in
+[Planning a change](planning.md#working-with-an-agent). Your own content in `CLAUDE.md` is preserved;
+the block is added below it.
 
-Each agent's install also **append-merges** a CodeGraph usage-guidance block, pointing at the portal's
-`codegraph_*` tools, into that agent's always-on instructions - `CLAUDE.md`, `AGENTS.md`, or `.github/copilot-instructions.md`, and an
-always-apply rule for Cursor. Your own content is preserved; the block is added below it.
+Claude Code also gets two [hooks](../portal/agents.md#claude-code-hooks) that put the team's
+confirmed notes in front of the agent.
 
 ## Verify
 

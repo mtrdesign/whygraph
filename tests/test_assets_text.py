@@ -1,0 +1,372 @@
+"""Text lint for the shipped agent texts (plan 66, section 4.7).
+
+Lints only the ``claude-code/`` and ``cursor/`` asset trees: the always-on
+block (``claude-code/CLAUDE.md``, ``cursor/rules/whygraph.mdc``) and the two
+skills in each tree. Other trees (``vscode/``, ``codex/``) are out of scope, so
+this test does not depend on their removal.
+
+The rules follow ASD-STE100 style (``STE-n``). Each failure prints
+``STE-n <file>:<line>: <text>``. The lint is a set of plain functions over text,
+so the negative tests feed them strings.
+
+Sentence unit: one list item, or the text up to ``.``, ``?`` or ``!``, or a line
+that ends in ``:``. Code spans, quoted text, fenced blocks, table rows and
+headings are not counted. In frontmatter, only ``description`` is counted, as
+other prose.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+_ASSET_ROOT = Path(__file__).resolve().parent.parent / "src" / "whygraph" / "assets"
+
+BLOCK_FILES = ("claude-code/CLAUDE.md", "cursor/rules/whygraph.mdc")
+SKILL_NAMES = ("wg-why", "wg-note")
+SKILL_FILES = tuple(
+    f"{tree}/skills/{name}/SKILL.md"
+    for tree in ("claude-code", "cursor")
+    for name in SKILL_NAMES
+)
+LINTED_FILES = BLOCK_FILES + SKILL_FILES
+
+INSTRUCTION_MAX = 20
+PROSE_MAX = 25
+
+_LIST_ITEM = re.compile(r"^(\s*)(?:[-*]|\d+\.)\s+(.*)$")
+_CODE_SPAN = re.compile(r"`[^`]*`")
+_QUOTED = re.compile(r'"[^"]*"|“[^”]*”')
+_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9'_-]*")
+
+# STE-4. A tool name ("the Read and Edit tools") is not the verb "edit".
+_BANNED = (
+    "the owner",
+    "plan markdown",
+    "entry point",
+    "agent harness",
+    "rationale brief",
+    "rationale card",
+    "project rule",
+    "once",
+    "edit(?:s|ed|ing)?",
+    # "fix" as a noun ("a fix") is allowed; the verb is not.
+    r"(?<!\ba )(?<!\bthe )(?<!\bno )fix(?:es|ed|ing)?",
+)
+_TOOL_EDIT = re.compile(r"\bEdit(?= tools?\b)")
+_FILLERS = ("simply", "basically", "just", "in order to", "please note")
+_PHRASAL = (
+    "work around",
+    "set up",
+    "look up",
+    "find out",
+    "carry out",
+    "go on",
+    "pick up",
+    "point out",
+    "fill in",
+    "figure out",
+    "check out",
+    "spin up",
+    "kick off",
+    "reach out",
+)
+# The verb takes -s, -ed or -ing; irregular forms (found out, went on) are not matched.
+_PHRASAL_RE = re.compile(
+    r"\b(?:"
+    + "|".join(
+        re.escape(p.split()[0]) + r"(?:s|es|ed|ing)?\s+" + re.escape(p.split()[1])
+        for p in _PHRASAL
+    )
+    + r")\b",
+    re.IGNORECASE,
+)
+
+_BE = r"(?:is|are|was|were|be|been|being)"
+# Irregular past participles. Ambiguous forms (run, set, put, read) are left out.
+_IRREGULAR = (
+    "done|made|given|shown|seen|kept|held|built|written|taken|known|found|sent|left|"
+    "lost|told|bought|brought|chosen|begun|broken|drawn|driven|gone|grown|hidden|"
+    "spoken|stolen|thrown|worn|won|understood|caught|taught|thought|paid|said|got|gotten"
+)
+# Words that end in "ed" but are not participles.
+_NOT_PARTICIPLE = {"need", "speed", "feed", "seed", "embed", "hundred"}
+_PARTICIPLE = r"(?:\w{3,}ed|(?:" + _IRREGULAR + r"))"
+_PASSIVE_RE = re.compile(
+    r"\b" + _BE + r"\s+(?:not\s+|\w+ly\s+)?(" + _PARTICIPLE + r")\b", re.I
+)
+_PERFECT_RE = re.compile(
+    r"\b(?:has|have|had)\s+(?:not\s+|never\s+|\w+ly\s+)?(" + _PARTICIPLE + r")\b", re.I
+)
+
+
+def _clean(text: str) -> str:
+    """Remove code spans and quoted text, which are not counted."""
+    return _QUOTED.sub("", _CODE_SPAN.sub("", text))
+
+
+def _words(text: str) -> int:
+    return len(_WORD.findall(text))
+
+
+def _has_participle(regex: re.Pattern[str], text: str) -> bool:
+    return any(m.group(1).lower() not in _NOT_PARTICIPLE for m in regex.finditer(text))
+
+
+def _split_frontmatter(text: str) -> tuple[list[str], int, list[str]]:
+    """Return ``(frontmatter lines, body start line number, body lines)``."""
+    lines = text.splitlines()
+    if lines and lines[0] == "---" and "---" in lines[1:]:
+        end = lines.index("---", 1)
+        return lines[1:end], end + 2, lines[end + 1 :]
+    return [], 1, lines
+
+
+def _units(lines: list[str], first_line: int) -> list[tuple[int, str, str]]:
+    """Split body lines into ``(line, kind, raw text)`` units.
+
+    ``kind`` is ``"item"`` (a list item, an instruction) or ``"prose"``. Fenced
+    blocks, table rows, headings and blank lines produce no unit.
+    """
+    units: list[tuple[int, str, str]] = []
+    para: list[tuple[int, str]] = []
+    item: tuple[int, str] | None = None
+    in_fence = False
+
+    def flush() -> None:
+        nonlocal para, item
+        if para:
+            units.append((para[0][0], "prose", " ".join(t for _, t in para)))
+        if item:
+            units.append((item[0], "item", item[1]))
+        para, item = [], None
+
+    for number, line in enumerate(lines, first_line):
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            flush()
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped or stripped.startswith(("#", "|")):
+            flush()
+            continue
+        match = _LIST_ITEM.match(line)
+        if match:
+            flush()
+            item = (number, match.group(2))
+        elif item and line.startswith("  "):
+            item = (item[0], item[1] + " " + stripped)
+        else:
+            if item:
+                flush()
+            para.append((number, stripped))
+            if stripped.endswith(":"):
+                flush()
+    flush()
+    return units
+
+
+def _sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.?!])\s+", text) if s.strip()]
+
+
+def _check_unit(
+    kind: str, raw: str, *, is_description: bool = False
+) -> list[tuple[str, str]]:
+    """Return ``(rule, text)`` failures for one unit."""
+    text = _clean(raw)
+    found: list[tuple[str, str]] = []
+    if kind == "item":
+        if _words(text) > INSTRUCTION_MAX:
+            found.append(("STE-1", raw))
+    else:
+        for sentence in _sentences(text):
+            if _words(sentence) > PROSE_MAX:
+                found.append(("STE-2", sentence))
+    prepared = _TOOL_EDIT.sub("", text)
+    for pattern in _BANNED:
+        if re.search(r"\b" + pattern + r"\b", prepared, re.I):
+            found.append(("STE-4", raw))
+    low = text.lower()
+    for filler in _FILLERS:
+        if re.search(r"\b" + filler + r"\b", low):
+            found.append(("STE-5", raw))
+    dashes = len(re.findall(r"\s-\s", text))
+    if "—" in text or dashes > (1 if is_description else 0):
+        found.append(("STE-6", raw))
+    if kind == "item" and _has_participle(_PASSIVE_RE, text):
+        found.append(("STE-7", raw))
+    if ";" in text:
+        found.append(("STE-8", raw))
+    if _PHRASAL_RE.search(text):
+        found.append(("STE-9", raw))
+    if kind == "item" and _has_participle(_PERFECT_RE, text):
+        found.append(("STE-10", raw))
+    return found
+
+
+def lint_text(text: str, name: str = "<text>") -> list[str]:
+    """Lint one asset text and return ``STE-n name:line: text`` failures."""
+    front, body_start, body = _split_frontmatter(text)
+    failures: list[str] = []
+    for offset, line in enumerate(front, 2):
+        if line.startswith("description:"):
+            description = line[len("description:") :].strip()
+            for rule, bad in _check_unit("prose", description, is_description=True):
+                failures.append(f"{rule} {name}:{offset}: {bad}")
+    for number, kind, raw in _units(body, body_start):
+        for rule, bad in _check_unit(kind, raw):
+            failures.append(f"{rule} {name}:{number}: {bad}")
+    return failures
+
+
+def body_below_frontmatter(text: str) -> str:
+    """Return the text below any frontmatter, stripped."""
+    _, _, body = _split_frontmatter(text)
+    return "\n".join(body).strip()
+
+
+def block_copies_match(claude: str, cursor: str) -> bool:
+    """Whether two block bodies differ only in the Claude-only ToolSearch line."""
+    claude_lines = body_below_frontmatter(claude).splitlines()
+    kept = [line for line in claude_lines if "ToolSearch" not in line]
+    return (
+        len(claude_lines) - len(kept) == 1
+        and kept == body_below_frontmatter(cursor).splitlines()
+    )
+
+
+def _read(rel: str) -> str:
+    return (_ASSET_ROOT / rel).read_text(encoding="utf-8")
+
+
+# --- the shipped texts -----------------------------------------------------
+
+
+@pytest.mark.parametrize("rel", LINTED_FILES)
+def test_shipped_texts_pass_the_lint(rel: str) -> None:
+    """Every shipped block and skill passes STE-1, STE-2 and STE-4 to STE-10."""
+    failures = lint_text(_read(rel), rel)
+    assert not failures, "\n".join(failures)
+
+
+@pytest.mark.parametrize("name", SKILL_NAMES)
+def test_skill_copies_are_identical_below_frontmatter(name: str) -> None:
+    """The Claude Code and Cursor copies of a skill share one body."""
+    claude = body_below_frontmatter(_read(f"claude-code/skills/{name}/SKILL.md"))
+    cursor = body_below_frontmatter(_read(f"cursor/skills/{name}/SKILL.md"))
+    assert claude == cursor
+
+
+def test_block_copies_differ_only_in_the_toolsearch_line() -> None:
+    """The two block bodies match, apart from the Claude-only ToolSearch line."""
+    assert block_copies_match(_read(BLOCK_FILES[0]), _read(BLOCK_FILES[1]))
+
+
+# --- negative tests (plan test 9) ------------------------------------------
+
+
+def _rules(text: str) -> set[str]:
+    return {f.split()[0] for f in lint_text(text)}
+
+
+def _n_words(count: int) -> str:
+    return " ".join(["word"] * count)
+
+
+def test_lint_fails_on_long_instruction() -> None:
+    assert "STE-1" not in _rules(f"- {_n_words(20)}\n")
+    assert "STE-1" in _rules(f"- {_n_words(21)}\n")
+
+
+def test_lint_fails_on_long_sentence() -> None:
+    assert "STE-2" not in _rules(f"{_n_words(25)}.\n")
+    assert "STE-2" in _rules(f"{_n_words(26)}.\n")
+
+
+def test_lint_fails_on_long_description() -> None:
+    assert "STE-2" not in _rules(f"---\ndescription: {_n_words(25)}.\n---\n")
+    assert "STE-2" in _rules(f"---\ndescription: {_n_words(26)}.\n---\n")
+
+
+def test_lint_ignores_other_frontmatter_keys_and_uncounted_text() -> None:
+    long_text = _n_words(40)
+    text = (
+        f"---\nname: x\nargument-hint: {long_text}\n---\n"
+        f'```\n{long_text}\n```\n| {long_text} |\n- `{long_text}`\n- "{long_text}"\n'
+    )
+    assert lint_text(text) == []
+
+
+def test_lint_fails_on_passive_instruction() -> None:
+    assert "STE-7" in _rules("- The file is changed by the tool.\n")
+    assert "STE-7" in _rules("- Each card was given to the user.\n")
+    assert "STE-7" not in _rules("- The tool changes the file.\n")
+
+
+def test_lint_fails_on_perfect_tense_instruction() -> None:
+    assert "STE-10" in _rules("- Check what has changed.\n")
+    assert "STE-10" not in _rules("- Check what changes.\n")
+
+
+def test_lint_fails_on_semicolon() -> None:
+    assert "STE-8" in _rules("- Stop; tell the user.\n")
+
+
+def test_lint_fails_on_phrasal_verb() -> None:
+    assert "STE-9" in _rules("- Do not work around the rule.\n")
+    assert "STE-9" in _rules("- Then set up the tool.\n")
+
+
+def test_lint_fails_on_dashes() -> None:
+    assert "STE-6" in _rules("Stop — then ask the user.\n")
+    assert "STE-6" in _rules("Stop - then ask the user.\n")
+    one = "---\ndescription: This skill reads cards - purpose and risks.\n---\n"
+    two = "---\ndescription: This skill reads cards - purpose - and risks.\n---\n"
+    assert "STE-6" not in _rules(one)
+    assert "STE-6" in _rules(two)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Ask the owner.",
+        "Edit the file.",
+        "Fix the bug.",
+        "Do it once.",
+        "Read the rationale card.",
+        "This is a project rule.",
+        "Use the agent harness.",
+        "Read the rationale brief.",
+        "Use the entry point.",
+        "Write the plan markdown.",
+    ],
+)
+def test_lint_fails_on_banned_term(line: str) -> None:
+    assert "STE-4" in _rules(f"- {line}\n")
+
+
+def test_lint_allows_edit_as_a_tool_name() -> None:
+    assert "STE-4" not in _rules("- Use the Read and Edit tools.\n")
+
+
+def test_lint_fails_on_filler_word() -> None:
+    assert "STE-5" in _rules("- Simply call the tool.\n")
+
+
+def test_lint_reports_rule_file_line_and_text() -> None:
+    failures = lint_text("Intro.\n\n- Stop; ask.\n", "demo.md")
+    assert failures == ["STE-8 demo.md:3: Stop; ask."]
+
+
+def test_block_copy_check_fails_when_copies_differ_outside_toolsearch() -> None:
+    claude = "## T\n- one\n- If Claude Code shows the tools, use ToolSearch.\n- two\n"
+    assert block_copies_match(
+        claude, "---\nalwaysApply: true\n---\n## T\n- one\n- two\n"
+    )
+    assert not block_copies_match(claude, "## T\n- one\n- three\n")
+    assert not block_copies_match(
+        claude, "## T\n- one\n- If Claude Code shows the tools.\n- two\n"
+    )

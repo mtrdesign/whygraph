@@ -62,7 +62,7 @@ _log = logging.getLogger(__name__)
 LAST_PORT_FILE = "portal.port"
 """File in the data dir holding the port of the previous start."""
 
-_LITERAL_AGENTS = ("cursor", "codex")
+_LITERAL_AGENTS = ("cursor",)
 """Agents whose entry carries the port literally (rewritten when untracked)."""
 
 

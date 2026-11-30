@@ -365,11 +365,9 @@ symbolic-link check above walks every folder its `include` and `includeIgnored` 
 The git hook helper lives in the git directory (`.git/whygraph/whygraph-scan`), not in the working
 tree, so a commit pulled from a remote cannot replace it: git never checks files out into `.git/`. It
 reads `.whygraph/portal.env` with `sed` and validates the two values it takes (a slug and a port); it
-never `source`s the file. The file has a third line, `plans_dir=`, which only the plan-publish tool
-(`plan-tool.sh publish`) reads, with the same rules: it parses the line and never sources the file,
-ignores the file when git tracks it or `.whygraph` or the file is a symbolic link, and re-checks the
-value (no `.git`, `.whygraph` or agent folders, no dot or dash components, no symlinks in the path)
-before it writes anything, so a hand-edited file can only make publishing skip. It ignores the file if git tracks it or it is a symbolic link, and it never
+never `source`s the file. The file has a third line, `plans_dir=`, which names the plans folder. The hook
+helper ignores it, and nothing that WhyGraph installs reads it any more (the plan-publish tool that did
+is gone). The helper ignores the file if git tracks it or it is a symbolic link, and it never
 writes its log or pending flag through a symbolic link. It only ever sends a request to `127.0.0.1`
 and never runs a scan itself.
 
@@ -556,6 +554,10 @@ Only when you initialize a project, only what the preview listed, and only after
 `.gitignore` entries, git hooks, agent MCP entries and assets, and the two marker files in
 `.whygraph/`. Agent files you did not name are not touched, unparseable files are refused rather than
 overwritten, tracked files need your confirmation, and a backup is kept under `.whygraph/backups/`.
+
+The portal also **deletes** files, and only files it wrote: when you remove an agent, or when an agent is no longer supported (VS Code and Codex), it removes that agent's MCP entries, its installed files and the block it added to a shared file such as `AGENTS.md`. The preview lists each one. A file you edited, or that git tracks, asks first; text outside WhyGraph's markers is never removed; an entry you wrote by hand is kept; and a symbolic link is never followed.
+
+A scan of a local or linked project also writes `.whygraph/ui-inventory.md`, a gitignored list of the shared UI components found in the code index. It is written through a temporary file, never through a symlink, never over a file git tracks, and with strict limits on the names it holds, because every name in it comes from the repository.
 
 Adding a project without initializing it writes nothing.
 

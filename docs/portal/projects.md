@@ -56,15 +56,15 @@ file:
 - The [auto-rescan git hooks](../guide/scanning.md#keep-it-fresh) are installed (local projects).
 - For each agent you select, two HTTP MCP entries (`whygraph` and `codegraph`) are written to that
   agent's config file, and the
-  agent's bundled assets (skills, commands, subagents) are copied in: `.mcp.json` and `.claude/` for
-  Claude Code, `.cursor/` for Cursor, `.vscode/mcp.json` and `.github/` for VS Code, and
-  `.codex/config.toml`, `AGENTS.md` and `.codex/agents/` for Codex. Each card names the port the
+  agent's bundled assets (an always-on block and two skills) are copied in: `.mcp.json` and `.claude/`
+  for Claude Code, and `.cursor/mcp.json` and `.cursor/` for Cursor. VS Code and Codex are no longer
+  offered; wiring that WhyGraph wrote for them is removed. Each card names the port the
   entry uses - the portal's own. See [Connecting agents](agents.md).
 - The project database is created in the portal's data directory (`projects/<org>/<slug>/whygraph.db`), never in the repository. A `.whygraph/whygraph.db` left by 1.x or 2.0.0 is ignored.
 - Two small marker files, `.whygraph/portal.json` and `.whygraph/portal.env`, record that the
   portal manages this project. They are gitignored. `portal.env` holds the project's slug and port
-  and, for [publishing plans](../guide/planning.md#sharing-plans), a `plans_dir=` line that follows
-  `[plans].dir` (empty when plan indexing is off).
+  and a `plans_dir=` line that follows `[plans].dir` (empty when plan indexing is off; see
+  [Sharing plans](../guide/planning.md#sharing-plans)).
 
 A file that is tracked by git is shown as a diff and needs an explicit confirmation before it is
 touched. A file the portal cannot parse safely (JSONC with comments, TOML with comments) is **refused**

@@ -715,7 +715,7 @@ def test_initialize_writes_gitignore_hooks_entry_and_assets(repo: Path) -> None:
             },
         }
     }
-    assert (repo / ".claude" / "agents" / "planner.md").is_file()
+    assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
     assert "<!-- BEGIN whygraph -->" in (repo / ".claude" / "CLAUDE.md").read_text()
     assert result.configured_agents == ("claude",)
     assert result.marker_written is False
@@ -764,19 +764,19 @@ def test_initialize_outside_a_git_repo_reports_hooks_error(tmp_path: Path) -> No
 def test_initialize_resolves_aliases_and_collapses_duplicates(repo: Path) -> None:
     result = initialize_project(
         repo,
-        agents=["copilot", "vscode"],
+        agents=["cursor", "Cursor"],
         hooks=False,
         mcp=HttpMcp(slug="demo"),
         marker=None,
     )
-    assert result.configured_agents == ("vscode",)
+    assert result.configured_agents == ("cursor",)
     assert len([f for f in result.agent_files]) == 1
 
 
 def test_initialize_two_agents_write_two_files(repo: Path) -> None:
     result = initialize_project(
         repo,
-        agents=["claude", "codex"],
+        agents=["claude", "cursor"],
         hooks=False,
         mcp=HttpMcp(slug="demo"),
         marker=None,
@@ -784,30 +784,87 @@ def test_initialize_two_agents_write_two_files(repo: Path) -> None:
     assert {f.file for f in result.agent_files} == {
         ".mcp.json",
         ".claude/settings.json",
-        ".codex/config.toml",
+        ".cursor/mcp.json",
     }
     assert (repo / ".mcp.json").is_file()
-    assert (repo / ".codex" / "config.toml").is_file()
-    assert (repo / "AGENTS.md").is_file()
-    assert result.configured_agents == ("claude", "codex")
+    assert (repo / ".cursor" / "mcp.json").is_file()
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert result.configured_agents == ("claude", "cursor")
+
+
+def _init_agents(repo: Path, names: list[str], **kwargs):
+    return initialize_project(
+        repo,
+        agents=names,
+        hooks=False,
+        mcp=HttpMcp(slug="demo"),
+        marker=None,
+        **kwargs,
+    )
+
+
+def test_cursor_skips_skills_when_claude_is_also_selected(repo: Path) -> None:
+    result = _init_agents(repo, ["claude", "cursor"])
+
+    assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert not (repo / ".cursor" / "skills").exists()
+    assert not any(f.file.startswith(".cursor/skills/") for f in result.asset_files)
+
+
+def test_cursor_alone_keeps_its_own_skills(repo: Path) -> None:
+    _init_agents(repo, ["cursor"])
+
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert (repo / ".cursor" / "skills" / "wg-note" / "SKILL.md").is_file()
+
+
+def test_cursor_skills_are_not_excluded_when_claude_is_removed(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
+
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+
+
+def test_both_agents_retire_an_earlier_cursor_skills_copy(repo: Path) -> None:
+    _init_agents(repo, ["cursor"])
+    skill = repo / ".cursor" / "skills" / "wg-why" / "SKILL.md"
+    edited = repo / ".cursor" / "skills" / "wg-note" / "SKILL.md"
+    edited.write_text("MY EDIT")
+    reason = "Claude Code's copy of the skills serves Cursor too"
+
+    preview = _init_agents(repo, ["claude", "cursor"], dry_run=True)
+    real = _init_agents(repo, ["claude", "cursor"])
+
+    assert preview.asset_files == real.asset_files
+    by_file = {f.file: f for f in real.asset_files}
+    gone = by_file[".cursor/skills/wg-why/SKILL.md"]
+    asked = by_file[".cursor/skills/wg-note/SKILL.md"]
+    assert gone.status == "delete" and gone.reason == reason
+    assert asked.status == "needs_confirmation"
+    assert asked.reason is not None and asked.reason.startswith(reason)
+    assert not skill.exists() and edited.read_text() == "MY EDIT"
+    assert sorted(real.assets["cursor"].excluded) == sorted([skill, edited])
+    assert real.assets["cursor"].disabled == []
 
 
 def test_initialize_http_writes_urls_and_refused_is_reported(repo: Path) -> None:
-    (repo / ".vscode").mkdir()
-    (repo / ".vscode" / "mcp.json").write_text('{\n // c\n "servers": {}\n}\n')
+    (repo / ".cursor").mkdir()
+    (repo / ".cursor" / "mcp.json").write_text('{\n // c\n "mcpServers": {}\n}\n')
 
     result = initialize_project(
         repo,
-        agents=["claude", "vscode"],
+        agents=["claude", "cursor"],
         hooks=False,
         mcp=HttpMcp(slug="demo"),
         marker=None,
     )
 
-    assert [f.file for f in result.refused] == [".vscode/mcp.json"]
+    assert [f.file for f in result.refused] == [".cursor/mcp.json"]
     assert result.refused[0].snippet
     assert result.configured_agents == ("claude",)
-    assert (repo / ".vscode" / "mcp.json").read_text().startswith("{\n // c")
+    assert (repo / ".cursor" / "mcp.json").read_text().startswith("{\n // c")
     claude = json.loads((repo / ".mcp.json").read_text())
     assert claude["mcpServers"]["whygraph"]["url"].endswith("/mcp/demo")
 
@@ -816,7 +873,7 @@ def test_initialize_http_writes_urls_and_refused_is_reported(repo: Path) -> None
 
 
 def _seed_1x_claude_asset(repo: Path) -> Path:
-    stale = repo / ".claude" / "agents" / "planner.md"
+    stale = repo / ".claude" / "skills" / "wg-why" / "SKILL.md"
     stale.parent.mkdir(parents=True)
     stale.write_text("1.x CONTENT")
     return stale
@@ -832,7 +889,7 @@ def test_force_overwrites_a_1x_asset_and_dry_run_reports_overwrite(
     )
     assert stale.read_text() == "1.x CONTENT"
     # An edited (here: pre-manifest) file is never touched without force.
-    assert _status(plain, ".claude/agents/planner.md") == "needs_confirmation"
+    assert _status(plain, ".claude/skills/wg-why/SKILL.md") == "needs_confirmation"
 
     preview = initialize_project(
         repo,
@@ -844,7 +901,7 @@ def test_force_overwrites_a_1x_asset_and_dry_run_reports_overwrite(
         marker=None,
     )
     assert preview.dry_run is True
-    assert _status(preview, ".claude/agents/planner.md") == "overwrite"
+    assert _status(preview, ".claude/skills/wg-why/SKILL.md") == "overwrite"
     assert stale.read_text() == "1.x CONTENT"
 
     initialize_project(
@@ -865,7 +922,7 @@ def _status(result, rel: str) -> str:
 def test_dry_run_touches_nothing(repo: Path) -> None:
     result = initialize_project(
         repo,
-        agents=["claude", "vscode", "codex"],
+        agents=["claude", "cursor"],
         hooks=True,
         mcp=HttpMcp(slug="demo"),
         marker=PortalMarker("demo", 8765),
@@ -898,7 +955,7 @@ def test_dry_run_agrees_with_the_real_run(repo: Path) -> None:
 
 
 def test_install_assets_dry_run_classifies_without_writing(tmp_path: Path) -> None:
-    target = agents.resolve_agent("vscode")
+    target = agents.resolve_agent("cursor")
     dry = assets.install_assets(target, tmp_path, dry_run=True)
     assert dry.written and not any(tmp_path.iterdir())
     real = assets.install_assets(target, tmp_path)
@@ -1090,8 +1147,8 @@ def test_initialize_writes_the_manifest_and_a_reinit_is_quiet(repo: Path) -> Non
     _init(repo)
     manifest = json.loads((repo / ".whygraph" / "assets.json").read_text())
     assert manifest["version"] == assets.package_version()
-    assert ".claude/agents/planner.md" not in manifest["files"]
-    assert "claude/agents/planner.md" in manifest["files"]
+    assert ".claude/skills/wg-why/SKILL.md" not in manifest["files"]
+    assert "claude/skills/wg-why/SKILL.md" in manifest["files"]
 
     again = _init(repo)
 
@@ -1102,18 +1159,18 @@ def test_edited_asset_is_flagged_but_does_not_withhold_the_marker(
     repo: Path,
 ) -> None:
     _init(repo)
-    planner = repo / ".claude" / "agents" / "planner.md"
+    planner = repo / ".claude" / "skills" / "wg-why" / "SKILL.md"
     planner.write_text("MINE")
     manifest_path = repo / ".whygraph" / "assets.json"
     data = json.loads(manifest_path.read_text())
     # A newer package: the recorded hash is for the old bundled copy.
-    data["files"]["claude/agents/planner.md"] = "0" * 64
+    data["files"]["claude/skills/wg-why/SKILL.md"] = "0" * 64
     data["version"] = "0.0.1"
     manifest_path.write_text(json.dumps(data))
 
     result = _init(repo)
 
-    assert _status(result, ".claude/agents/planner.md") == "needs_confirmation"
+    assert _status(result, ".claude/skills/wg-why/SKILL.md") == "needs_confirmation"
     diff = next(f.diff for f in result.asset_files if f.status == "needs_confirmation")
     assert "-MINE" in diff
     assert result.needs_confirmation == () and result.marker_written is True
@@ -1122,19 +1179,25 @@ def test_edited_asset_is_flagged_but_does_not_withhold_the_marker(
     assert assets.manifest_status(repo)["installed_version"] == "0.0.1"
 
     forced = _init(repo, force=True)
-    assert _status(forced, ".claude/agents/planner.md") == "overwrite"
+    assert _status(forced, ".claude/skills/wg-why/SKILL.md") == "overwrite"
     assert assets.manifest_status(repo)["outdated"] is False
 
 
-def test_removing_an_agent_leaves_the_manifest_alone(repo: Path) -> None:
+def test_removing_an_agent_removes_its_files_and_keys(repo: Path) -> None:
+    """``remove`` deletes the agent's unedited files and its block (plan 66 I12)."""
     _init(repo)
     manifest_path = repo / ".whygraph" / "assets.json"
-    before = manifest_path.read_text()
 
-    _init(repo, agents=[], agent_actions={"claude": "remove"})
+    preview = _init(repo, agents=[], agent_actions={"claude": "remove"}, dry_run=True)
+    result = _init(repo, agents=[], agent_actions={"claude": "remove"})
 
-    assert manifest_path.read_text() == before
-    assert (repo / ".claude" / "agents" / "planner.md").exists()
+    assert preview.asset_files == result.asset_files
+    assert _status(result, ".claude/skills/wg-why/SKILL.md") == "delete"
+    assert _status(result, ".claude/CLAUDE.md") == "delete"
+    assert not (repo / ".claude" / "skills").exists()
+    assert not (repo / ".claude" / "CLAUDE.md").exists()
+    keys = json.loads(manifest_path.read_text())["files"]
+    assert not [k for k in keys if k.startswith("claude/")]
 
 
 # ---- retired assets (files WhyGraph no longer ships) ------------------------
@@ -1177,7 +1240,7 @@ def test_unedited_retired_asset_is_a_delete_outcome(
     real = _init(repo, **kw)
     assert _status(real, ".cursor/commands/rationale.md") == "delete"
     assert not (repo / ".cursor" / "commands").exists()
-    assert (repo / ".cursor" / "skills" / "rationale" / "SKILL.md").is_file()
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
 
 
 def test_edited_retired_asset_asks_then_force_deletes(
@@ -1219,13 +1282,15 @@ def test_retired_asset_path_goes_through_check_inside(
     assert (outside / "rationale.md").read_text() == "NOT YOURS"
 
 
-@pytest.mark.parametrize("link", ["", "claude", "claude/agents"])
+@pytest.mark.parametrize("link", ["", "claude", "claude/skills"])
 def test_contained_refuses_symlinked_asset_bases(
     repo: Path, tmp_path: Path, link: str
 ) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
-    override = repo / ".whygraph-overrides" / "claude-code" / "agents" / "planner.md"
+    override = (
+        repo / ".whygraph-overrides" / "claude-code" / "skills" / "wg-why" / "SKILL.md"
+    )
     override.parent.mkdir(parents=True)
     override.write_text("TEAM PLANNER\n")
     bases = repo / assets.ASSET_BASES_RELPATH
@@ -1244,39 +1309,46 @@ def test_contained_refuses_symlinked_asset_bases(
 
 
 def _team_planner(repo: Path, text: str = "TEAM PLANNER\n") -> None:
-    override = repo / ".whygraph-overrides" / "claude-code" / "agents" / "planner.md"
+    override = (
+        repo / ".whygraph-overrides" / "claude-code" / "skills" / "wg-why" / "SKILL.md"
+    )
     override.parent.mkdir(parents=True, exist_ok=True)
     override.write_text(text)
 
 
 def test_outcomes_carry_the_override_and_the_switched_off_reasons(
-    repo: Path,
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A copy of the bundled tree with two more files, so one switched-off
+    # file can be unedited and one edited (the shipped tree has two skills).
+    upstream = tmp_path / "bundled"
+    shutil.copytree(Path(str(assets.packaged_assets_for(_target("claude")))), upstream)
+    (upstream / "agents").mkdir()
+    (upstream / "agents" / "gone.md").write_text("GONE\n")
+    (upstream / "agents" / "held.md").write_text("HELD\n")
+    monkeypatch.setattr(assets, "packaged_assets_for", lambda target: upstream)
     _init(repo)
     _team_planner(repo)
     disabled = repo / ".whygraph-overrides" / "disabled"
-    disabled.write_text(
-        "claude-code/skills/whygraph-plan/sources/best-practices.md\n"
-        "claude-code/agents/whygraph-reviewer.md\n"
-    )
-    edited = repo / ".claude" / "agents" / "whygraph-reviewer.md"
+    disabled.write_text("claude-code/agents/gone.md\nclaude-code/agents/held.md\n")
+    edited = repo / ".claude" / "agents" / "held.md"
     edited.write_text(edited.read_text() + "\nmine\n")
 
     result = _init(repo)
 
     by = {f.file: f for f in result.asset_files}
-    planner = by[".claude/agents/planner.md"]
+    planner = by[".claude/skills/wg-why/SKILL.md"]
     assert planner.override == "replace" and planner.upstream_diff is None
-    gone = by[".claude/skills/whygraph-plan/sources/best-practices.md"]
+    gone = by[".claude/agents/gone.md"]
     assert gone.status == "delete"
     assert gone.reason == "switched off in .whygraph-overrides/disabled"
-    held = by[".claude/agents/whygraph-reviewer.md"]
+    held = by[".claude/agents/held.md"]
     assert held.status == "needs_confirmation"
     assert held.reason == (
         "switched off in .whygraph-overrides/disabled, "
         "and edited since it was installed"
     )
-    assert by[".claude/agents/researcher.md"].override is None
+    assert by[".claude/skills/wg-note/SKILL.md"].override is None
 
 
 def test_a_behind_override_gets_the_upstream_reasons(
@@ -1289,12 +1361,14 @@ def test_a_behind_override_gets_the_upstream_reasons(
     # src/ races parallel tests that read it and restarts a dev portal.
     upstream = tmp_path / "bundled"
     shutil.copytree(Path(str(assets.packaged_assets_for(_target("claude")))), upstream)
-    planner_src = upstream / "agents" / "planner.md"
+    planner_src = upstream / "skills" / "wg-why" / "SKILL.md"
     planner_src.write_text(planner_src.read_text() + "\nNEW UPSTREAM LINE\n")
     monkeypatch.setattr(assets, "packaged_assets_for", lambda target: upstream)
     result = _init(repo, dry_run=True)
 
-    row = next(f for f in result.asset_files if f.file == ".claude/agents/planner.md")
+    row = next(
+        f for f in result.asset_files if f.file == ".claude/skills/wg-why/SKILL.md"
+    )
     assert row.override == "replace"
     assert row.upstream_diff and "NEW UPSTREAM LINE" in row.upstream_diff
     assert row.reason == "WhyGraph changed this file since your override was written"
@@ -1339,14 +1413,14 @@ def test_no_overlay_means_no_warnings(repo: Path) -> None:
     assert _init(repo).overlay_warnings == ()
 
 
-def test_removing_an_agent_leaves_retired_asset_files(
+def test_removing_an_agent_removes_retired_asset_files(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     old = _old_cursor_command(repo, monkeypatch)
 
     _init(repo, agents=[], agent_actions={"cursor": "remove"})
 
-    assert old.read_text() == "OLD COMMAND"
+    assert not old.exists()
 
 
 # ---- Claude Code hooks (plan 40 step 12) -----------------------------------

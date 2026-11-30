@@ -210,9 +210,13 @@ def initialize_project(
     agent_actions : Mapping[str, {"migrate", "remove"}] or None
         Per-agent choice. ``migrate`` (the default for every agent in
         ``agents``) writes the entry; ``remove`` strips the ``whygraph``
-        entry instead and installs no assets. Agents named here but not
-        in ``agents`` are processed too, which is how the wizard removes
-        a detected entry for an agent the user did not select.
+        entry instead, installs no assets and removes the files and the
+        block WhyGraph installed for that agent
+        (:func:`whygraph.assets.remove_agent_files`; edited and tracked
+        files ask). Agents named here but not in ``agents`` are processed
+        too, which is how the wizard removes a detected entry for an agent
+        the user did not select, and how a retired agent's wiring (VS
+        Code, Codex) is removed.
     dry_run : bool
         Compute and return the per-file outcomes without writing,
         backing up or creating anything.
@@ -257,6 +261,9 @@ def initialize_project(
     ------
     whygraph.agents.UnknownAgentError
         For an unknown agent name.
+    whygraph.agents.AgentRetired
+        When a retired agent (VS Code, Codex) would be ``migrate``.
+        Nothing has been written.
     whygraph.core.safe_paths.UnsafePathError
         With ``contained``, when any of those paths is a symlink or
         resolves outside ``root``. Nothing has been written.
@@ -270,6 +277,9 @@ def initialize_project(
         actions.setdefault(agents_mod.resolve_agent(name).name, "migrate")
     for name, action in (agent_actions or {}).items():
         actions[agents_mod.resolve_agent(name).name] = action
+    for name, action in actions.items():
+        if action == "migrate" and agents_mod.AGENTS[name].retired:
+            raise agents_mod.AgentRetired(name)
     replace_files = {Path(p).as_posix() for p in replace_codegraph}
     if contained:
         for path in _touched_paths(root, actions, marker, claude_hooks=claude_hooks):
@@ -311,6 +321,20 @@ def initialize_project(
                         root, confirm_tracked=confirm_tracked, dry_run=dry_run
                     )
                 )
+            if target.has_assets:
+                removed = _remove_assets(
+                    root,
+                    target,
+                    force=force,
+                    dry_run=dry_run,
+                    confirm_tracked=confirm_tracked,
+                    contained=contained,
+                )
+                if isinstance(removed, FileOutcome):
+                    asset_files.append(removed)
+                else:
+                    asset_results[name] = removed
+                    asset_files.extend(_asset_outcomes(root, name, removed))
             continue
 
         outcome = agents_mod.apply_http_entry(
@@ -331,6 +355,7 @@ def initialize_project(
                 force=force,
                 dry_run=dry_run,
                 acknowledge_upstream=acknowledge_upstream,
+                exclude=_asset_exclude(name, actions),
             )
             asset_results[name] = installed
             warnings.extend(installed.overlay_warnings)
@@ -457,6 +482,49 @@ def _touched_paths(
     yield from paths
 
 
+def _remove_assets(
+    root: Path,
+    target: agents_mod.AgentTarget,
+    *,
+    force: bool,
+    dry_run: bool,
+    confirm_tracked: Iterable[str | Path],
+    contained: bool,
+) -> assets_mod.InstallResult | FileOutcome:
+    """Remove ``target``'s installed files, or refuse that agent alone.
+
+    With ``contained``, every path :func:`whygraph.assets.removal_paths`
+    names goes through :func:`check_inside` first; an unsafe one refuses
+    this agent's files (one ``refused`` outcome) and never the whole call.
+    """
+    if contained:
+        try:
+            for path in assets_mod.removal_paths(target, root):
+                check_inside(root, path)
+        except UnsafePathError as exc:
+            assert target.assets_dest is not None
+            dest = "/".join(target.assets_dest) or "."
+            return FileOutcome(dest, "refused", target.name, reason=str(exc))
+    return assets_mod.remove_agent_files(
+        target,
+        root,
+        force=force,
+        dry_run=dry_run,
+        confirm_tracked=confirm_tracked,
+    )
+
+
+def _asset_exclude(agent: str, actions: Mapping[str, str]) -> tuple[str, ...]:
+    """Bundled prefixes ``agent`` does not ship in this call.
+
+    Cursor reads ``.claude/skills/`` too, so with Claude Code also being
+    installed its own ``skills/`` copy would show every skill twice. With
+    Cursor alone it keeps its own.
+    """
+    both = actions.get("claude") == "migrate" and actions.get("cursor") == "migrate"
+    return ("skills/",) if agent == "cursor" and both else ()
+
+
 def _asset_destinations(src, dest: Path) -> list[Path]:
     """Mirror a bundled asset tree onto ``dest`` without touching ``dest``."""
     out: list[Path] = []
@@ -480,11 +548,18 @@ def _asset_outcomes(
         (result.skipped, "skip"),
         (result.needs_confirmation, "needs_confirmation"),
         (result.removed, "delete"),
+        (result.refused, "refused"),
     ):
         for p in paths:
             rel = Path(p).relative_to(root).as_posix()
-            if status == "delete" and p in result.disabled:
-                reason: str | None = "switched off in .whygraph-overrides/disabled"
+            if p in result.reasons:
+                reason: str | None = result.reasons[p]
+            elif status in ("delete", "needs_confirmation") and p in result.excluded:
+                reason = "Claude Code's copy of the skills serves Cursor too"
+                if status == "needs_confirmation":
+                    reason += ", and this one was edited since it was installed"
+            elif status == "delete" and p in result.disabled:
+                reason = "switched off in .whygraph-overrides/disabled"
             elif status == "needs_confirmation" and p in result.disabled:
                 reason = (
                     "switched off in .whygraph-overrides/disabled, "

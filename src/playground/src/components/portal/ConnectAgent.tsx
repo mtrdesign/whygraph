@@ -1,5 +1,5 @@
 import { withSegmentBreaks } from "../layout/CommandBlock";
-import { AGENTS, mcpSnippet } from "../../lib/agents";
+import { AGENTS, isRetiredAgent, mcpSnippet } from "../../lib/agents";
 import { Badge } from "../ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { CopyButton } from "./CopyButton";
@@ -28,7 +28,7 @@ export function ConnectAgent({ mcpUrl, configured }: { mcpUrl: string; configure
         </code>
         <CopyButton text={mcpUrl} />
       </div>
-      <Tabs defaultValue={configured[0] ?? AGENTS[0].id}>
+      <Tabs defaultValue={configured.find((id) => !isRetiredAgent(id)) ?? AGENTS[0].id}>
         <TabsList variant="scrollable" className="max-w-full">
           {AGENTS.map((a) => (
             <TabsTrigger key={a.id} value={a.id}>

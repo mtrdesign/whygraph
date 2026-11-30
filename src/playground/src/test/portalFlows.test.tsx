@@ -112,7 +112,7 @@ function dryRunFiles(needsConfirmation: boolean) {
       snippet: null,
       diff: needsConfirmation ? '-  "command": "whygraph-mcp"\n+  "type": "http"' : null,
     },
-    { file: ".vscode/mcp.json", status: "overwrite", agent: "vscode", reason: null, snippet: null, diff: "-a\n+b" },
+    { file: ".cursor/mcp.json", status: "overwrite", agent: "cursor", reason: null, snippet: null, diff: "-a\n+b" },
   ];
 }
 
@@ -713,6 +713,7 @@ describe("Set up (Initialize)", () => {
     managed_hooks: ["post-commit"],
     detected_agents: [
       { agent: "claude", file: ".mcp.json", key: "mcpServers.whygraph", shape: "stdio", stale: false, tracked: true },
+      { agent: "cursor", file: ".cursor/mcp.json", key: "mcpServers.whygraph", shape: "stdio", stale: false, tracked: false },
       { agent: "vscode", file: ".vscode/mcp.json", key: "mcpServers.whygraph", shape: "stdio", stale: true, tracked: false },
     ],
     custom_db_paths: [],
@@ -730,12 +731,14 @@ describe("Set up (Initialize)", () => {
 
     expect(await screen.findByTestId("detected-panel")).toHaveTextContent("Existing history");
     expect(screen.getByRole("checkbox", { name: /Claude Code/ })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: /VS Code/ })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: /Cursor/ })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Cursor/ })).toBeChecked();
+    // A detected VS Code entry is retired: no checkbox, never sent; the backend removes it.
+    expect(screen.queryByRole("checkbox", { name: /VS Code/ })).toBeNull();
+    expect(screen.getByTestId("retired-vscode")).toHaveTextContent("Will be removed");
 
     const tracked = await screen.findByTestId("file-.mcp.json");
     expect(within(tracked).getByTestId("diff")).toHaveTextContent('"type": "http"');
-    expect(within(screen.getByTestId("file-.vscode/mcp.json")).getByText("Update")).toBeInTheDocument();
+    expect(within(screen.getByTestId("file-.cursor/mcp.json")).getByText("Update")).toBeInTheDocument();
     // With agents ticked the preview still lists what every Set up writes (BUG-16).
     expect(screen.getByTestId("setup-gitignore")).toBeInTheDocument();
     expect(screen.getByTestId("setup-hooks")).toBeInTheDocument();
@@ -752,7 +755,7 @@ describe("Set up (Initialize)", () => {
     await waitFor(() => expect(here(router)).toBe("/p/alpha/init?step=configure&run=7"));
     const call = posts("/api/projects/alpha/init").find((c) => c.body?.dry_run !== true)!;
     expect(call.body).toEqual({
-      agents: ["claude", "vscode"],
+      agents: ["claude", "cursor"],
       agent_actions: {},
       confirm_tracked: [".mcp.json"],
     });
@@ -762,21 +765,21 @@ describe("Set up (Initialize)", () => {
     fake.init.needsConfirmation = false;
     const user = userEvent.setup();
     mount("/p/alpha/init?step=setup");
-    const vscode = await screen.findByRole("group", { name: "VS Code / Copilot entry" });
-    await user.click(within(vscode).getByRole("button", { name: "Remove entry" }));
-    expect(screen.getByRole("checkbox", { name: /VS Code/ })).not.toBeChecked();
+    const cursor = await screen.findByRole("group", { name: "Cursor entry" });
+    await user.click(within(cursor).getByRole("button", { name: "Remove entry" }));
+    expect(screen.getByRole("checkbox", { name: /Cursor/ })).not.toBeChecked();
 
     await waitFor(() => {
       const previews = posts("/api/projects/alpha/init").filter((c) => c.body?.dry_run === true);
       expect(previews.at(-1)!.body).toMatchObject({
         agents: ["claude"],
-        agent_actions: { vscode: "remove" },
+        agent_actions: { cursor: "remove" },
       });
     });
     await user.click(screen.getByRole("button", { name: "Set up project" }));
     await waitFor(() => expect(posts("/api/projects/alpha/init").some((c) => c.body?.dry_run !== true)).toBe(true));
     const call = posts("/api/projects/alpha/init").find((c) => c.body?.dry_run !== true)!;
-    expect(call.body).toMatchObject({ agents: ["claude"], agent_actions: { vscode: "remove" } });
+    expect(call.body).toMatchObject({ agents: ["claude"], agent_actions: { cursor: "remove" } });
   });
 
   it("names the portal's real port on the agent cards, in plain words (BUG-16, IMP-10)", async () => {

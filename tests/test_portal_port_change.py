@@ -11,11 +11,9 @@ from __future__ import annotations
 
 import json
 import subprocess
-import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
-import tomli_w
 from test_portal_app import (  # noqa: F401 -- `env` is a fixture
     add_local,
     env,
@@ -46,12 +44,12 @@ def test_a_port_change_rewrites_markers_and_literal_entries_only(
             client.post("/api/portal/setup", json={"display_name": "T"}).status_code
             == 201
         )
-        alpha = _initialized(client, env, "alpha", ["claude", "codex", "cursor"])
+        alpha = _initialized(client, env, "alpha", ["claude", "cursor"])
         beta = _initialized(client, env, "beta", ["claude"])
         # nothing to report on a first start at the recorded port
         assert client.get("/api/portal/state").json()["port_change"] is None
 
-    # A teammate committed .mcp.json and .cursor/mcp.json; codex stays untracked.
+    # A teammate committed .mcp.json and .cursor/mcp.json.
     _git(alpha, "add", "-f", ".mcp.json", ".cursor/mcp.json")
     _git(alpha, "commit", "-q", "-m", "agent configs")
     claude_before = (alpha / ".mcp.json").read_bytes()
@@ -74,11 +72,6 @@ def test_a_port_change_rewrites_markers_and_literal_entries_only(
         "slug=alpha\nport=9100\nplans_dir=docs/plans\n"
     )
 
-    # The untracked Codex literal is rewritten (only the whygraph key's URL).
-    codex = (alpha / ".codex" / "config.toml").read_text()
-    assert 'url = "http://127.0.0.1:9100/mcp/alpha"' in codex
-    assert 'url = "http://127.0.0.1:9100/mcp/alpha/code"' in codex
-
     # Tracked files are byte-identical; the env-interpolated one needs no rewrite.
     assert (alpha / ".mcp.json").read_bytes() == claude_before
     assert (alpha / ".cursor" / "mcp.json").read_bytes() == cursor_before
@@ -88,7 +81,6 @@ def test_a_port_change_rewrites_markers_and_literal_entries_only(
     assert item["slug"] == "alpha" and item["markers"] == "rewritten"
     assert item["previous_port"] == 8765
     by_agent = {a["agent"]: a for a in item["agents"]}
-    assert by_agent["codex"]["action"] == "rewritten"
     assert by_agent["claude"]["action"] == "env"
     assert "WHYGRAPH_PORT=9100" in by_agent["claude"]["hint"]
     cursor = by_agent["cursor"]
@@ -137,17 +129,12 @@ def test_a_port_change_never_adds_or_touches_a_foreign_codegraph_entry(
 ) -> None:
     with portal_client(8765) as client:
         client.post("/api/portal/setup", json={"display_name": "T"})
-        root = _initialized(client, env, "delta", ["cursor", "codex"])
+        root = _initialized(client, env, "delta", ["cursor"])
     cursor = root / ".cursor" / "mcp.json"
     data = json.loads(cursor.read_text())
     foreign = {"type": "stdio", "command": "codegraph", "args": ["serve", "--mcp"]}
     data["mcpServers"]["codegraph"] = foreign
     cursor.write_text(json.dumps(data))
-    # An old project: Codex never got the codegraph table.
-    codex = root / ".codex" / "config.toml"
-    old = tomllib.loads(codex.read_text())
-    del old["mcp_servers"]["codegraph"]
-    codex.write_text(tomli_w.dumps(old))
 
     with portal_client(9300) as client:
         client.get("/api/portal/state")
@@ -156,6 +143,5 @@ def test_a_port_change_never_adds_or_touches_a_foreign_codegraph_entry(
     assert json.loads(cursor.read_text())["mcpServers"]["whygraph"]["url"].startswith(
         "http://127.0.0.1:9300/"
     )
-    rewritten = tomllib.loads(codex.read_text())["mcp_servers"]
-    assert "codegraph" not in rewritten
+    rewritten = json.loads(cursor.read_text())["mcpServers"]
     assert rewritten["whygraph"]["url"] == "http://127.0.0.1:9300/mcp/delta"

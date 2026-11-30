@@ -12,7 +12,7 @@ preview of every file it will touch.
 ```mermaid
 flowchart LR
     browser["Browser<br/>(Explorer + Chat)"]
-    agents["Claude Code, Cursor,<br/>VS Code, Codex"]
+    agents["Claude Code,<br/>Cursor"]
     subgraph portal["whygraph-portal (Docker, 127.0.0.1 only)"]
         api["API + MCP<br/>/api, /mcp/&lt;slug&gt;,<br/>/mcp/&lt;slug&gt;/code"]
         runner["Scan runner"]

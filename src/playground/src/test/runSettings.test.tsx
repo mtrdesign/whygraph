@@ -889,8 +889,9 @@ describe("Project overview (screen 9a)", () => {
     expect(screen.getByTestId("mcp-url").querySelectorAll("wbr").length).toBeGreaterThan(0);
     // Claude Code is configured, so its tab is open with the interpolated port form.
     expect(await screen.findByText(/\$\{WHYGRAPH_PORT:-8765\}/)).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Codex" }));
-    expect(await screen.findByText(/\[mcp_servers\.whygraph\]/)).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Codex" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Cursor" }));
+    expect(await screen.findByText(/"url": "http:\/\/127\.0\.0\.1:8765\/mcp\/alpha"/)).toBeInTheDocument();
   });
 
   it("a stale GitHub project offers Scan now only (it fetches first; there is no Sync now)", async () => {

@@ -74,21 +74,23 @@ function PickerHarness({ initial = [], detected = [], removed = [] }: {
 }
 
 describe("AgentPicker", () => {
-  it("offers all four agents and selects several at once", async () => {
+  it("offers Claude Code and Cursor only and selects both at once", async () => {
     const user = userEvent.setup();
     render(<PickerHarness />);
     const boxes = screen.getAllByRole("checkbox");
-    expect(boxes).toHaveLength(4);
-    for (const label of ["Claude Code", "Cursor", "VS Code / Copilot", "Codex"]) {
+    expect(boxes).toHaveLength(2);
+    for (const label of ["Claude Code", "Cursor"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
+    expect(screen.queryByText("VS Code / Copilot")).not.toBeInTheDocument();
+    expect(screen.queryByText("Codex")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("checkbox", { name: /Claude Code/ }));
-    await user.click(screen.getByRole("checkbox", { name: /Codex/ }));
-    expect(screen.getByTestId("value")).toHaveTextContent("claude,codex");
+    await user.click(screen.getByRole("checkbox", { name: /Cursor/ }));
+    expect(screen.getByTestId("value")).toHaveTextContent("claude,cursor");
 
     await user.click(screen.getByRole("checkbox", { name: /Claude Code/ }));
-    expect(screen.getByTestId("value")).toHaveTextContent("codex");
+    expect(screen.getByTestId("value")).toHaveTextContent("cursor");
   });
 
   it("shows the preselected agents as checked and badges detected ones", () => {
@@ -102,8 +104,8 @@ describe("AgentPicker", () => {
   });
 
   it("disables an agent whose entry is being removed instead", () => {
-    render(<PickerHarness removed={["vscode"]} />);
-    expect(screen.getByRole("checkbox", { name: /VS Code/ })).toHaveAttribute("aria-disabled", "true");
+    render(<PickerHarness removed={["cursor"]} />);
+    expect(screen.getByRole("checkbox", { name: /Cursor/ })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("entry will be removed")).toBeInTheDocument();
   });
 });
@@ -226,7 +228,7 @@ describe("InitPreview", () => {
     render(
       <InitPreview
         result={result([file({ file: ".mcp.json", status: "needs_confirmation", agent: "claude", diff: "+x" })])}
-        selectedAgents={["claude", "vscode", "codex"]}
+        selectedAgents={["claude", "cursor"]}
         confirmed={new Set([".mcp.json"])}
         onConfirmChange={noop}
       />,
@@ -234,8 +236,7 @@ describe("InitPreview", () => {
     expect(within(screen.getByTestId("file-.mcp.json")).getByRole("checkbox")).toBeChecked();
     const notes = screen.getByTestId("init-preview").querySelector("ul:last-child")!;
     expect(notes).toHaveTextContent(/approve the project's MCP servers/);
-    expect(notes).toHaveTextContent(/shows up twice in VS Code/);
-    expect(notes).toHaveTextContent(/trust this project in Codex/);
+    expect(notes).not.toHaveTextContent(/shows up twice/);
   });
 
   it("summarizes bundled asset files", () => {
@@ -509,6 +510,7 @@ describe("DetectedPanel", () => {
     managed_hooks: ["post-commit", "post-merge"],
     detected_agents: [
       { agent: "claude", file: ".mcp.json", key: "mcpServers.whygraph", shape: "stdio", stale: false, tracked: true },
+      { agent: "cursor", file: ".cursor/mcp.json", key: "mcpServers.whygraph", shape: "stdio", stale: false, tracked: false },
       { agent: "vscode", file: ".vscode/mcp.json", key: "mcpServers.whygraph", shape: "stdio", stale: true, tracked: false },
     ],
     custom_db_paths: [
@@ -532,7 +534,11 @@ describe("DetectedPanel", () => {
     expect(panel).toHaveTextContent("post-commit, post-merge");
     expect(panel).toHaveTextContent("Claude Code entry");
     expect(panel).toHaveTextContent("committed to git");
-    expect(panel).toHaveTextContent("VS Code never read this one");
+    // A retired agent's entry has no Migrate choice: it is removed, with the reason.
+    expect(panel).toHaveTextContent("VS Code / Copilot entry");
+    expect(screen.getByTestId("retired-vscode")).toHaveTextContent("Will be removed");
+    expect(panel).toHaveTextContent("VS Code and Codex are no longer supported");
+    expect(screen.queryByRole("group", { name: "VS Code / Copilot entry" })).not.toBeInTheDocument();
     // Only a custom DB that still exists is warned about, with its path.
     const warnings = screen.getAllByTestId("custom-db-warning");
     expect(warnings).toHaveLength(1);
@@ -556,16 +562,16 @@ describe("DetectedPanel", () => {
   it("offers migrate / remove per entry and reports the choice", async () => {
     const onActionChange = vi.fn();
     const user = userEvent.setup();
-    render(<DetectedPanel detected={detected} removed={["vscode"]} onActionChange={onActionChange} />);
+    render(<DetectedPanel detected={detected} removed={["cursor"]} onActionChange={onActionChange} />);
     const claude = screen.getByRole("group", { name: "Claude Code entry" });
-    const vscode = screen.getByRole("group", { name: "VS Code / Copilot entry" });
+    const cursor = screen.getByRole("group", { name: "Cursor entry" });
     expect(within(claude).getByRole("button", { name: "Migrate to HTTP" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(vscode).getByRole("button", { name: "Remove entry" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(cursor).getByRole("button", { name: "Remove entry" })).toHaveAttribute("aria-pressed", "true");
 
     await user.click(within(claude).getByRole("button", { name: "Remove entry" }));
     expect(onActionChange).toHaveBeenCalledWith("claude", "remove");
-    await user.click(within(vscode).getByRole("button", { name: "Migrate to HTTP" }));
-    expect(onActionChange).toHaveBeenCalledWith("vscode", "migrate");
+    await user.click(within(cursor).getByRole("button", { name: "Migrate to HTTP" }));
+    expect(onActionChange).toHaveBeenCalledWith("cursor", "migrate");
   });
 
   it("warns about the user's own CodeGraph and feeds the replace checkbox (entries only)", async () => {

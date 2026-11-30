@@ -72,6 +72,7 @@ from .github_crawler import GitHubCrawler
 from .json_progress import JsonProgress, JsonUsageSink
 from .plans_crawler import PlansCrawler
 from .pr_origin_enricher import PROriginEnricher
+from .ui_inventory import write_ui_inventory
 
 if TYPE_CHECKING:
     from whygraph.services.git import Repository
@@ -475,6 +476,7 @@ def _scan(
 
         if codegraph_crawler is not None:
             codegraph_crawler.join()
+            _write_ui_inventory(repository.root, codegraph_crawler)
 
         crawlers = list(ran)
         if codegraph_crawler is not None:
@@ -543,6 +545,7 @@ def _scan_codegraph_only() -> int:
         )
         crawler.start()
         crawler.join()
+        _write_ui_inventory(root, crawler)
 
         elapsed = time.monotonic() - t0
         progress.flush()
@@ -609,6 +612,25 @@ def _scan_github_only() -> int:
     for c in failed:
         print(f"crawler {c.name!r} failed: {c.error}", file=sys.stderr)
     return 1 if failed else 0
+
+
+def _write_ui_inventory(root: Path, crawler: Crawler | None) -> None:
+    """Write ``.whygraph/ui-inventory.md`` after a clean CodeGraph refresh (plan 66 section 4.5).
+
+    Only for a ``local`` or ``platform`` project (never ``github``), and only
+    when the refresh ran and neither failed nor warned. Not a phase: no
+    progress event. Never raises.
+    """
+    if os.environ.get(SCAN_SOURCE_ENV) not in ("local", "platform"):
+        return
+    if crawler is None or crawler.error is not None:
+        return
+    if getattr(crawler, "warning", None):
+        return
+    try:
+        write_ui_inventory(root)
+    except Exception as exc:  # noqa: BLE001 - the scan result must not change
+        _log.warning("ui inventory: skipped (%s)", exc)
 
 
 def _codegraph_summary(crawler: Crawler | None, root: Path) -> dict:

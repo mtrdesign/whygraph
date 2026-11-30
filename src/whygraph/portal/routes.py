@@ -54,7 +54,9 @@ from sqlmodel import Session, col, select
 from whygraph import assets as assets_mod
 from whygraph.agents import AGENTS as AGENT_TARGETS
 from whygraph.agents import (
+    AgentRetired,
     UnknownAgentError,
+    entry_is_ours,
     config_path_for,
     detect_codegraph_hooks,
     remove_claude_hooks,
@@ -3301,6 +3303,72 @@ def _agent_actions(raw: dict[str, str]) -> dict[str, str]:
     return out
 
 
+def _retired_actions(
+    project: BoundProject, names: list[str], actions: dict[str, str]
+) -> tuple[list[str], dict[str, str]]:
+    """Turn a retired agent (VS Code, Codex) into ``remove`` (plan 66 section 4.11).
+
+    An explicit ``agent_actions[x] = "migrate"`` for a retired agent is
+    ``422 agent_retired``. A retired name in ``agents`` becomes ``remove``
+    (the SPA sends the configured or detected agents back). A retired
+    agent the request does not name is removed when WhyGraph wrote its
+    wiring: a ``ProjectAgent`` row, a manifest key ``<agent>/``, or a
+    ``whygraph`` entry with this portal's URL shape for this project
+    (:func:`whygraph.agents.entry_is_ours`). Any other ``whygraph`` entry
+    is the user's and is kept.
+
+    Returns
+    -------
+    tuple[list[str], dict[str, str]]
+        The agents to set up (retired names dropped) and the actions.
+
+    Raises
+    ------
+    ApiError
+        ``422 agent_retired`` for an explicit ``migrate``.
+    UnsafePathError
+        When the manifest or a retired agent's config file is unsafe.
+    """
+    out = dict(actions)
+    for name, action in actions.items():
+        if action == "migrate" and AGENT_TARGETS[name].retired:
+            raise ApiError(
+                422,
+                f"{name} is no longer supported by WhyGraph",
+                code="agent_retired",
+            )
+    kept: list[str] = []
+    for name in names:
+        target = resolve_agent(name)
+        if target.retired:
+            out.setdefault(target.name, "remove")
+        else:
+            kept.append(name)
+    retired = [t for n, t in AGENT_TARGETS.items() if t.retired and n not in out]
+    if not retired:
+        return kept, out
+    root = project.root
+    check_inside(root, root / assets_mod.MANIFEST_RELPATH)
+    manifest = assets_mod.read_manifest(root)
+    keys = manifest["files"] if manifest else {}
+    with get_session() as session:
+        rows = {
+            a.agent
+            for a in session.exec(
+                select(ProjectAgent).where(ProjectAgent.project_id == project.id)
+            ).all()
+        }
+    for target in retired:
+        check_inside(root, config_path_for(target, root))
+        if (
+            target.name in rows
+            or any(k.startswith(f"{target.name}/") for k in keys)
+            or entry_is_ours(target, root, project.slug)
+        ):
+            out[target.name] = "remove"
+    return kept, out
+
+
 @projects_router.post("/{slug}/init")
 def init_project(
     body: InitBody,
@@ -3346,6 +3414,10 @@ def init_project(
         actions = _agent_actions(body.agent_actions)
     except UnknownAgentError as exc:
         raise ApiError(422, str(exc)) from exc
+    try:
+        agents, actions = _retired_actions(project, body.agents, actions)
+    except UnsafePathError as exc:
+        raise unsafe_path_error(exc) from exc
     checked_db_paths(project)
 
     try:
@@ -3354,7 +3426,7 @@ def init_project(
             state.migrations.ensure(project.ctx)
         result = initialize_project(
             project.root,
-            agents=body.agents,
+            agents=agents,
             hooks=project.ctx.config.scan_hooks,
             mcp=HttpMcp(slug=project.slug, port=origins.port, host=origins.agent_host),
             marker=PortalMarker(
@@ -3375,6 +3447,8 @@ def init_project(
         )
     except UnsafePathError as exc:
         raise unsafe_path_error(exc) from exc
+    except AgentRetired as exc:
+        raise ApiError(422, str(exc), code="agent_retired") from exc
     except OSError as exc:
         raise ApiError(500, f"initialize failed: {exc}") from exc
 

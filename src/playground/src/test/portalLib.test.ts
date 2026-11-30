@@ -12,7 +12,8 @@ import {
 } from "../lib/configForm";
 import { initialScanRunState, reduceScanRun } from "../lib/scanRun";
 import { projectStatus, timeAgo } from "../lib/projectStatus";
-import { selectionNotes } from "../lib/agents";
+import { AGENTS, agentInfo, isRetiredAgent, selectionNotes } from "../lib/agents";
+import { agentLabel } from "../lib/labels";
 import { plural } from "../lib/plural";
 
 describe("plural (BUG-15)", () => {
@@ -322,12 +323,22 @@ describe("projectStatus", () => {
 });
 
 describe("agent notes", () => {
-  it("adds the double-registration note only for claude + vscode together", () => {
-    expect(selectionNotes(["claude"]).some((n) => /twice/.test(n))).toBe(false);
-    expect(selectionNotes(["claude", "vscode"]).some((n) => /twice/.test(n))).toBe(true);
-    expect(selectionNotes(["codex"]).join(" ")).toMatch(/trust this project/);
+  it("names each note's agent once, and retired agents add none", () => {
     // A note names its agent once ("Claude Code asks...", not "Claude Code: Claude Code asks...").
+    expect(selectionNotes(["claude"])).toHaveLength(1);
     expect(selectionNotes(["claude"])[0]).toMatch(/^Claude Code asks/);
-    expect(selectionNotes(["codex"])[0]).toMatch(/^Codex loads/);
+    expect(selectionNotes(["cursor"])).toEqual([]);
+    expect(selectionNotes(["vscode", "codex"])).toEqual([]);
+  });
+});
+
+describe("retired agents", () => {
+  it("keeps the labels and files of VS Code and Codex for display only", () => {
+    expect(AGENTS.map((a) => a.id)).toEqual(["claude", "cursor"]);
+    expect(agentInfo("vscode")?.label).toBe("VS Code / Copilot");
+    expect(agentInfo("codex")?.file).toBe(".codex/config.toml");
+    expect(isRetiredAgent("codex")).toBe(true);
+    expect(isRetiredAgent("cursor")).toBe(false);
+    expect(agentLabel("vscode")).toBe("VS Code / Copilot");
   });
 });

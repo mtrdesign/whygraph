@@ -42,8 +42,7 @@ The project opens in the [Explorer](../guide/playground.md): the code graph with
 evidence side by side, and a [Chat assistant](../guide/chat.md) that answers questions by calling
 WhyGraph's tools.
 
-Your agent connected during Set up. Approve the `whygraph` server when it asks (Claude Code) or trust
-the project (Codex), then ask why a function exists and WhyGraph answers from history. See
+Your agent connected during Set up. Approve the `whygraph` server when it asks (Claude Code), then ask why a function exists and WhyGraph answers from history. See
 [Connecting agents](../portal/agents.md).
 
 ## Descriptions when you want them

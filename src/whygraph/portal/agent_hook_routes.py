@@ -498,6 +498,10 @@ def _linked_path_notes(project: BoundProject, root: Path, rel: str) -> list[dict
 # ---------------------------------------------------------------------------
 
 
+NOTE_PATHS_MAX = 20
+"""Most paths the SessionStart ``Files with notes`` line names."""
+
+
 def _fit(header: str, lines: list[str], extra: list[str] | None = None) -> str:
     """``header``, ``extra`` and as many whole ``lines`` as fit the budget."""
     head = "\n".join([header, *(extra or [])])
@@ -572,10 +576,24 @@ def session_start(
     found = _linked_project_notes(project) if linked else notes.project_notes()
     lines = [notes.render_note_line(n) for n in found]
     stale = isinstance(behind, int) and behind > 0
-    if not lines and not stale:
+    files_line = None
+    if not linked:
+        # A linked project's notes list carries no anchor paths: no line.
+        try:
+            shown, total = notes.anchored_paths(NOTE_PATHS_MAX)
+        except Exception:  # noqa: BLE001 - the hook never fails a session start
+            logger.warning("note paths failed", exc_info=True)
+            shown, total = [], 0
+        if shown:
+            files_line = "Files with notes: " + ", ".join(json.dumps(p) for p in shown)
+            if total > len(shown):
+                files_line += f" (+{total - len(shown)} more)"
+    if not lines and not stale and files_line is None:
         return hook_envelope("SessionStart", None)
     header = "WhyGraph project notes " + _HEADER
     text = _fit(header, lines, [freshness] if freshness else None)
+    if files_line is not None and len(text) + 1 + len(files_line) <= TEXT_BUDGET_CHARS:
+        text += "\n" + files_line
     return hook_envelope("SessionStart", text)
 
 

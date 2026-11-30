@@ -2,7 +2,7 @@
 // triggers and the inherited config layer, so no screen invents its own.
 
 import type { MemberRole, ProjectRole, ScanRunRow } from "../api";
-import { AGENTS } from "./agents";
+import { agentInfo } from "./agents";
 
 const ORG_ROLE: Record<MemberRole, string> = {
   owner: "Owner",
@@ -64,7 +64,7 @@ export function projectRoleLabel(role: string): string {
 
 /** `Claude Code` / `Cursor` ... for an agent id. */
 export function agentLabel(id: string): string {
-  return AGENTS.find((a) => a.id === id)?.label ?? id;
+  return agentInfo(id)?.label ?? id;
 }
 
 /** `OpenRouter` / `OpenAI` ... for a provider id. */

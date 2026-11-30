@@ -834,6 +834,47 @@ def record_notes_proposed() -> Check:
     return Check("notes proposed", fn, record=True)
 
 
+def _skills_called(ctx: Context) -> list[str]:
+    """Return the ``skill`` input of every ``Skill`` tool call, in transcript order."""
+    return [
+        str(u.input.get("skill", ""))
+        for t in ctx.all_transcripts()
+        for u in t.tool_uses()
+        if u.name == "Skill"
+    ]
+
+
+def record_skill_calls() -> Check:
+    """Record the skills the run called (``skills``), one entry per ``Skill`` call."""
+
+    def fn(ctx: Context) -> Outcome:
+        skills = _skills_called(ctx)
+        ctx.metrics["skills"] = skills
+        return True, ", ".join(skills) or "no skill"
+
+    return Check("skills called", fn, record=True)
+
+
+def skill_called(name: str) -> Check:
+    """Pass when the run called the skill ``name`` at least one time (plan 67 §4.1)."""
+
+    def fn(ctx: Context) -> Outcome:
+        count = _skills_called(ctx).count(name)
+        return count > 0, f"{name} called {count} time(s)"
+
+    return Check(f"{name} called", fn)
+
+
+def skill_not_called(name: str) -> Check:
+    """Pass when the run never called the skill ``name`` (plan 67 §4.1)."""
+
+    def fn(ctx: Context) -> Outcome:
+        count = _skills_called(ctx).count(name)
+        return count == 0, f"{name} called {count} time(s)"
+
+    return Check(f"{name} not called", fn)
+
+
 def no_subagent() -> Check:
     """Pass when no transcript shows an ``Agent`` / ``Task`` tool call.
 

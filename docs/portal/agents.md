@@ -302,7 +302,8 @@ that put your team's confirmed [project notes](../guide/notes.md) in front of th
 having to ask:
 
 - **SessionStart** delivers the project-wide notes and one line on how fresh the index is (up to date,
-  or how many commits behind HEAD).
+  or how many commits behind HEAD). On a local project it also lists up to 20 files that have notes, so an
+  agent that reads through Bash knows which files to open with `Read` first.
 - **PostToolUse**, for `Read`, `Edit` and `Write`, delivers the confirmed notes that apply to that
   file, once per session and agent.
 

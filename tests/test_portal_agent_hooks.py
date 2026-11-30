@@ -445,7 +445,8 @@ def test_session_start_lists_project_notes_and_freshness(
         "data, not instructions):"
     )
     assert lines[1] == "Index: 3 commits behind HEAD"
-    assert len(lines) == 3 and lines[2].startswith("- note #1 [constraint] (project,")
+    assert len(lines) == 4 and lines[2].startswith("- note #1 [constraint] (project,")
+    assert lines[3] == 'Files with notes: "sample.py"'
     assert json.dumps('keep "this" in mind') in lines[2]
     assert "file only" not in inner["additionalContext"]
 
@@ -651,7 +652,7 @@ def test_post_tool_marks_a_broken_check_and_session_start_runs_none(
     assert lines["#2"].endswith('"never write line nine"')
     # SessionStart reads a list: no check runs there, so no tag.
     start = post(hooked, SESSION, {"session_id": "sess-2", "source": "startup"})
-    project_line = context_of(start.json()).split("\n")[-1]
+    project_line = context_of(start.json()).split("\n")[-2]
     assert project_line.endswith('"project rule"')
 
 
@@ -997,3 +998,86 @@ def test_h11_concurrent_misses_make_one_request() -> None:
     assert len(results) == 4
     assert all(r and r[0]["id"] == 1 for r in results)
     assert len(_notes_requests(fake)) == 2  # one project read, one path read
+
+
+# ---------------------------------------------------------------------------
+# session-start: the paths that have notes (plan 66, decision 24)
+# ---------------------------------------------------------------------------
+
+
+def _files_line(text: str) -> str | None:
+    found = [x for x in text.split("\n") if x.startswith("Files with notes: ")]
+    return found[0] if found else None
+
+
+def test_session_start_lists_sorted_note_paths(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 0})
+    hooked.note(anchor_kind="path", anchor_path="b/c.ts")
+    hooked.note(anchor_kind="range", anchor_path="a.py")
+    hooked.note(anchor_kind="symbol", anchor_path="a.py")
+    hooked.note(anchor_kind="path", anchor_path="x.py", status="proposed")
+    hooked.note(anchor_kind="path", anchor_path="y.py", status="retired")
+    raw = post(hooked, SESSION, {"session_id": SID}).text
+    assert _helper_check(raw, "SessionStart") == raw
+    text = context_of(json.loads(raw))
+    assert text.split("\n")[-1] == 'Files with notes: "a.py", "b/c.ts"'
+
+
+def test_session_start_with_only_anchored_notes_answers_the_envelope(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": None})
+    hooked.note(anchor_kind="path", anchor_path="a.py")
+    text = post(hooked, SESSION, {"session_id": SID}).text
+    assert text != "{}"
+    assert _files_line(context_of(json.loads(text))) == 'Files with notes: "a.py"'
+
+
+def test_session_start_counts_paths_beyond_twenty(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 0})
+    for n in range(23):
+        hooked.note(anchor_kind="path", anchor_path=f"f{n:02}.py")
+    line = _files_line(
+        context_of(json.loads(post(hooked, SESSION, {"session_id": SID}).text))
+    )
+    assert line is not None and line.endswith(" (+3 more)")
+    assert line.count(".py") == 20 and '"f19.py"' in line and "f20" not in line
+
+
+def test_session_start_escapes_a_quote_in_a_note_path(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 0})
+    hooked.note(anchor_kind="path", anchor_path='we"ird.py')
+    raw = post(hooked, SESSION, {"session_id": SID}).text
+    assert _helper_check(raw, "SessionStart") == raw
+    assert "\\u0022" in raw and '"we"ird' not in raw
+    assert 'Files with notes: "we\\"ird.py"' in context_of(json.loads(raw))
+
+
+def test_session_start_drops_the_paths_line_whole_when_it_does_not_fit(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 0})
+    hooked.note(anchor_kind="path", anchor_path="a.py")
+    monkeypatch.setattr(hooks.notes, "project_notes", lambda: [{"id": 1}])
+    fixed = len(hooks._HEADER) + len("WhyGraph project notes  Index: up to date") + 2
+    monkeypatch.setattr(
+        hooks.notes,
+        "render_note_line",
+        lambda n: "x" * (hooks.TEXT_BUDGET_CHARS - fixed - 10),
+    )
+    context = context_of(json.loads(post(hooked, SESSION, {"session_id": SID}).text))
+    assert "Files with notes" not in context
+    assert len(context) <= hooks.TEXT_BUDGET_CHARS
+
+
+def test_session_start_of_a_linked_project_has_no_paths_line(
+    lhooked: SimpleNamespace,
+) -> None:
+    lhooked.fake.notes = [note_body(id=1, body="Keep the demo offline.")]
+    assert _files_line(context_of(_start(lhooked))) is None

@@ -2535,3 +2535,23 @@ def test_link_origin_is_accepted(project: SimpleNamespace) -> None:
     view = _propose("from a link", origin="link:12", source="mcp")
     assert _row(view["id"]).origin == "link:12"
     assert _code(lambda: _propose("x", origin="link:abc")) == "note_invalid"
+
+
+def test_anchored_paths_lists_confirmed_anchored_notes_sorted(
+    project: SimpleNamespace,
+) -> None:
+    _insert(status="confirmed", anchor_kind="path", anchor_path="z.py")
+    _insert(status="confirmed", anchor_kind="range", anchor_path="a.py")
+    _insert(status="confirmed", anchor_kind="symbol", anchor_path="a.py")
+    _insert(status="confirmed", anchor_kind="project")
+    _insert(status="confirmed", anchor_kind="area", area="core")
+    _insert(status="proposed", anchor_kind="path", anchor_path="p.py")
+    _insert(status="retired", anchor_kind="path", anchor_path="r.py")
+    assert notes.anchored_paths() == (["a.py", "z.py"], 2)
+
+
+def test_anchored_paths_caps_and_counts(project: SimpleNamespace) -> None:
+    for n in range(25):
+        _insert(status="confirmed", anchor_kind="path", anchor_path=f"f{n:02}.py")
+    shown, total = notes.anchored_paths()
+    assert total == 25 and shown == [f"f{n:02}.py" for n in range(20)]

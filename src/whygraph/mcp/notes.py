@@ -2440,6 +2440,36 @@ def project_notes(
     return out
 
 
+def anchored_paths(limit: int = 20) -> tuple[list[str], int]:
+    """The repo paths that confirmed path, range and symbol notes anchor to.
+
+    Parameters
+    ----------
+    limit : int, optional
+        How many paths to return (default 20).
+
+    Returns
+    -------
+    tuple of (list of str, int)
+        The first ``limit`` distinct paths in sorted order, and the total
+        number of distinct paths. Project-wide and area notes have no path
+        and are not counted; proposed and retired notes are not counted.
+    """
+    _refuse_linked()
+    with get_session() as session:
+        rows = session.exec(
+            select(col(ProjectNote.anchor_path))
+            .where(
+                col(ProjectNote.status) == "confirmed",
+                col(ProjectNote.anchor_kind).in_(("path", "range", "symbol")),
+                col(ProjectNote.anchor_path).is_not(None),
+            )
+            .distinct()
+        ).all()
+    paths = sorted({r for r in rows if r})
+    return paths[:limit], len(paths)
+
+
 def link_trusted(row: ProjectNote, admin_uids: frozenset[str]) -> bool:
     """Whether a note may reach a linked (local) agent.
 

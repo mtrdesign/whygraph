@@ -770,7 +770,11 @@ def test_initialize_resolves_aliases_and_collapses_duplicates(repo: Path) -> Non
         marker=None,
     )
     assert result.configured_agents == ("cursor",)
-    assert len([f for f in result.agent_files]) == 1
+    # One MCP config and one hooks file (Cursor only: plan 66 section 4.6).
+    assert [f.file for f in result.agent_files] == [
+        ".cursor/mcp.json",
+        ".cursor/hooks.json",
+    ]
 
 
 def test_initialize_two_agents_write_two_files(repo: Path) -> None:
@@ -786,6 +790,8 @@ def test_initialize_two_agents_write_two_files(repo: Path) -> None:
         ".claude/settings.json",
         ".cursor/mcp.json",
     }
+    # No Cursor hooks: Cursor runs the Claude Code ones (plan 66 section 4.6).
+    assert not (repo / ".cursor" / "hooks.json").exists()
     assert (repo / ".mcp.json").is_file()
     assert (repo / ".cursor" / "mcp.json").is_file()
     assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
@@ -991,6 +997,7 @@ def test_agent_actions_remove_and_migrate(repo: Path) -> None:
         ".mcp.json",
         ".claude/settings.json",
         ".cursor/mcp.json",
+        ".cursor/hooks.json",  # a Cursor removal reports its hooks file too
     }
 
 

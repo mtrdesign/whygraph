@@ -992,13 +992,20 @@ _CLAUDE_SETTINGS_REL = "/".join(_CLAUDE_SETTINGS.relative_path)
 _AGENT_HOOK_NAME = "whygraph-agent-hook"
 
 
-def _claude_hook_command(event: str) -> str:
-    """The committed hook command for one helper event (``session-start`` / ``post-tool``)."""
+def _claude_hook_command(
+    event: str, root_var: str = "CLAUDE_PROJECT_DIR", host: str = ""
+) -> str:
+    """The committed hook command for one helper event (``session-start`` / ``post-tool``).
+
+    ``root_var`` names the variable that holds the project root; ``host``
+    (``cursor``) is passed to the helper as its second argument.
+    """
+    args = f"{event} {host}" if host else event
     return (
-        '[ -n "$CLAUDE_PROJECT_DIR" ] && '
-        'd=$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute '
+        f'[ -n "${root_var}" ] && '
+        f'd=$(git -C "${root_var}" rev-parse --path-format=absolute '
         "--git-common-dir 2>/dev/null) && "
-        f'h="$d/whygraph/{_AGENT_HOOK_NAME}" && [ -x "$h" ] && "$h" {event}; exit 0'
+        f'h="$d/whygraph/{_AGENT_HOOK_NAME}" && [ -x "$h" ] && "$h" {args}; exit 0'
     )
 
 
@@ -1272,6 +1279,276 @@ def remove_claude_hooks(
             data.pop("hooks", None)
         outcome = _commit_change(
             _CLAUDE_SETTINGS,
+            project_root,
+            data,
+            existing,
+            confirm_tracked=confirm_tracked,
+            dry_run=dry_run,
+        )
+    return replace(outcome, foreign_hooks=foreign) if foreign else outcome
+
+
+def claude_hooks_installed(project_root: Path) -> bool:
+    """Whether both of WhyGraph's exact Claude Code hooks are in ``.claude/settings.json``.
+
+    Cursor runs these hooks too (plan 66 step 0), so while they are there
+    a project needs no Cursor hooks. An unsafe, missing or unparseable
+    file counts as "not installed".
+
+    Parameters
+    ----------
+    project_root : Path
+        Repository root.
+
+    Returns
+    -------
+    bool
+        ``True`` only when both canonical hooks are present.
+    """
+    try:
+        path = _check_settings_path(project_root)
+        table = _hooks_table(
+            _load_config(_CLAUDE_SETTINGS, path, strict_toml=True) or {}
+        )
+    except (UnsafePathError, _Unmergeable):
+        return False
+    return all(
+        _has_ours(table, event, matcher, command)
+        for event, matcher, command in _CLAUDE_HOOK_SPECS
+    )
+
+
+# ---------------------------------------------------------------------------
+# Cursor hooks (.cursor/hooks.json)
+# ---------------------------------------------------------------------------
+
+_CURSOR_HOOKS = replace(
+    _CURSOR, name="cursor-hooks", relative_path=(".cursor", "hooks.json")
+)
+"""``.cursor/hooks.json`` as a target of the JSON machinery."""
+
+CURSOR_HOOKS_REL = "/".join(_CURSOR_HOOKS.relative_path)
+"""Where Cursor reads a project's hooks."""
+
+CURSOR_HOOK_POST_TOOL = _claude_hook_command(
+    "post-tool", "CURSOR_PROJECT_DIR", "cursor"
+)
+"""The ``postToolUse`` hook command (matcher :data:`CURSOR_HOOK_MATCHER`): the
+Claude one, rooted at ``$CURSOR_PROJECT_DIR``."""
+
+CURSOR_HOOK_MATCHER = "Read|Write"
+"""Cursor's tool types for a read and an edit (its edit reaches hooks as ``Write``)."""
+
+# (event, matcher or None, command). One event only. No permission event: there
+# an answer Cursor cannot parse blocks the user's action. No sessionStart:
+# Cursor drops an answer that is not back almost at once (plan 66 section 4.6),
+# so the portal puts the session-start notes in the first postToolUse answer.
+_CURSOR_HOOK_SPECS: tuple[tuple[str, str | None, str], ...] = (
+    ("postToolUse", CURSOR_HOOK_MATCHER, CURSOR_HOOK_POST_TOOL),
+)
+
+
+def _cursor_hook(matcher: str | None, command: str) -> dict:
+    """The canonical Cursor hook object; ours is exactly this, compared by equality."""
+    hook: dict = {"command": command}
+    if matcher is not None:
+        hook["matcher"] = matcher
+    hook["timeout"] = CLAUDE_HOOK_TIMEOUT
+    return hook
+
+
+def render_cursor_hooks_snippet() -> str:
+    """Render the ``.cursor/hooks.json`` content to paste by hand.
+
+    Returns
+    -------
+    str
+        A JSON object with ``version`` 1 and the canonical hook.
+    """
+    hooks = {
+        event: [_cursor_hook(matcher, command)]
+        for event, matcher, command in _CURSOR_HOOK_SPECS
+    }
+    return json.dumps({"version": 1, "hooks": hooks}, indent=2) + "\n"
+
+
+def _cursor_hooks_table(data: dict) -> dict:
+    """Return ``data["hooks"]``; refuse another version, a non-object or a non-list event."""
+    version = data.get("version", 1)
+    if version != 1 or isinstance(version, bool):
+        raise _Unmergeable(f"`version` is {version!r}; only version 1 is supported")
+    table = data.get("hooks")
+    if table is None:
+        return {}
+    if not isinstance(table, dict):
+        raise _Unmergeable("`hooks` is not an object")
+    for event, _matcher, _command in _CURSOR_HOOK_SPECS:
+        if event in table and not isinstance(table[event], list):
+            raise _Unmergeable(f"`hooks.{event}` is not a list")
+    return table
+
+
+def _foreign_cursor_hooks(table: dict) -> str | None:
+    """Describe Cursor hooks that run the helper but are not ours (never their command)."""
+    canonical = {
+        event: _cursor_hook(matcher, command)
+        for event, matcher, command in _CURSOR_HOOK_SPECS
+    }
+    events: list[str] = []
+    for event, hooks in table.items():
+        if not isinstance(hooks, list):
+            continue
+        for hook in hooks:
+            command = hook.get("command") if isinstance(hook, dict) else None
+            if not isinstance(command, str) or _AGENT_HOOK_NAME not in command:
+                continue
+            if hook != canonical.get(event) and event not in events:
+                events.append(event)
+    if not events:
+        return None
+    return (
+        f"{', '.join(str(e) for e in events)} hook entries that run "
+        f"{_AGENT_HOOK_NAME} but are not WhyGraph's; left as they are"
+    )
+
+
+def apply_cursor_hooks(
+    project_root: Path,
+    *,
+    confirm_tracked: Iterable[str | Path] = (),
+    dry_run: bool = False,
+) -> FileOutcome:
+    """Merge WhyGraph's Cursor hooks into ``.cursor/hooks.json``.
+
+    Adds ``{"command", "matcher": "Read|Write", "timeout": 3}`` under
+    ``postToolUse``, unless the exact canonical object is already there, and
+    ``"version": 1`` when the file has none. Ownership, foreign entries and
+    the parse, backup, idempotence and git-tracked rules are those of
+    :func:`apply_claude_hooks`. A project whose Claude Code hooks are
+    installed does not need these: Cursor runs those too.
+
+    Parameters
+    ----------
+    project_root : Path
+        Repository root.
+    confirm_tracked : Iterable[str or Path]
+        Relative paths of git-tracked files the caller has confirmed may
+        be rewritten.
+    dry_run : bool, default False
+        Report the outcome without writing (or backing up) anything.
+
+    Returns
+    -------
+    FileOutcome
+        The outcome for ``.cursor/hooks.json`` (agent ``"cursor-hooks"``).
+
+    Raises
+    ------
+    whygraph.core.safe_paths.UnsafePathError
+        When ``.cursor`` or ``.cursor/hooks.json`` is a symbolic link or
+        resolves outside ``project_root``. Nothing has been read or written.
+    """
+    path = check_inside(project_root, CURSOR_HOOKS_REL)
+    try:
+        existing = _load_config(_CURSOR_HOOKS, path, strict_toml=True)
+        data = copy.deepcopy(existing or {})
+        table = _cursor_hooks_table(data)
+        foreign = _foreign_cursor_hooks(table)
+        for event, matcher, command in _CURSOR_HOOK_SPECS:
+            ours = _cursor_hook(matcher, command)
+            if ours not in table.get(event, ()):
+                table.setdefault(event, []).append(ours)
+        data.setdefault("version", 1)
+        data["hooks"] = table
+    except _Unmergeable as exc:
+        return FileOutcome(
+            CURSOR_HOOKS_REL,
+            "refused",
+            _CURSOR_HOOKS.name,
+            reason=str(exc),
+            snippet=render_cursor_hooks_snippet(),
+        )
+    outcome = _commit_change(
+        _CURSOR_HOOKS,
+        project_root,
+        data,
+        existing,
+        confirm_tracked=confirm_tracked,
+        dry_run=dry_run,
+    )
+    if outcome.status == "needs_confirmation":
+        outcome = replace(
+            outcome,
+            reason="hooks not installed: confirm to add them to the tracked "
+            ".cursor/hooks.json",
+        )
+    return replace(outcome, foreign_hooks=foreign) if foreign else outcome
+
+
+def remove_cursor_hooks(
+    project_root: Path,
+    *,
+    confirm_tracked: Iterable[str | Path] = (),
+    dry_run: bool = False,
+) -> FileOutcome:
+    """Strip WhyGraph's exact Cursor hooks from ``.cursor/hooks.json``.
+
+    An event list this empties goes, and so does ``hooks``; a file left
+    holding only ``"version": 1`` keeps it. Foreign entries and other keys
+    stay. Same parse, backup and git-tracked rules as
+    :func:`apply_cursor_hooks`.
+
+    Parameters
+    ----------
+    project_root : Path
+        Repository root.
+    confirm_tracked : Iterable[str or Path]
+        Relative paths of tracked files that may be rewritten.
+    dry_run : bool, default False
+        Report without writing.
+
+    Returns
+    -------
+    FileOutcome
+        ``skip`` when there was nothing to remove.
+
+    Raises
+    ------
+    whygraph.core.safe_paths.UnsafePathError
+        When ``.cursor`` or ``.cursor/hooks.json`` is a symbolic link or
+        resolves outside ``project_root``.
+    """
+    path = check_inside(project_root, CURSOR_HOOKS_REL)
+    rel, name = CURSOR_HOOKS_REL, _CURSOR_HOOKS.name
+    try:
+        existing = _load_config(_CURSOR_HOOKS, path, strict_toml=True)
+        if existing is None:
+            return FileOutcome(rel, "skip", name, reason="file does not exist")
+        data = copy.deepcopy(existing)
+        table = _cursor_hooks_table(data)
+    except _Unmergeable as exc:
+        return FileOutcome(rel, "refused", name, reason=str(exc))
+    foreign = _foreign_cursor_hooks(table)
+    removed = False
+    for event, matcher, command in _CURSOR_HOOK_SPECS:
+        hooks = table.get(event)
+        if not hooks:
+            continue
+        ours = _cursor_hook(matcher, command)
+        kept = [h for h in hooks if h != ours]
+        if len(kept) != len(hooks):
+            removed = True
+            if kept:
+                table[event] = kept
+            else:
+                del table[event]
+    if not removed:
+        outcome = FileOutcome(rel, "skip", name, reason="no whygraph hooks")
+    else:
+        if not table:
+            data.pop("hooks", None)
+        outcome = _commit_change(
+            _CURSOR_HOOKS,
             project_root,
             data,
             existing,

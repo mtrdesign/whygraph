@@ -1261,3 +1261,158 @@ def test_portal_down_or_slow_prints_nothing_within_three_seconds(
     started = time.monotonic()
     _assert_silent(_agent_hook(repo, "session-start"))
     assert time.monotonic() - started < 3.0
+
+
+# --- the Cursor host (plan 66 section 4.6) ----------------------------------
+
+
+def _cursor_hook(
+    repo: Path,
+    *args: str,
+    stdin: bytes = b'{"session_id":"s1"}',
+    project_dir: Path | None | str = "repo",
+    claude_dir: Path | None = None,
+    shell: str = "/bin/sh",
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the installed agent helper the way Cursor's command does."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("CLAUDE_PROJECT_DIR", "CURSOR_PROJECT_DIR")
+    }
+    if project_dir == "repo":
+        env["CURSOR_PROJECT_DIR"] = str(repo)
+    elif project_dir is not None:
+        env["CURSOR_PROJECT_DIR"] = str(project_dir)
+    if claude_dir is not None:
+        env["CLAUDE_PROJECT_DIR"] = str(claude_dir)
+    return subprocess.run(
+        [shell, str(agent_hook_helper_path(repo)), *args],
+        cwd=repo,
+        input=stdin,
+        capture_output=True,
+        env=env,
+        timeout=10,
+    )
+
+
+def _cursor_answer(context: str) -> bytes:
+    return ('{"additional_context":"' + context + '"}').encode()
+
+
+def test_the_cursor_helper_asks_with_host_cursor_from_cursor_project_dir(
+    repo: Path, fake_curl: SimpleNamespace, tmp_path: Path
+) -> None:
+    """``portal.env`` comes from ``$CURSOR_PROJECT_DIR``; ``CLAUDE_PROJECT_DIR`` is ignored."""
+    sync_agent_hook_helper(repo)
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    (other / ".whygraph").mkdir()
+    (other / ".whygraph" / "portal.env").write_text("slug=other\nport=1111\n")
+
+    _assert_silent(_cursor_hook(repo, "post-tool", "cursor", claude_dir=other))
+
+    assert [c[-1] for c in _curl_calls(fake_curl)] == [
+        f"http://127.0.0.1:{PORT}/api/projects/demo/agent-hooks/post-tool?host=cursor",
+    ]
+
+
+@pytest.mark.parametrize("project_dir", [None, ""])
+def test_cursor_mode_needs_cursor_project_dir(
+    repo: Path, fake_curl: SimpleNamespace, project_dir: str | None
+) -> None:
+    """No fallback to ``CLAUDE_PROJECT_DIR`` or the current directory."""
+    sync_agent_hook_helper(repo)
+
+    _assert_silent(
+        _cursor_hook(
+            repo, "post-tool", "cursor", project_dir=project_dir, claude_dir=repo
+        )
+    )
+    assert _curl_calls(fake_curl) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("post-tool", "Cursor"),
+        ("post-tool", "cursor", "x"),
+        ("post-tool", ""),
+        ("cursor", "post-tool"),
+        ("post-tool", "claude"),
+        # Cursor has no session-start hook: the portal sends those notes with
+        # the first post-tool answer (plan 66 section 4.6).
+        ("session-start", "cursor"),
+    ],
+)
+def test_a_bad_host_argument_exits_silently(
+    repo: Path, fake_curl: SimpleNamespace, args: tuple[str, ...]
+) -> None:
+    sync_agent_hook_helper(repo)
+
+    _assert_silent(_cursor_hook(repo, *args, claude_dir=repo))
+    assert _curl_calls(fake_curl) == []
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_cursor_answers_are_printed_exactly(
+    repo: Path, real_curl: None, portal: SimpleNamespace, shell: str
+) -> None:
+    (repo / ".whygraph" / "portal.env").write_text(f"slug=demo\nport={portal.port}\n")
+    sync_agent_hook_helper(repo)
+    stdin = b'{"session_id":"abc","tool_input":{"file_path":"/x/a.py"}}'
+
+    portal.canned.body = b"{}"
+    assert (
+        _cursor_hook(repo, "post-tool", "cursor", stdin=stdin, shell=shell).stdout
+        == b"{}"
+    )
+    assert portal.canned.requests[-1]["body"] == stdin
+
+    text = 'notes for "a.py": be careful {}}"}'
+    portal.canned.body = _cursor_answer(_route_context(text))
+    result = _cursor_hook(repo, "post-tool", "cursor", shell=shell)
+    assert result.returncode == 0 and result.stderr == b""
+    assert result.stdout == portal.canned.body
+    assert json.loads(result.stdout) == {"additional_context": text}
+    assert portal.canned.requests[-1]["path"] == (
+        "/api/projects/demo/agent-hooks/post-tool?host=cursor"
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Claude Code's shape is not Cursor's.
+        _envelope("PostToolUse", "x"),
+        b'{"additional_context":"a","permission":"deny"}',
+        b'{"additional_context":"a"}x',
+        b'{"additional_context":"a" }',
+        b'{"followup_message":"go on"}',
+        b'{"additional_context":"}',
+        b"{} ",
+    ],
+)
+def test_a_non_cursor_answer_prints_nothing(
+    repo: Path, real_curl: None, portal: SimpleNamespace, body: bytes
+) -> None:
+    (repo / ".whygraph" / "portal.env").write_text(f"slug=demo\nport={portal.port}\n")
+    sync_agent_hook_helper(repo)
+    portal.canned.body = body
+
+    _assert_silent(_cursor_hook(repo, "post-tool", "cursor"))
+    assert portal.canned.requests
+
+
+def test_the_claude_mode_refuses_cursors_shape(
+    repo: Path, real_curl: None, portal: SimpleNamespace
+) -> None:
+    (repo / ".whygraph" / "portal.env").write_text(f"slug=demo\nport={portal.port}\n")
+    sync_agent_hook_helper(repo)
+    portal.canned.body = _cursor_answer("x")
+
+    _assert_silent(_agent_hook(repo, "post-tool"))
+    assert (
+        portal.canned.requests[-1]["path"] == "/api/projects/demo/agent-hooks/post-tool"
+    )

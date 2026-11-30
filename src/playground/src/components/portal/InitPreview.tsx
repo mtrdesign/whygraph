@@ -2,7 +2,7 @@ import { useId } from "react";
 import { TriangleAlertIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { FileOutcome, FileStatus, InitResult, OverlayWarning } from "../../api";
-import { CLAUDE_SETTINGS_FILE, selectionNotes, TRACKED_REASON, trackedAssets } from "../../lib/agents";
+import { isHooksFile, selectionNotes, TRACKED_REASON, trackedAssets } from "../../lib/agents";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Checkbox } from "../ui/checkbox";
@@ -138,7 +138,7 @@ function AgentFileRow({
           {file.diff && <DiffView diff={file.diff} />}
           <label htmlFor={id} className="flex cursor-pointer items-start gap-2 text-sm">
             <Checkbox id={id} checked={confirmed} onCheckedChange={onConfirmChange} className="mt-0.5" />
-            {file.file === CLAUDE_SETTINGS_FILE ? (
+            {isHooksFile(file.file) ? (
               <span>
                 Add the WhyGraph hooks to this committed file
                 <span className="block text-xs text-muted-foreground">

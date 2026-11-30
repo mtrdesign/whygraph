@@ -60,6 +60,12 @@ PORTAL_ENV = Path(".whygraph") / "portal.env"
 CLAUDE_SETTINGS = ".claude/settings.json"
 """The Claude Code hooks file; its pending confirmation never withholds the markers."""
 
+CURSOR_HOOKS = agents_mod.CURSOR_HOOKS_REL
+"""The Cursor hooks file; the same rule."""
+
+HOOKS_FILES = frozenset({CLAUDE_SETTINGS, CURSOR_HOOKS})
+"""The two agent hook files."""
+
 
 @dataclass(frozen=True, slots=True)
 class PortalMarker:
@@ -176,6 +182,7 @@ def initialize_project(
     contained: bool = False,
     replace_codegraph: Iterable[str | Path] = (),
     claude_hooks: bool = True,
+    cursor_hooks: bool = True,
     acknowledge_upstream: bool = False,
 ) -> InitializeResult:
     """Wire a repository for WhyGraph: gitignore, hooks, agent configs, assets.
@@ -234,6 +241,16 @@ def initialize_project(
         deletes the helper whatever this is. A ``needs_confirmation``
         outcome for ``.claude/settings.json`` never withholds the markers:
         the hooks just stay uninstalled.
+    cursor_hooks : bool
+        For Cursor on ``migrate``: merge the WhyGraph hooks into
+        ``.cursor/hooks.json`` (:func:`whygraph.agents.apply_cursor_hooks`)
+        and write the agent hook helper, **only while Claude Code keeps no
+        hooks** (Claude Code ``migrate`` with ``claude_hooks``, or Claude Code
+        not named and its hooks already installed). Cursor runs the Claude Code
+        hooks too, so with both the notes would arrive twice; WhyGraph's Cursor
+        hooks are then removed instead. A Cursor ``remove`` strips them
+        whatever this is. Like ``.claude/settings.json``, an unconfirmed
+        ``.cursor/hooks.json`` never withholds the markers.
     acknowledge_upstream : bool
         Passed to :func:`whygraph.assets.install_assets`: record the
         current WhyGraph copy of every overridden file as seen, which
@@ -282,8 +299,21 @@ def initialize_project(
             raise agents_mod.AgentRetired(name)
     replace_files = {Path(p).as_posix() for p in replace_codegraph}
     if contained:
-        for path in _touched_paths(root, actions, marker, claude_hooks=claude_hooks):
+        for path in _touched_paths(
+            root,
+            actions,
+            marker,
+            claude_hooks=claude_hooks,
+            cursor_hooks=cursor_hooks,
+        ):
             check_inside(root, path)
+    # Cursor runs the Claude Code hooks too (plan 66 section 4.6): never both.
+    claude_keeps = (actions.get("claude") == "migrate" and claude_hooks) or (
+        "claude" not in actions and agents_mod.claude_hooks_installed(root)
+    )
+    cursor_native = (
+        actions.get("cursor") == "migrate" and cursor_hooks and not claude_keeps
+    )
 
     gitignore_added: tuple[str, ...] = ()
     hooks_result: HooksResult | None = None
@@ -293,9 +323,12 @@ def initialize_project(
         try:
             # The agent hook is independent of [scan].hooks; deleted before
             # sync_hooks, which removes the helper directory only when empty.
-            if actions.get("claude") == "migrate" and claude_hooks:
+            if (actions.get("claude") == "migrate" and claude_hooks) or cursor_native:
                 _hooks.sync_agent_hook_helper(root)
-            elif actions.get("claude") == "remove":
+            elif not claude_keeps and "remove" in (
+                actions.get("claude"),
+                actions.get("cursor"),
+            ):
                 _hooks.remove_agent_hook_helper(root)
             names = _hooks.resolve_hook_names(hooks)
             hooks_result = _hooks.sync_hooks(root, names)
@@ -318,6 +351,12 @@ def initialize_project(
             if name == "claude":
                 agent_files.append(
                     agents_mod.remove_claude_hooks(
+                        root, confirm_tracked=confirm_tracked, dry_run=dry_run
+                    )
+                )
+            if name == "cursor":
+                agent_files.append(
+                    agents_mod.remove_cursor_hooks(
                         root, confirm_tracked=confirm_tracked, dry_run=dry_run
                     )
                 )
@@ -366,6 +405,19 @@ def initialize_project(
                     root, confirm_tracked=confirm_tracked, dry_run=dry_run
                 )
             )
+        if name == "cursor" and cursor_native:
+            agent_files.append(
+                agents_mod.apply_cursor_hooks(
+                    root, confirm_tracked=confirm_tracked, dry_run=dry_run
+                )
+            )
+        elif name == "cursor" and cursor_hooks:
+            # Claude Code's hooks serve Cursor: drop WhyGraph's Cursor ones.
+            dropped = agents_mod.remove_cursor_hooks(
+                root, confirm_tracked=confirm_tracked, dry_run=dry_run
+            )
+            if dropped.status != "skip":
+                agent_files.append(dropped)
 
     known = frozenset(
         t.assets_subdir
@@ -400,9 +452,9 @@ def initialize_project(
         overlay_warnings=_merge_warnings(warnings),
     )
 
-    # A declined .claude/settings.json leaves the hooks uninstalled; it never
-    # withholds the markers.
-    blocking = [f for f in result.needs_confirmation if f.file != CLAUDE_SETTINGS]
+    # A declined hooks file leaves the hooks uninstalled; it never withholds
+    # the markers.
+    blocking = [f for f in result.needs_confirmation if f.file not in HOOKS_FILES]
     if marker is not None and not dry_run and not blocking:
         _remove_stale_scan_lock(root)
         write_portal_marker(root, marker)
@@ -438,6 +490,7 @@ def _touched_paths(
     marker: PortalMarker | None,
     *,
     claude_hooks: bool = True,
+    cursor_hooks: bool = True,
 ) -> Iterator[Path]:
     """Every work-tree path :func:`initialize_project` may read, write or delete.
 
@@ -459,6 +512,8 @@ def _touched_paths(
             paths.append(agents_mod.config_path_for(target, root))
         if name == "claude" and (action == "remove" or claude_hooks):
             paths.append(root / CLAUDE_SETTINGS)
+        if name == "cursor" and (action == "remove" or cursor_hooks):
+            paths.append(root / CURSOR_HOOKS)
         if action == "migrate" and target.has_assets:
             assert target.assets_dest is not None
             dest = root.joinpath(*target.assets_dest)

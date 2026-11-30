@@ -575,8 +575,8 @@ def test_tools_carry_titles_annotations_and_server_instructions() -> None:
 
     tools = {t.name: t for t in asyncio.run(mcp_server.mcp.list_tools())}
     expected = {
-        "whygraph_rationale_brief": ("Rationale card", False, True),
-        "whygraph_evidence_for": ("Evidence for a target", False, False),
+        "whygraph_rationale_brief": ("Rationale card", True, True),
+        "whygraph_evidence_for": ("Evidence for a target", True, False),
         "whygraph_area_history": ("Area history", True, False),
         "whygraph_propose_note": ("Propose a note", False, False),
     }
@@ -588,6 +588,9 @@ def test_tools_carry_titles_annotations_and_server_instructions() -> None:
         assert ann.openWorldHint is open_world
         assert len(tools[name].description) <= 600
         assert "whygraph scan" not in tools[name].description
+    for name in ("whygraph_rationale_brief", "whygraph_evidence_for"):
+        assert tools[name].annotations.idempotentHint is True
+    assert tools["whygraph_propose_note"].annotations.readOnlyHint is False
     brief = tools["whygraph_rationale_brief"].description
     assert all(f"`{basis}`" in brief for basis in ("quoted", "cited", "inferred"))
     assert "reading of the diffs, not a recorded statement" in brief

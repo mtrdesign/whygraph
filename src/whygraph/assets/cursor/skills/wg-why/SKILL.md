@@ -7,20 +7,21 @@ description: This skill reads the WhyGraph card and the notes for existing code 
 
 Read the recorded reasons for code before you change the code.
 
+The tools are on the `whygraph` MCP server.
+
 ## Steps
 
 1. Choose the targets: the skill argument, or the symbols that you will change. Use 3 targets at most.
-2. Call `whygraph_rationale_brief` one time for each target.
-3. Give `qualified_name`, or give `path` with `line_start` and `line_end`.
-4. Give `intent: "edit"` before you change code. Give `intent: "explain"` when the user asks why.
-5. A new card can take one or two minutes. Do not call the tool again for the same target.
-6. If a call returns an error, write "no card" for that target. Then go to the next target.
-7. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that target.
-8. Tell the user what you found, in 6 lines at most:
+2. Call `whygraph_rationale_brief` for all targets in one message. Then the calls run at the same time.
+3. Give `intent: "edit"` before you change code. Give `intent: "explain"` when the user asks why.
+4. A new card can take one or two minutes. Do not call the tool again for the same target.
+5. If a call returns an error, write "no card" for that target. Then go to the next target.
+6. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that target.
+7. Tell the user what you found, in 6 lines at most:
    - Each constraint, word for word, with its source: `note #N`, a PR or a commit.
    - Each risk that applies to this task.
    - The words "no recorded rule" when a card has no constraint.
-9. If the task conflicts with protected behaviour, stop. Tell the user. Do not bypass the protected behaviour.
+8. If the task conflicts with protected behaviour, stop. Tell the user. Do not bypass the protected behaviour.
 
 ## UI files
 

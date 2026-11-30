@@ -7,6 +7,10 @@ The UI inventory is removed, to keep the agent harness simple, and the hook help
 
 ## Changes
 
+- **Better `wg-why` and `wg-note` skills.** `wg-why` now sends the card calls for all targets in one
+  message, so they run in parallel, and in Claude Code it can search for a shared UI component without
+  a permission prompt. `wg-note` now proposes only a rule that you stated or confirmed, never a guess
+  of the agent. Run **Update agent files** once in each project.
 - **No more UI inventory.** A scan no longer writes `.whygraph/ui-inventory.md`, and `wg-why` no longer
   reads it: its detection fit only a few project layouts, and no test showed that agents did better with
   it. The next scan deletes the old file, unless git tracks it. For UI files, `wg-why` now tells the

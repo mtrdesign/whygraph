@@ -3,6 +3,7 @@
   "account_deleted",
   "account_disabled",
   "admin_login_required",
+  "agent_retired",
   "already_invited",
   "already_member",
   "already_owner",

@@ -764,19 +764,19 @@ def test_initialize_outside_a_git_repo_reports_hooks_error(tmp_path: Path) -> No
 def test_initialize_resolves_aliases_and_collapses_duplicates(repo: Path) -> None:
     result = initialize_project(
         repo,
-        agents=["copilot", "vscode"],
+        agents=["cursor", "Cursor"],
         hooks=False,
         mcp=HttpMcp(slug="demo"),
         marker=None,
     )
-    assert result.configured_agents == ("vscode",)
+    assert result.configured_agents == ("cursor",)
     assert len([f for f in result.agent_files]) == 1
 
 
 def test_initialize_two_agents_write_two_files(repo: Path) -> None:
     result = initialize_project(
         repo,
-        agents=["claude", "codex"],
+        agents=["claude", "cursor"],
         hooks=False,
         mcp=HttpMcp(slug="demo"),
         marker=None,
@@ -784,12 +784,12 @@ def test_initialize_two_agents_write_two_files(repo: Path) -> None:
     assert {f.file for f in result.agent_files} == {
         ".mcp.json",
         ".claude/settings.json",
-        ".codex/config.toml",
+        ".cursor/mcp.json",
     }
     assert (repo / ".mcp.json").is_file()
-    assert (repo / ".codex" / "config.toml").is_file()
-    assert (repo / "AGENTS.md").is_file()
-    assert result.configured_agents == ("claude", "codex")
+    assert (repo / ".cursor" / "mcp.json").is_file()
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert result.configured_agents == ("claude", "cursor")
 
 
 def _init_agents(repo: Path, names: list[str], **kwargs):
@@ -850,21 +850,21 @@ def test_both_agents_retire_an_earlier_cursor_skills_copy(repo: Path) -> None:
 
 
 def test_initialize_http_writes_urls_and_refused_is_reported(repo: Path) -> None:
-    (repo / ".vscode").mkdir()
-    (repo / ".vscode" / "mcp.json").write_text('{\n // c\n "servers": {}\n}\n')
+    (repo / ".cursor").mkdir()
+    (repo / ".cursor" / "mcp.json").write_text('{\n // c\n "mcpServers": {}\n}\n')
 
     result = initialize_project(
         repo,
-        agents=["claude", "vscode"],
+        agents=["claude", "cursor"],
         hooks=False,
         mcp=HttpMcp(slug="demo"),
         marker=None,
     )
 
-    assert [f.file for f in result.refused] == [".vscode/mcp.json"]
+    assert [f.file for f in result.refused] == [".cursor/mcp.json"]
     assert result.refused[0].snippet
     assert result.configured_agents == ("claude",)
-    assert (repo / ".vscode" / "mcp.json").read_text().startswith("{\n // c")
+    assert (repo / ".cursor" / "mcp.json").read_text().startswith("{\n // c")
     claude = json.loads((repo / ".mcp.json").read_text())
     assert claude["mcpServers"]["whygraph"]["url"].endswith("/mcp/demo")
 
@@ -922,7 +922,7 @@ def _status(result, rel: str) -> str:
 def test_dry_run_touches_nothing(repo: Path) -> None:
     result = initialize_project(
         repo,
-        agents=["claude", "vscode", "codex"],
+        agents=["claude", "cursor"],
         hooks=True,
         mcp=HttpMcp(slug="demo"),
         marker=PortalMarker("demo", 8765),
@@ -955,7 +955,7 @@ def test_dry_run_agrees_with_the_real_run(repo: Path) -> None:
 
 
 def test_install_assets_dry_run_classifies_without_writing(tmp_path: Path) -> None:
-    target = agents.resolve_agent("vscode")
+    target = agents.resolve_agent("cursor")
     dry = assets.install_assets(target, tmp_path, dry_run=True)
     assert dry.written and not any(tmp_path.iterdir())
     real = assets.install_assets(target, tmp_path)
@@ -1183,15 +1183,21 @@ def test_edited_asset_is_flagged_but_does_not_withhold_the_marker(
     assert assets.manifest_status(repo)["outdated"] is False
 
 
-def test_removing_an_agent_leaves_the_manifest_alone(repo: Path) -> None:
+def test_removing_an_agent_removes_its_files_and_keys(repo: Path) -> None:
+    """``remove`` deletes the agent's unedited files and its block (plan 66 I12)."""
     _init(repo)
     manifest_path = repo / ".whygraph" / "assets.json"
-    before = manifest_path.read_text()
 
-    _init(repo, agents=[], agent_actions={"claude": "remove"})
+    preview = _init(repo, agents=[], agent_actions={"claude": "remove"}, dry_run=True)
+    result = _init(repo, agents=[], agent_actions={"claude": "remove"})
 
-    assert manifest_path.read_text() == before
-    assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").exists()
+    assert preview.asset_files == result.asset_files
+    assert _status(result, ".claude/skills/wg-why/SKILL.md") == "delete"
+    assert _status(result, ".claude/CLAUDE.md") == "delete"
+    assert not (repo / ".claude" / "skills").exists()
+    assert not (repo / ".claude" / "CLAUDE.md").exists()
+    keys = json.loads(manifest_path.read_text())["files"]
+    assert not [k for k in keys if k.startswith("claude/")]
 
 
 # ---- retired assets (files WhyGraph no longer ships) ------------------------
@@ -1407,14 +1413,14 @@ def test_no_overlay_means_no_warnings(repo: Path) -> None:
     assert _init(repo).overlay_warnings == ()
 
 
-def test_removing_an_agent_leaves_retired_asset_files(
+def test_removing_an_agent_removes_retired_asset_files(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     old = _old_cursor_command(repo, monkeypatch)
 
     _init(repo, agents=[], agent_actions={"cursor": "remove"})
 
-    assert old.read_text() == "OLD COMMAND"
+    assert not old.exists()
 
 
 # ---- Claude Code hooks (plan 40 step 12) -----------------------------------

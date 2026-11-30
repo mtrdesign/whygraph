@@ -329,6 +329,7 @@ export const MESSAGES: Record<string, Resolver> = {
         : { title: "Not found", message: "That no longer exists." },
   github_error: { message: "GitHub answered with an error. Try again in a moment.", action: RETRY },
   source_not_allowed: "This kind of project is not supported here. Remove the project.",
+  agent_retired: "VS Code and Codex are no longer supported. WhyGraph can only remove their setup.",
   github_access_lost: "WhyGraph can no longer read this repository on GitHub. Reconnect it on GitHub, then scan again.",
   github_authorization_required: "Connect GitHub first: WhyGraph needs your authorization to list your repositories.",
   github_account_mismatch:

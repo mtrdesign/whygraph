@@ -75,8 +75,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
-from collections.abc import Iterator, Mapping
+import tempfile
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from importlib import resources
@@ -227,6 +229,13 @@ class InstallResult:
     overlay_warnings : list[OverlayWarning]
         Non-blocking notes about ``.whygraph-overrides/`` for this agent,
         without duplicates.
+    refused : list[Path]
+        Files :func:`remove_agent_files` left untouched because it cannot
+        strip them safely (a symlink, not UTF-8 text, or WhyGraph markers
+        that are missing, duplicated or out of order).
+    reasons : dict[Path, str]
+        A reason that replaces the default one for a path's outcome (set
+        by :func:`remove_agent_files`: "tracked by git" and the like).
     """
 
     written: list[Path] = field(default_factory=list)
@@ -242,6 +251,8 @@ class InstallResult:
     disabled: list[Path] = field(default_factory=list)
     excluded: list[Path] = field(default_factory=list)
     overlay_warnings: list[OverlayWarning] = field(default_factory=list)
+    refused: list[Path] = field(default_factory=list)
+    reasons: dict[Path, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -977,6 +988,325 @@ def _retire(rel: str, known: frozenset[str], dest_root: Path, plan: _Plan) -> No
         except OSError:
             break  # not empty
         parent = parent.parent
+
+
+# ---- removing an agent's files (plan 66 section 4.11) ---------------------
+
+_MARKERS_REFUSED = "WhyGraph markers are missing, duplicated or out of order"
+_TRACKED = "tracked by git"
+
+
+def _removal_candidates(
+    target: AgentTarget, manifest: dict | None
+) -> dict[str, frozenset[str]]:
+    """The non-merge files ``target`` may have installed, with their known hashes.
+
+    The manifest keys ``<agent>/<rel>`` when the manifest has any for this
+    agent; otherwise (an install from before the manifest) every path in
+    :data:`RETIRED_ASSETS` for the agent's tree. Each rel is known by its
+    manifest hash plus every :data:`RETIRED_ASSETS` hash. No packaged tree
+    is read.
+    """
+    merge_set = frozenset(target.assets_merge_files)
+    retired = RETIRED_ASSETS.get(target.assets_subdir or "", {})
+    mine = f"{target.name}/"
+    found: dict[str, set[str]] = {}
+    for key, sha in (manifest["files"] if manifest else {}).items():
+        if key.startswith(mine):
+            found.setdefault(key[len(mine) :], set()).add(sha)
+    if not found:
+        found = {rel: set() for rel in retired}
+    for rel, hashes in found.items():
+        hashes.update(retired.get(rel, ()))
+    return {
+        rel: frozenset(hashes)
+        for rel, hashes in sorted(found.items())
+        if rel not in merge_set and _safe_rel(rel)
+    }
+
+
+def removal_paths(target: AgentTarget, project_root: Path) -> list[Path]:
+    """Every work-tree path :func:`remove_agent_files` may read, write or delete.
+
+    The caller checks each with :func:`whygraph.core.safe_paths.check_inside`
+    before the removal runs (``whygraph.project_setup``).
+
+    Parameters
+    ----------
+    target : AgentTarget
+        Agent with an asset destination.
+    project_root : Path
+        Repository root. The caller has checked the manifest path.
+
+    Returns
+    -------
+    list[Path]
+        The destination root, each candidate file, each merge file, and
+        the agent's asset-bases folder.
+    """
+    if target.assets_dest is None:
+        return []
+    dest = project_root.joinpath(*target.assets_dest)
+    out = [dest]
+    for rel in _removal_candidates(target, read_manifest(project_root)):
+        out.append(dest.joinpath(*rel.split("/")))
+    out += [dest.joinpath(*rel.split("/")) for rel in target.assets_merge_files]
+    bases = project_root / ASSET_BASES_RELPATH
+    out += [bases, bases / target.name]
+    return out
+
+
+def remove_agent_files(
+    target: AgentTarget,
+    project_root: Path,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+    confirm_tracked: Iterable[str | Path] = (),
+) -> InstallResult:
+    """Remove the files and the block WhyGraph installed for ``target``.
+
+    For an agent the user removes, and for a retired agent (VS Code,
+    Codex) on Initialize or **Update agent files**. It never reads a
+    packaged tree, so it works after the agent's tree is deleted.
+
+    Parameters
+    ----------
+    target : AgentTarget
+        Agent whose installed files to remove.
+    project_root : Path
+        Repository root. The caller has checked :func:`removal_paths`.
+    force : bool, default False
+        Delete an edited file, and strip an edited block, without asking.
+        A tracked path still needs ``confirm_tracked``.
+    dry_run : bool, default False
+        Classify everything as a real call would, and touch nothing.
+    confirm_tracked : Iterable[str or Path]
+        Paths (relative to the root) of git-tracked files the caller
+        confirmed may be deleted or rewritten.
+
+    Returns
+    -------
+    InstallResult
+        ``removed`` (deleted files, and a merge file left empty),
+        ``overwritten`` (a merge file whose block was stripped),
+        ``needs_confirmation`` (edited or tracked; the files among them are
+        in ``retired`` too), ``refused`` and ``reasons``, with diffs.
+
+    Notes
+    -----
+    Files: each candidate (:func:`_removal_candidates`) goes through
+    :func:`_retire`, after a git-tracked one is held for confirmation.
+    Blocks: :func:`_strip_block` on each merge file. Then the agent's
+    ``bases`` manifest keys and ``.whygraph/asset-bases/<agent>/`` copies
+    are dropped (the copies are left when git tracks
+    ``.whygraph/asset-bases``). The manifest keeps the keys of whatever is
+    still on disk awaiting confirmation; its version is unchanged.
+    """
+    result = InstallResult()
+    if target.assets_dest is None:
+        return result
+    root = Path(project_root)
+    dest_root = root.joinpath(*target.assets_dest)
+    confirmed = {Path(p).as_posix() for p in confirm_tracked}
+    manifest = read_manifest(root)
+    old_files: dict[str, str] = manifest["files"] if manifest else {}
+    old_bases: dict[str, str] = manifest.get("bases", {}) if manifest else {}
+    mine = f"{target.name}/"
+    plan = _Plan(
+        agent=target.name,
+        root=root,
+        force=force,
+        dry_run=dry_run,
+        old=old_files,
+        subdir=target.assets_subdir or "",
+        result=result,
+    )
+    for rel, known in _removal_candidates(target, manifest).items():
+        path = dest_root.joinpath(*rel.split("/"))
+        key = f"{mine}{rel}"
+        content = _plain_text(path, root)
+        if content is not None and _tracked_unconfirmed(root, path, confirmed):
+            result.needs_confirmation.append(path)
+            result.retired.append(path)
+            result.diffs[path] = _diff(path.relative_to(root).as_posix(), content, "")
+            result.reasons[path] = _TRACKED
+            if key in old_files:
+                plan.new[key] = old_files[key]
+            continue
+        _retire(rel, known, dest_root, plan)
+        if (
+            path in result.removed
+            and content is not None
+            and _sha(content) not in known
+        ):
+            result.reasons[path] = "edited since it was installed; will be deleted"
+    blocks = RETIRED_BLOCKS.get(target.assets_subdir or "", {})
+    for rel in target.assets_merge_files:
+        key = f"{mine}{rel}"
+        known = set(blocks.get(rel, ()))
+        if key in old_files:
+            known.add(old_files[key])
+        kept = _strip_block(
+            dest_root.joinpath(*rel.split("/")),
+            frozenset(known),
+            plan,
+            confirmed,
+        )
+        if kept and key in old_files:
+            plan.new[key] = old_files[key]
+
+    if dry_run:
+        return result
+    bases_root = root / ASSET_BASES_RELPATH
+    mirror = bases_root / target.name
+    if (
+        mirror.is_dir()
+        and not mirror.is_symlink()
+        and not bases_root.is_symlink()
+        and not is_git_tracked(root, ASSET_BASES_RELPATH.as_posix())
+    ):
+        shutil.rmtree(mirror)
+    if manifest is not None:
+        files = {k: v for k, v in old_files.items() if not k.startswith(mine)}
+        files.update(plan.new)
+        bases = {k: v for k, v in old_bases.items() if not k.startswith(mine)}
+        if files != old_files or bases != old_bases:
+            _write_manifest(root, manifest["version"], files, bases=bases)
+    return result
+
+
+def _plain_text(path: Path, root: Path) -> str | None:
+    """The text of a regular file with no symlink below ``root``, else ``None``."""
+    current = path
+    while current != root and root in current.parents:
+        if current.is_symlink():
+            return None
+        current = current.parent
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _tracked_unconfirmed(root: Path, path: Path, confirmed: set[str]) -> bool:
+    """Whether git tracks ``path`` and the caller has not confirmed it."""
+    rel = path.relative_to(root).as_posix()
+    return rel not in confirmed and is_git_tracked(root, rel)
+
+
+def _marker_lines(lines: list[str]) -> tuple[list[int], list[int]]:
+    """Indexes of the whole-line BEGIN and END markers outside a fenced block."""
+    begins: list[int] = []
+    ends: list[int] = []
+    fence: str | None = None
+    for i, line in enumerate(lines):
+        bare = line.rstrip("\r")
+        lead = bare.lstrip()
+        if fence is not None:
+            if lead.startswith(fence):
+                fence = None
+            continue
+        if lead.startswith(("```", "~~~")):
+            fence = lead[:3]
+            continue
+        if bare == BEGIN_MARKER:
+            begins.append(i)
+        elif bare == END_MARKER:
+            ends.append(i)
+    return begins, ends
+
+
+def _strip_block(
+    path: Path, known: frozenset[str], plan: _Plan, confirmed: set[str]
+) -> bool:
+    """Remove WhyGraph's block from one append-merged file.
+
+    The file is refused (left as is) when it is a symlink or below one,
+    not UTF-8 text, or when its markers are not exactly one whole-line
+    BEGIN and one END outside a fenced block, BEGIN first. A file with no
+    marker at all holds no block of ours and is left alone silently.
+
+    The block, its markers and the one blank line before it (the
+    separator :func:`_merge_block` added) are removed; text before and
+    after stays byte for byte. A file left with only whitespace is
+    deleted. An edited block (its hash not in ``known``) asks unless
+    ``plan.force``; a tracked file asks unless confirmed. The write goes
+    through a temp file in the same folder and :func:`os.replace`.
+
+    Returns
+    -------
+    bool
+        ``True`` when the block is still on disk afterwards (asked or
+        refused), so the caller keeps its manifest key.
+    """
+    result = plan.result
+    root = plan.root
+    if not os.path.lexists(path):
+        return False
+    shown = path.relative_to(root).as_posix()
+
+    def refuse(reason: str) -> bool:
+        result.refused.append(path)
+        result.reasons[path] = reason
+        return True
+
+    if any(p.is_symlink() for p in (path, *path.parents) if root in p.parents):
+        return refuse("a symlink; WhyGraph does not edit through it")
+    if not path.is_file():
+        return refuse("not a regular file")
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return refuse("not UTF-8 text")
+    lines = text.split("\n")
+    begins, ends = _marker_lines(lines)
+    if not begins and not ends:
+        return False
+    if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
+        return refuse(_MARKERS_REFUSED)
+    begin, end = begins[0], ends[0]
+    body = "\n".join(lines[begin + 1 : end])
+    start = begin - 1 if begin > 0 and not lines[begin - 1].strip() else begin
+    new_text = "\n".join(lines[:start] + lines[end + 1 :])
+    delete = not new_text.strip()
+    result.diffs[path] = _diff(shown, text, "" if delete else new_text)
+    if _tracked_unconfirmed(root, path, confirmed):
+        result.needs_confirmation.append(path)
+        result.reasons[path] = _TRACKED
+        return True
+    edited = _sha(body) not in known
+    if edited and not plan.force:
+        result.needs_confirmation.append(path)
+        result.reasons[path] = "the WhyGraph block was edited since it was installed"
+        return True
+    (result.removed if delete else result.overwritten).append(path)
+    if edited:
+        result.reasons[path] = (
+            "the WhyGraph block was edited since it was installed; will be removed"
+        )
+    elif delete:
+        result.reasons[path] = "held only the WhyGraph block"
+    else:
+        result.reasons[path] = "the WhyGraph block is removed; your text stays"
+    if plan.dry_run:
+        return False
+    if delete:
+        path.unlink()
+        return False
+    mode = stat.S_IMODE(path.stat().st_mode)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(new_text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return False
 
 
 def _record(
@@ -1869,6 +2199,8 @@ __all__ = [
     "package_version",
     "packaged_assets_for",
     "read_manifest",
+    "removal_paths",
+    "remove_agent_files",
     "retired_assets",
     "set_manifest_version",
 ]

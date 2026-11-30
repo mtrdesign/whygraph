@@ -78,86 +78,10 @@ def test_no_old_harness_file_ships() -> None:
                 assert old not in rel, rel
 
 
-def test_packaged_codex_assets_present() -> None:
-    """All bundled Codex assets are reachable via importlib.resources.
-
-    Codex has no separate skill / slash-command surface, so the asset
-    tree is minimal: one ``AGENTS.md`` at the repo root (append-merged)
-    plus 4 subagents under ``.codex/agents/``. The source layout mirrors
-    the destination — ``.codex/`` is nested inside the source so the
-    installer (assets_dest = repo root) places files at the correct
-    Codex-expected paths.
-    """
-    root = assets.packaged_assets_for(agents.resolve_agent("codex"))
-    expected = (
-        "AGENTS.md",
-        ".codex/whygraph/plan-spine.md",
-        ".codex/whygraph/plan-tool.sh",
-        ".codex/whygraph/sources/README.md",
-        ".codex/whygraph/sources/code-structure.md",
-        ".codex/whygraph/sources/whygraph-rationale.md",
-        ".codex/whygraph/sources/repo-tests.md",
-        ".codex/whygraph/sources/repo-history.md",
-        ".codex/whygraph/sources/ui-surface.md",
-        ".codex/whygraph/sources/best-practices.md",
-        ".codex/whygraph/capture.mjs",
-        ".codex/agents/planner.toml",
-        ".codex/agents/researcher.toml",
-        ".codex/agents/researcher-external.toml",
-        ".codex/agents/synthesizer.toml",
-        ".codex/agents/implementor.toml",
-        ".codex/agents/plan-reviewer.toml",
-        ".codex/agents/plan-amender.toml",
-    )
-    for rel in expected:
-        leaf = root
-        for part in rel.split("/"):
-            leaf = leaf / part
-        assert leaf.is_file(), f"missing packaged asset: {rel}"
-
-
-def test_packaged_vscode_assets_present() -> None:
-    """All bundled VS Code Copilot assets are reachable via importlib.resources.
-
-    Covers the full ported surface: 1 top-level instructions file
-    (append-merged), 4 description-driven instructions (skills
-    equivalent), 3 prompt files (slash commands equivalent), and 4
-    custom agents — mirroring the ``claude-code/`` tree against VS
-    Code's 2026 Copilot conventions.
-    """
-    root = assets.packaged_assets_for(agents.resolve_agent("vscode"))
-    expected = (
-        "copilot-instructions.md",
-        "instructions/pre-edit.instructions.md",
-        "instructions/ask-why.instructions.md",
-        "instructions/plan-change.instructions.md",
-        "instructions/implement-plan.instructions.md",
-        "prompts/rationale.prompt.md",
-        "prompts/whygraph-plan.prompt.md",
-        "prompts/whygraph-implement.prompt.md",
-        "prompts/whygraph-note.prompt.md",
-        "whygraph/plan-spine.md",
-        "whygraph/plan-tool.sh",
-        "whygraph/sources/README.md",
-        "whygraph/sources/code-structure.md",
-        "whygraph/sources/whygraph-rationale.md",
-        "whygraph/sources/repo-tests.md",
-        "whygraph/sources/repo-history.md",
-        "whygraph/sources/ui-surface.md",
-        "whygraph/sources/best-practices.md",
-        "whygraph/capture.mjs",
-        "agents/planner.agent.md",
-        "agents/researcher.agent.md",
-        "agents/synthesizer.agent.md",
-        "agents/implementor.agent.md",
-        "agents/plan-reviewer.agent.md",
-        "agents/plan-amender.agent.md",
-    )
-    for rel in expected:
-        leaf = root
-        for part in rel.split("/"):
-            leaf = leaf / part
-        assert leaf.is_file(), f"missing packaged asset: {rel}"
+def test_retired_agent_trees_are_gone() -> None:
+    """VS Code and Codex are retired: their bundled trees no longer ship."""
+    assert not (_ASSET_ROOT / "vscode").exists()
+    assert not (_ASSET_ROOT / "codex").exists()
 
 
 def test_packaged_assets_for_rejects_unconfigured_agent() -> None:
@@ -2605,7 +2529,6 @@ def test_overlay_append_tools_marker_still_holds(tmp_path: Path) -> None:
     [
         ("claude", "skills/wg-why/SKILL.md", "allowed-tools", "Bash(ls *)"),
         ("claude", "skills/wg-note/SKILL.md", "allowed-tools", "Read"),
-        ("vscode", "agents/planner.agent.md", "tools", "medium/*"),
     ],
 )
 def test_overlay_append_tools_other_bytes_are_identical(

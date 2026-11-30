@@ -693,7 +693,7 @@ def _cases() -> tuple[Case, ...]:
             id=f"TR-{n}",
             name=f"trigger: {task.name}",
             prompts=(task.prompt,),
-            budget=0.6,
+            budget=0.4,
             estimate=0.15,
             checks=(
                 *(skill_called(name) for name in task.fire),

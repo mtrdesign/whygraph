@@ -42,15 +42,41 @@ def test_asset_tool_arguments_exist_in_the_tool_schemas() -> None:
         for t in asyncio.run(mcp.list_tools())
     }
     bad: list[str] = []
-    seen = 0
     for name, text in _asset_texts():
         for match in _CALL.finditer(text):
-            seen += 1
             for key in _KEY.findall(match.group(2)):
                 if key not in schemas[match.group(1)]:
                     bad.append(f"{name}: {match.group(1)}({key}=...)")
-    assert seen > 0
     assert not bad, bad
+
+
+# The Core skills name a tool's arguments as code spans, not as a call (plan 66).
+_SKILL_ARGS = {
+    "wg-why": (
+        "whygraph_rationale_brief",
+        ("qualified_name", "path", "line_start", "line_end", "intent"),
+    ),
+    "wg-note": (
+        "whygraph_propose_note",
+        ("kind", "qualified_name", "path", "area", "project_wide"),
+    ),
+}
+
+
+def test_skill_arguments_exist_in_the_tool_schemas() -> None:
+    schemas = {
+        t.name: set(t.inputSchema.get("properties", {}))
+        for t in asyncio.run(mcp.list_tools())
+    }
+    for tree in ("claude-code", "cursor"):
+        for skill, (tool, names) in _SKILL_ARGS.items():
+            text = (
+                files("whygraph") / "assets" / tree / "skills" / skill / "SKILL.md"
+            ).read_text(encoding="utf-8")
+            assert f"`{tool}`" in text, (tree, skill)
+            for name in names:
+                assert f"`{name}" in text, (tree, skill, name)
+                assert name in schemas[tool], (tool, name)
 
 
 def test_force_refresh_is_in_the_rationale_schema() -> None:

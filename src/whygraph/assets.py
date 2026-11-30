@@ -109,30 +109,42 @@ file since your override was written" diff starts from.
 """
 
 
-RETIRED_ASSETS: dict[str, dict[str, frozenset[str]]] = {
-    "cursor": {
-        # Cursor's commands became skills (``skills/<name>/SKILL.md``);
-        # v1.0.0 to v2.0.0 shipped each of these byte-identical.
-        "commands/rationale.md": frozenset(
-            {"ecb7e6b745fe46d65a8085e6014cf99ced2ac5ec2d7c8c233f522781f80adf3b"}
-        ),
-        "commands/whygraph-implement.md": frozenset(
-            {"b156c3c20379ae0a8eea39f7aef3496e0d1a62c8065e9e558f29b95ffe63e348"}
-        ),
-        "commands/whygraph-plan.md": frozenset(
-            {"1db74273fd9fb1a2c0dde52a5501a4ab5cb4903960323ffb909094841e3b8613"}
-        ),
-    },
-}
+def _load_retired(section: str) -> dict[str, dict[str, frozenset[str]]]:
+    """Read one section (``files`` or ``blocks``) of the packaged ``retired.json``."""
+    path = resources.files("whygraph") / "assets" / "retired.json"
+    data = json.loads(path.read_text(encoding="utf-8"))[section]
+    return {
+        subdir: {rel: frozenset(hashes) for rel, hashes in rels.items()}
+        for subdir, rels in data.items()
+    }
+
+
+RETIRED_ASSETS: dict[str, dict[str, frozenset[str]]] = _load_retired("files")
 """Asset files WhyGraph used to ship, for installs without a manifest entry.
 
 Keyed by :attr:`whygraph.agents.AgentTarget.assets_subdir`, then by the
 bundle-relative path (``/`` separators), mapping to the SHA-256 of every
 released version of that file (as :func:`install_assets` hashes it). A
 file on disk that matches one of them was never edited and is removed by
-a re-install. **When a bundled asset is renamed or removed, add the
-hashes of all its released versions here**, or a project initialized
-before the manifest keeps the stale copy forever.
+a re-install. Loaded from the ``files`` section of ``assets/retired.json``,
+which ``scripts/gen_retired_assets.py`` builds from every ``v*`` tag
+(minus the paths the working tree ships). **Rerun
+``scripts/gen_retired_assets.py`` after a bundled asset is renamed or
+removed**, or a project initialized before the manifest keeps the stale
+copy forever.
+"""
+
+RETIRED_BLOCKS: dict[str, dict[str, frozenset[str]]] = _load_retired("blocks")
+"""Append-merged blocks WhyGraph used to ship, for installs without a manifest entry.
+
+Same shape as :data:`RETIRED_ASSETS`, but for the files in
+:attr:`whygraph.agents.AgentTarget.assets_merge_files` and keyed by the
+SHA-256 of the block body with trailing newlines stripped (what
+:func:`_merge_block` compares). With no manifest entry for the file, a
+block whose body matches one of them was never edited and is replaced
+without a confirmation. Loaded from the ``blocks`` section of
+``assets/retired.json``; rerun ``scripts/gen_retired_assets.py`` after a
+bundled asset is renamed or removed.
 """
 
 
@@ -432,6 +444,7 @@ class _Plan:
     force: bool
     dry_run: bool
     old: dict[str, str]
+    subdir: str = ""
     new: dict[str, str] = field(default_factory=dict)
     result: InstallResult = field(default_factory=InstallResult)
 
@@ -607,6 +620,7 @@ def install_assets(
         force=force,
         dry_run=dry_run,
         old=old_files,
+        subdir=target.assets_subdir or "",
     )
     result = plan.result
     result.overlay_warnings.extend(warnings)
@@ -1005,7 +1019,18 @@ def _merge_block(
     if begin != -1 and end != -1 and end > begin:
         body = existing[begin + len(BEGIN_MARKER) : end]
         body = body.removeprefix("\n").removesuffix("\n")
-        action = plan.decide(key, _sha(body), bundled_hash)
+        current_hash = _sha(body)
+        rel = key.removeprefix(f"{plan.agent}/")
+        if (
+            key not in plan.old
+            and current_hash != bundled_hash
+            and current_hash in RETIRED_BLOCKS.get(plan.subdir, {}).get(rel, ())
+        ):
+            # No manifest entry, but a block WhyGraph once shipped: unedited.
+            plan.new[key] = bundled_hash
+            action = "overwrite"
+        else:
+            action = plan.decide(key, current_hash, bundled_hash)
         _record(plan, dest_path, action, body, bundled)
         if action != "overwrite":
             return
@@ -1813,6 +1838,7 @@ __all__ = [
     "OVERLAY_TOTAL_MAX",
     "OVERLAY_WARNINGS_MAX",
     "RETIRED_ASSETS",
+    "RETIRED_BLOCKS",
     "InstallResult",
     "OverlayWarning",
     "install_assets",

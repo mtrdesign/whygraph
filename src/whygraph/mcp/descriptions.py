@@ -69,7 +69,9 @@ RATIONALE_BRIEF_ANNOTATIONS = ToolAnnotations(
     idempotentHint=True,
     openWorldHint=True,
 )
-"""Read-only for the host: a miss writes only WhyGraph's own card cache, never a repo file, so a host can run several calls at once."""
+"""Read-only for the host: a miss writes only WhyGraph's own card cache and commit
+descriptions, never a repo file, so a host can run several calls at once.
+"""
 
 EVIDENCE_FOR_DESCRIPTION = (
     "What: the commits, PRs and issues behind a symbol or line range, newest "
@@ -95,7 +97,9 @@ EVIDENCE_FOR_ANNOTATIONS = ToolAnnotations(
     idempotentHint=True,
     openWorldHint=False,
 )
-"""Read-only for the host: it stores only missing commit descriptions in WhyGraph's database, never a repo file."""
+"""Read-only for the host: it stores only missing commit descriptions in WhyGraph's
+database, never a repo file.
+"""
 
 AREA_HISTORY_DESCRIPTION = (
     "What: every commit that touched a path, following renames, newest "

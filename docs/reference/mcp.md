@@ -206,8 +206,8 @@ optionally enriches it with CodeGraph symbol context, and asks the configured LL
 card. Cards are cached, so a repeat call on unchanged code is a fast database read. The cache key is
 the target plus a fingerprint of its evidence **and** the provider and model that wrote the card, so
 switching `[rationale].provider` or `model` regenerates rather than returning the old one. The tool is
-annotated read-only: its only writes are WhyGraph's own card cache, never a file in your repo, so an
-agent can run several calls at once.
+annotated read-only: its only writes are WhyGraph's own card cache and commit descriptions, never a
+file in your repo, so an agent can run several calls at once.
 
 | Parameter | Type | Description |
 |---|---|---|

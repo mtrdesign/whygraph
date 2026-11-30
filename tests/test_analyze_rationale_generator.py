@@ -654,6 +654,43 @@ def test_tradeoffs_stay_plain_strings() -> None:
     assert card.tradeoffs == ("a plain tradeoff",)
 
 
+def _with_tradeoffs(tradeoffs: list) -> Rationale:
+    """Generate a card whose reply carries ``tradeoffs`` items."""
+    blob = json.dumps(
+        {
+            "purpose": "p",
+            "why": "w",
+            "constraints": [],
+            "tradeoffs": tradeoffs,
+            "risks": [],
+        }
+    )
+    return RationaleGenerator(_StubClient(text=blob)).generate(_sourced_evidence())
+
+
+def test_tradeoff_objects_keep_only_their_text() -> None:
+    """A model that writes tradeoffs in the shape of the sourced lists around
+    them still gets a card; the refs and quote of a tradeoff are dropped."""
+    card = _with_tradeoffs(
+        [
+            {"text": "cache in memory only", "refs": ["a1b2c3d4"], "quote": "q"},
+            "a plain tradeoff",
+        ]
+    )
+
+    assert card.tradeoffs == ("cache in memory only", "a plain tradeoff")
+
+
+@pytest.mark.parametrize(
+    "item",
+    [{"refs": ["a1b2c3d4"]}, {"text": 5}, 7],
+    ids=["no-text", "text-not-a-string", "not-a-string-or-object"],
+)
+def test_tradeoff_without_string_text_raises(item: object) -> None:
+    with pytest.raises(RationaleError, match="tradeoffs"):
+        _with_tradeoffs([item])
+
+
 def test_item_is_frozen() -> None:
     item = Item("t", "inferred", (), "")
     with pytest.raises(Exception):  # FrozenInstanceError

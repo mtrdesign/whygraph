@@ -61,7 +61,8 @@ A longer target gets no source block at all, never a truncated one.
 _REQUIRED_STR_FIELDS = ("purpose", "why")
 _REQUIRED_LIST_FIELDS = ("constraints", "tradeoffs", "risks")
 # The list keys whose items are ``{"text", "refs", "quote"}`` objects (or a
-# plain string); ``tradeoffs`` stays a list of strings.
+# plain string). ``tradeoffs`` is a list of strings: a ``{"text": ...}`` item
+# there is accepted and reduced to its text.
 _SOURCED_LIST_FIELDS = ("constraints", "risks")
 
 # A ref the model names: "PR #12" / "Issue #7", or a commit SHA prefix.
@@ -1098,7 +1099,8 @@ def _parse_rationale_json(text: str) -> dict:
 
     Strips an optional Markdown code fence, decodes the JSON, and checks the
     five-key schema: ``purpose`` and ``why`` are strings; ``tradeoffs`` is a
-    list of strings; ``constraints`` and ``risks`` are lists whose items are
+    list of strings (an object item with a string ``text`` is reduced to that
+    text); ``constraints`` and ``risks`` are lists whose items are
     a string or an object with a string ``text`` (their ``refs`` and
     ``quote`` are judged later by :func:`_item` and never raise). Unknown
     keys are ignored.
@@ -1142,20 +1144,18 @@ def _parse_rationale_json(text: str) -> dict:
         if key not in parsed:
             raise RationaleError(f"rationale output missing required key {key!r}")
         value = parsed[key]
-        if key in _SOURCED_LIST_FIELDS:
-            if not isinstance(value, list) or not all(
-                isinstance(item, str)
-                or (isinstance(item, dict) and isinstance(item.get("text"), str))
-                for item in value
-            ):
-                raise RationaleError(
-                    f"rationale key {key!r} must be a list of strings or of "
-                    "objects with a string 'text'"
-                )
-        elif not isinstance(value, list) or not all(
-            isinstance(item, str) for item in value
+        if not isinstance(value, list) or not all(
+            isinstance(item, str)
+            or (isinstance(item, dict) and isinstance(item.get("text"), str))
+            for item in value
         ):
-            raise RationaleError(f"rationale key {key!r} must be a list of strings")
+            raise RationaleError(
+                f"rationale key {key!r} must be a list of strings or of "
+                "objects with a string 'text'"
+            )
+        if key not in _SOURCED_LIST_FIELDS:
+            # Models copy the sourced shape onto tradeoffs; keep the text only.
+            parsed[key] = [i if isinstance(i, str) else i["text"] for i in value]
     return parsed
 
 

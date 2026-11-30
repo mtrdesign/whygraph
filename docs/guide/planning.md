@@ -40,9 +40,11 @@ instruction.
 
 ### The skill wg-why { #wg-why }
 
-`wg-why` reads the rationale card and the notes for existing code. The agent runs it before it changes
-a function, a class or a file, and when you ask why code exists. You can also call it yourself, for
-example `/wg-why parse_config`.
+`wg-why` reads the rationale card and the notes for existing code. The agent runs it before it changes,
+refactors, renames or removes a function, a class or a file, and when you ask why code is there or what
+breaks if it changes. It skips a spelling error, a comment, a format change and a new file: the notes
+hooks still show the notes of each file it reads or writes. You can also call it yourself, for example
+`/wg-why parse_config`.
 
 1. It picks at most **3 targets**: the argument you gave, or the symbols the agent will change.
 2. For each target it calls `whygraph_rationale_brief`, with `intent: "edit"` before a change and
@@ -58,6 +60,8 @@ example `/wg-why parse_config`.
 5. The agent tells you what it found in six lines at most: each constraint word for word with its
    source (a note, a PR or a commit), each risk that applies, and "no recorded rule" when a card has
    none.
+6. If the task conflicts with a recorded rule, the agent stops and tells you, even when you asked for
+   the change, the rule looks old or the tests pass without the guard. You decide.
 
 For UI files (`.tsx`, `.jsx`, `.vue`, `.svelte` and style sheets) the skill also tells the agent to
 search the code for a shared component before it writes a new one, and to ask you before it adds a new
@@ -66,8 +70,9 @@ shared component.
 ### The skill wg-note { #wg-note }
 
 `wg-note` proposes one [project note](notes.md) through `whygraph_propose_note`. The agent uses it
-when you correct it on protected behaviour or ask it to remember a rule. It proposes only a rule that
-you stated or confirmed, never a guess of the agent. A note holds a fact about the code that other team
+when you correct it on protected behaviour, or when you say "remember that", "from now on" or "never do
+this" about the code. It proposes only a rule that you stated or confirmed, never a guess of the agent.
+A personal preference ("I prefer short answers") stays in the agent's own memory, not in a note. A note holds a fact about the code that other team
 members need, never a personal preference, code or a secret. The note waits in the portal until a
 member confirms it. Until then, no agent reads it.
 

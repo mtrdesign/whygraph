@@ -715,7 +715,7 @@ def test_initialize_writes_gitignore_hooks_entry_and_assets(repo: Path) -> None:
             },
         }
     }
-    assert (repo / ".claude" / "agents" / "planner.md").is_file()
+    assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
     assert "<!-- BEGIN whygraph -->" in (repo / ".claude" / "CLAUDE.md").read_text()
     assert result.configured_agents == ("claude",)
     assert result.marker_written is False
@@ -816,7 +816,7 @@ def test_initialize_http_writes_urls_and_refused_is_reported(repo: Path) -> None
 
 
 def _seed_1x_claude_asset(repo: Path) -> Path:
-    stale = repo / ".claude" / "agents" / "planner.md"
+    stale = repo / ".claude" / "skills" / "wg-why" / "SKILL.md"
     stale.parent.mkdir(parents=True)
     stale.write_text("1.x CONTENT")
     return stale
@@ -832,7 +832,7 @@ def test_force_overwrites_a_1x_asset_and_dry_run_reports_overwrite(
     )
     assert stale.read_text() == "1.x CONTENT"
     # An edited (here: pre-manifest) file is never touched without force.
-    assert _status(plain, ".claude/agents/planner.md") == "needs_confirmation"
+    assert _status(plain, ".claude/skills/wg-why/SKILL.md") == "needs_confirmation"
 
     preview = initialize_project(
         repo,
@@ -844,7 +844,7 @@ def test_force_overwrites_a_1x_asset_and_dry_run_reports_overwrite(
         marker=None,
     )
     assert preview.dry_run is True
-    assert _status(preview, ".claude/agents/planner.md") == "overwrite"
+    assert _status(preview, ".claude/skills/wg-why/SKILL.md") == "overwrite"
     assert stale.read_text() == "1.x CONTENT"
 
     initialize_project(
@@ -1090,8 +1090,8 @@ def test_initialize_writes_the_manifest_and_a_reinit_is_quiet(repo: Path) -> Non
     _init(repo)
     manifest = json.loads((repo / ".whygraph" / "assets.json").read_text())
     assert manifest["version"] == assets.package_version()
-    assert ".claude/agents/planner.md" not in manifest["files"]
-    assert "claude/agents/planner.md" in manifest["files"]
+    assert ".claude/skills/wg-why/SKILL.md" not in manifest["files"]
+    assert "claude/skills/wg-why/SKILL.md" in manifest["files"]
 
     again = _init(repo)
 
@@ -1102,18 +1102,18 @@ def test_edited_asset_is_flagged_but_does_not_withhold_the_marker(
     repo: Path,
 ) -> None:
     _init(repo)
-    planner = repo / ".claude" / "agents" / "planner.md"
+    planner = repo / ".claude" / "skills" / "wg-why" / "SKILL.md"
     planner.write_text("MINE")
     manifest_path = repo / ".whygraph" / "assets.json"
     data = json.loads(manifest_path.read_text())
     # A newer package: the recorded hash is for the old bundled copy.
-    data["files"]["claude/agents/planner.md"] = "0" * 64
+    data["files"]["claude/skills/wg-why/SKILL.md"] = "0" * 64
     data["version"] = "0.0.1"
     manifest_path.write_text(json.dumps(data))
 
     result = _init(repo)
 
-    assert _status(result, ".claude/agents/planner.md") == "needs_confirmation"
+    assert _status(result, ".claude/skills/wg-why/SKILL.md") == "needs_confirmation"
     diff = next(f.diff for f in result.asset_files if f.status == "needs_confirmation")
     assert "-MINE" in diff
     assert result.needs_confirmation == () and result.marker_written is True
@@ -1122,7 +1122,7 @@ def test_edited_asset_is_flagged_but_does_not_withhold_the_marker(
     assert assets.manifest_status(repo)["installed_version"] == "0.0.1"
 
     forced = _init(repo, force=True)
-    assert _status(forced, ".claude/agents/planner.md") == "overwrite"
+    assert _status(forced, ".claude/skills/wg-why/SKILL.md") == "overwrite"
     assert assets.manifest_status(repo)["outdated"] is False
 
 
@@ -1134,7 +1134,7 @@ def test_removing_an_agent_leaves_the_manifest_alone(repo: Path) -> None:
     _init(repo, agents=[], agent_actions={"claude": "remove"})
 
     assert manifest_path.read_text() == before
-    assert (repo / ".claude" / "agents" / "planner.md").exists()
+    assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").exists()
 
 
 # ---- retired assets (files WhyGraph no longer ships) ------------------------
@@ -1177,7 +1177,7 @@ def test_unedited_retired_asset_is_a_delete_outcome(
     real = _init(repo, **kw)
     assert _status(real, ".cursor/commands/rationale.md") == "delete"
     assert not (repo / ".cursor" / "commands").exists()
-    assert (repo / ".cursor" / "skills" / "rationale" / "SKILL.md").is_file()
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
 
 
 def test_edited_retired_asset_asks_then_force_deletes(
@@ -1219,13 +1219,15 @@ def test_retired_asset_path_goes_through_check_inside(
     assert (outside / "rationale.md").read_text() == "NOT YOURS"
 
 
-@pytest.mark.parametrize("link", ["", "claude", "claude/agents"])
+@pytest.mark.parametrize("link", ["", "claude", "claude/skills"])
 def test_contained_refuses_symlinked_asset_bases(
     repo: Path, tmp_path: Path, link: str
 ) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
-    override = repo / ".whygraph-overrides" / "claude-code" / "agents" / "planner.md"
+    override = (
+        repo / ".whygraph-overrides" / "claude-code" / "skills" / "wg-why" / "SKILL.md"
+    )
     override.parent.mkdir(parents=True)
     override.write_text("TEAM PLANNER\n")
     bases = repo / assets.ASSET_BASES_RELPATH
@@ -1244,39 +1246,46 @@ def test_contained_refuses_symlinked_asset_bases(
 
 
 def _team_planner(repo: Path, text: str = "TEAM PLANNER\n") -> None:
-    override = repo / ".whygraph-overrides" / "claude-code" / "agents" / "planner.md"
+    override = (
+        repo / ".whygraph-overrides" / "claude-code" / "skills" / "wg-why" / "SKILL.md"
+    )
     override.parent.mkdir(parents=True, exist_ok=True)
     override.write_text(text)
 
 
 def test_outcomes_carry_the_override_and_the_switched_off_reasons(
-    repo: Path,
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A copy of the bundled tree with two more files, so one switched-off
+    # file can be unedited and one edited (the shipped tree has two skills).
+    upstream = tmp_path / "bundled"
+    shutil.copytree(Path(str(assets.packaged_assets_for(_target("claude")))), upstream)
+    (upstream / "agents").mkdir()
+    (upstream / "agents" / "gone.md").write_text("GONE\n")
+    (upstream / "agents" / "held.md").write_text("HELD\n")
+    monkeypatch.setattr(assets, "packaged_assets_for", lambda target: upstream)
     _init(repo)
     _team_planner(repo)
     disabled = repo / ".whygraph-overrides" / "disabled"
-    disabled.write_text(
-        "claude-code/skills/whygraph-plan/sources/best-practices.md\n"
-        "claude-code/agents/whygraph-reviewer.md\n"
-    )
-    edited = repo / ".claude" / "agents" / "whygraph-reviewer.md"
+    disabled.write_text("claude-code/agents/gone.md\nclaude-code/agents/held.md\n")
+    edited = repo / ".claude" / "agents" / "held.md"
     edited.write_text(edited.read_text() + "\nmine\n")
 
     result = _init(repo)
 
     by = {f.file: f for f in result.asset_files}
-    planner = by[".claude/agents/planner.md"]
+    planner = by[".claude/skills/wg-why/SKILL.md"]
     assert planner.override == "replace" and planner.upstream_diff is None
-    gone = by[".claude/skills/whygraph-plan/sources/best-practices.md"]
+    gone = by[".claude/agents/gone.md"]
     assert gone.status == "delete"
     assert gone.reason == "switched off in .whygraph-overrides/disabled"
-    held = by[".claude/agents/whygraph-reviewer.md"]
+    held = by[".claude/agents/held.md"]
     assert held.status == "needs_confirmation"
     assert held.reason == (
         "switched off in .whygraph-overrides/disabled, "
         "and edited since it was installed"
     )
-    assert by[".claude/agents/researcher.md"].override is None
+    assert by[".claude/skills/wg-note/SKILL.md"].override is None
 
 
 def test_a_behind_override_gets_the_upstream_reasons(
@@ -1289,12 +1298,14 @@ def test_a_behind_override_gets_the_upstream_reasons(
     # src/ races parallel tests that read it and restarts a dev portal.
     upstream = tmp_path / "bundled"
     shutil.copytree(Path(str(assets.packaged_assets_for(_target("claude")))), upstream)
-    planner_src = upstream / "agents" / "planner.md"
+    planner_src = upstream / "skills" / "wg-why" / "SKILL.md"
     planner_src.write_text(planner_src.read_text() + "\nNEW UPSTREAM LINE\n")
     monkeypatch.setattr(assets, "packaged_assets_for", lambda target: upstream)
     result = _init(repo, dry_run=True)
 
-    row = next(f for f in result.asset_files if f.file == ".claude/agents/planner.md")
+    row = next(
+        f for f in result.asset_files if f.file == ".claude/skills/wg-why/SKILL.md"
+    )
     assert row.override == "replace"
     assert row.upstream_diff and "NEW UPSTREAM LINE" in row.upstream_diff
     assert row.reason == "WhyGraph changed this file since your override was written"

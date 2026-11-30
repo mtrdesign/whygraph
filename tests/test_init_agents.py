@@ -136,13 +136,13 @@ def test_claude_writes_mcp_json_and_installs_assets(tmp_path: Path) -> None:
     }
     assert result.configured_agents == ("claude",)
     # Bundled assets land in .claude/.
-    assert (tmp_path / ".claude" / "agents" / "planner.md").is_file()
-    assert (tmp_path / ".claude" / "skills" / "rationale" / "SKILL.md").is_file()
-    assert (tmp_path / ".claude" / "skills" / "pre-edit" / "SKILL.md").is_file()
+    assert (tmp_path / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert (tmp_path / ".claude" / "skills" / "wg-note" / "SKILL.md").is_file()
+    assert not (tmp_path / ".claude" / "agents").exists()
     # CodeGraph guidance is merged into .claude/CLAUDE.md (forcing block).
     claude_md = (tmp_path / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
     assert "<!-- BEGIN whygraph -->" in claude_md
-    assert "## CodeGraph" in claude_md
+    assert "## WhyGraph and CodeGraph" in claude_md
     assert result.assets["claude"].written
 
 
@@ -169,19 +169,19 @@ def test_other_agents_write_no_claude_settings(tmp_path: Path, agent: str) -> No
 
 
 def test_claude_force_overwrites_existing(tmp_path: Path) -> None:
-    (tmp_path / ".claude" / "agents").mkdir(parents=True)
-    (tmp_path / ".claude" / "agents" / "planner.md").write_text("USER EDIT")
+    (tmp_path / ".claude" / "skills" / "wg-why").mkdir(parents=True)
+    (tmp_path / ".claude" / "skills" / "wg-why" / "SKILL.md").write_text("USER EDIT")
     _init(tmp_path, "claude", force=True)
-    text = (tmp_path / ".claude" / "agents" / "planner.md").read_text()
+    text = (tmp_path / ".claude" / "skills" / "wg-why" / "SKILL.md").read_text()
     assert text != "USER EDIT"
 
 
 def test_claude_default_skips_existing(tmp_path: Path) -> None:
     """Without ``force``, an existing .claude file is left alone."""
-    (tmp_path / ".claude" / "agents").mkdir(parents=True)
-    (tmp_path / ".claude" / "agents" / "planner.md").write_text("USER EDIT")
+    (tmp_path / ".claude" / "skills" / "wg-why").mkdir(parents=True)
+    (tmp_path / ".claude" / "skills" / "wg-why" / "SKILL.md").write_text("USER EDIT")
     _init(tmp_path, "claude")
-    text = (tmp_path / ".claude" / "agents" / "planner.md").read_text()
+    text = (tmp_path / ".claude" / "skills" / "wg-why" / "SKILL.md").read_text()
     assert text == "USER EDIT"
 
 
@@ -208,7 +208,9 @@ def test_claude_merges_existing_claude_md(tmp_path: Path) -> None:
     _seed_rules(tmp_path / ".claude" / "CLAUDE.md")
     _init(tmp_path, "claude")
     _assert_merged(tmp_path / ".claude" / "CLAUDE.md")
-    assert "## CodeGraph" in (tmp_path / ".claude" / "CLAUDE.md").read_text()
+    assert (
+        "## WhyGraph and CodeGraph" in (tmp_path / ".claude" / "CLAUDE.md").read_text()
+    )
 
 
 def test_cursor_writes_mcp_json_and_installs_rules(tmp_path: Path) -> None:
@@ -219,17 +221,12 @@ def test_cursor_writes_mcp_json_and_installs_rules(tmp_path: Path) -> None:
     _init(tmp_path, "cursor")
     data = json.loads((tmp_path / ".cursor" / "mcp.json").read_text())
     assert data["mcpServers"]["whygraph"] == {"url": "http://127.0.0.1:8765/mcp/demo"}
-    # Bundled MDC rules land in .cursor/rules/.
-    assert (tmp_path / ".cursor" / "rules" / "whygraph-pre-edit.mdc").is_file()
-    assert (tmp_path / ".cursor" / "rules" / "whygraph-ask-why.mdc").is_file()
-    # The CodeGraph forcing rule lands and is always-applied.
-    codegraph_rule = (
-        tmp_path / ".cursor" / "rules" / "whygraph-codegraph.mdc"
-    ).read_text(encoding="utf-8")
-    assert "alwaysApply: true" in codegraph_rule
-    # Slash commands and subagents land in their respective subdirs.
-    assert (tmp_path / ".cursor" / "skills" / "whygraph-plan" / "SKILL.md").is_file()
-    assert (tmp_path / ".cursor" / "agents" / "planner.md").is_file()
+    # The always-on rule lands in .cursor/rules/, the skills in .cursor/skills/.
+    rule = (tmp_path / ".cursor" / "rules" / "whygraph.mdc").read_text(encoding="utf-8")
+    assert "alwaysApply: true" in rule
+    assert (tmp_path / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert (tmp_path / ".cursor" / "skills" / "wg-note" / "SKILL.md").is_file()
+    assert not (tmp_path / ".cursor" / "agents").exists()
     assert not (tmp_path / ".claude").exists()
 
 

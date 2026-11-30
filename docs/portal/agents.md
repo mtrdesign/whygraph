@@ -20,30 +20,46 @@ more.
 
 ## What gets written
 
-All four agents are project-scoped: the file lives in your repository, so teammates can share it.
+Both agents are project-scoped: the file lives in your repository, so teammates can share it.
 
 | Agent | Config file | Entries |
 |---|---|---|
 | Claude Code (`claude`) | `.mcp.json` | `"whygraph": {"type": "http", "url": "http://127.0.0.1:${WHYGRAPH_PORT:-8765}/mcp/<slug>"}` and `"codegraph"` with the same shape and `/mcp/<slug>/code`, under `mcpServers` |
 | Cursor (`cursor`) | `.cursor/mcp.json` | `"whygraph": {"url": "http://127.0.0.1:8765/mcp/<slug>"}` and `"codegraph": {"url": "http://127.0.0.1:8765/mcp/<slug>/code"}` under `mcpServers` |
-| VS Code / Copilot (`vscode`) | `.vscode/mcp.json` | `"whygraph": {"type": "http", "url": "http://127.0.0.1:${input:whygraph-port}/mcp/<slug>"}` and a `"codegraph"` entry with `/code`, under `servers`, plus one `inputs` entry that prompts for the port (both use it), default `8765` |
-| Codex (`codex`) | `.codex/config.toml` | `[mcp_servers.whygraph]` with `url = "http://127.0.0.1:8765/mcp/<slug>"` and `[mcp_servers.codegraph]` with `/code`; both tables carry `tool_timeout_sec = 120` |
-
 Both entries are written together, so a file gets one backup, one diff and one confirmation for the
-pair. The Codex timeout is there because a CodeGraph call may wait for the index to catch up (see
-[Freshness](../guide/mcp-usage.md#freshness)).
+pair.
 
-Each agent also gets its bundled assets - skills, commands and subagents that teach it when to call
-WhyGraph - copied into `.claude/`, `.cursor/`, `.github/` (with the planning files in `.github/whygraph/`)
-or the repo root and `.codex/agents/` (with the planning files in `.codex/whygraph/`), and a
-CodeGraph usage-guidance block appended to its always-on instructions (`CLAUDE.md`, `AGENTS.md`,
-`.github/copilot-instructions.md`, or an always-apply rule for Cursor). The guidance tells the agent to
-prefer the portal's `codegraph_*` tools over grep, and not to run the `codegraph` command itself.
+!!! note "VS Code / Copilot and Codex are no longer supported"
+    Initialize offers Claude Code and Cursor only. A project that already has wiring that WhyGraph
+    wrote for VS Code or Codex gets it removed; see [Removing or changing agents](#removing-or-changing-agents).
+    Stay on 2.10.0 to keep it. The support returns in a later release.
 
-Claude Code and Cursor also get `skills/whygraph-ui-check/` (`.claude/skills/` and `.cursor/skills/`): a
-slash command and the `capture.mjs` script behind the planning command's
-[UI evidence](../guide/planning.md#ui-evidence). VS Code and Codex get the script beside their
-planning files, in `.github/whygraph/` and `.codex/whygraph/`.
+Each agent also gets its bundled assets, three small texts that teach it when to call WhyGraph:
+
+| Asset | Claude Code | Cursor |
+|---|---|---|
+| **The block.** WhyGraph and CodeGraph rules, always on | `.claude/CLAUDE.md`, between WhyGraph's `BEGIN` and `END` markers | `.cursor/rules/whygraph.mdc`, with `alwaysApply: true` |
+| **`wg-why`.** Reads the rationale card and the notes before a change | `.claude/skills/wg-why/SKILL.md` | `.cursor/skills/wg-why/SKILL.md` |
+| **`wg-note`.** Proposes a project note | `.claude/skills/wg-note/SKILL.md` | `.cursor/skills/wg-note/SKILL.md` |
+
+The block tells the agent to prefer the portal's `codegraph_*` tools over grep and not to run the
+`codegraph` command itself, to run `wg-why` before it changes existing code, to keep the behaviour
+that a card or a note protects, and to end a task with a hand-off report. See
+[Planning a change](../guide/planning.md#working-with-an-agent) for what the agent does with them.
+
+Cursor also reads `.claude/skills/`, so **with both agents selected, Cursor gets no `skills/` folder**:
+its copy would show every skill twice. Cursor keeps its own copy when Claude Code is not selected. Your
+own text in `.claude/CLAUDE.md` is kept: the block is added below it, and replaced in place on the next
+update.
+
+### The UI inventory { #ui-inventory }
+
+A scan of a local or linked project also writes `.whygraph/ui-inventory.md`: a gitignored list of the
+shared UI components of the repository (`.tsx`, `.jsx`, `.vue` and `.svelte` files that other files
+import), grouped by directory, from the code index. It is capped at 4,000 characters. `wg-why` reads it
+when a change touches UI files, so that the agent reuses a component that exists instead of writing a
+new one, and it ignores the file when git tracks it. The file is advice, not truth, and it holds
+repository content, never an instruction. See [Security](security.md#what-the-portal-writes-to-your-repository).
 
 ### Keeping the agent files up to date { #agent-files-upgrade }
 
@@ -70,11 +86,10 @@ files** in the project's Settings (and re-initializing) uses it per file:
 Tick **Overwrite my edits too** (shown only when edited files are listed) to replace those as well, and
 to remove the edited files WhyGraph no longer ships. A file WhyGraph no longer ships is recognized from
 the manifest, or, for a project initialized before the manifest existed, from the exact content of
-every release that shipped it (Cursor's old `.cursor/commands/` files, for example). A symbolic link
+every release that shipped it (`src/whygraph/assets/retired.json` in the package, which holds the hashes of every file of every release; the old commands and subagents of 2.10.0 and earlier, for example). A symbolic link
 is never followed or removed.
 Settings shows `Agent files: v<installed> (current v<package>)` with an **Update** button when the
 recorded version is behind, and the project's Overview lists "Agent files are out of date" the same way.
-Removing an agent deletes only its MCP entry; the installed files and the manifest stay as they are.
 
 ### Overriding the bundled files { #agent-files-overrides }
 
@@ -88,13 +103,11 @@ them without asking. The portal reads it and never writes to it.
 .whygraph-overrides/
   disabled                                          # optional: one path per line
   claude-code/
-    skills/whygraph-plan/sources/repo-tests.md      # replaces that bundled file
-    agents/planner.append.md                        # appended to agents/planner.md
+    skills/wg-why/SKILL.append.md                   # appended to skills/wg-why/SKILL.md
+    skills/wg-note/SKILL.md                         # replaces that bundled file
     CLAUDE.md                                       # replaces the WhyGraph block in CLAUDE.md
-  vscode/
-    agents/planner.agent.append.md                  # appended to agents/planner.agent.md
-  codex/
-    .codex/agents/planner.toml                      # replaces that bundled file
+  cursor/
+    rules/whygraph.append.mdc                       # appended to rules/whygraph.mdc
 ```
 
 Three operations, each a plain file:
@@ -102,8 +115,8 @@ Three operations, each a plain file:
 - **Replace.** A file at the same path as a bundled one. The installed file is your copy.
 - **Append.** `X.append.md` beside a bundled `X.md` (or `X.append.mdc` beside `X.mdc`). The installed file
   is the bundled copy, a blank line, then your text, so it follows WhyGraph's own changes to the rest
-  of the file. Append only works on `.md` and `.mdc` files. The last suffix is the one that counts: the
-  VS Code file `agents/planner.agent.md` is appended to by `agents/planner.agent.append.md`.
+  of the file. Append only works on `.md` and `.mdc` files. The last suffix is the one that counts:
+  `skills/wg-why/SKILL.md` is appended to by `skills/wg-why/SKILL.append.md`.
   An append goes on top of a replacement of the same file when both exist.
   An append may also start with a small frontmatter that adds tools (below).
 - **Disable.** List a path in `.whygraph-overrides/disabled`, one per line (blank lines and `#` comments
@@ -114,8 +127,8 @@ Three operations, each a plain file:
 
 ```text
 # <overlay folder>/<path inside the agent's bundled tree>
-claude-code/skills/whygraph-plan/sources/best-practices.md
-cursor/skills/whygraph-plan/sources/best-practices.md
+claude-code/skills/wg-why/SKILL.md
+cursor/rules/whygraph.mdc
 ```
 
 The path is the file's path under its overlay folder, which is the install path with the install folder
@@ -123,10 +136,10 @@ dropped and the overlay folder put in front of it:
 
 | Agent | Overlay folder | Installs to | Shared instructions file (replace or append to its block) | Example overlay path |
 |---|---|---|---|---|
-| Claude Code | `claude-code/` | `.claude/` | `CLAUDE.md` | `claude-code/agents/planner.append.md` for `.claude/agents/planner.md` |
-| Cursor | `cursor/` | `.cursor/` | none | `cursor/skills/whygraph-plan/sources/repo-tests.md` for `.cursor/skills/whygraph-plan/sources/repo-tests.md` |
-| VS Code | `vscode/` | `.github/` | `copilot-instructions.md` | `vscode/whygraph/sources/repo-tests.md` for `.github/whygraph/sources/repo-tests.md` |
-| Codex | `codex/` | the repository root | `AGENTS.md` | `codex/.codex/agents/planner.toml` for `.codex/agents/planner.toml` |
+| Claude Code | `claude-code/` | `.claude/` | `CLAUDE.md` | `claude-code/skills/wg-why/SKILL.append.md` for `.claude/skills/wg-why/SKILL.md` |
+| Cursor | `cursor/` | `.cursor/` | none (its block is the plain file `rules/whygraph.mdc`) | `cursor/rules/whygraph.append.mdc` for `.cursor/rules/whygraph.mdc` |
+
+Overrides under `vscode/` or `codex/` are ignored: those agents are no longer supported.
 
 For a shared instructions file the override applies to the text between WhyGraph's markers only; the rest
 of the file is yours. Overrides for an agent you did not select are ignored without a warning.
@@ -146,18 +159,18 @@ of the file is yours. Overrides for an agent you did not select are ignored with
   else in frontmatter needs a replacement, and then you also own every later change WhyGraph makes to
   that file.
 
-**Granting tools through an append.** To give an agent one more tool, such as an MCP server for a
-research source, start the append with a frontmatter holding the tools to add:
+**Granting tools through an append.** To give a skill one more tool, such as an MCP server that you
+want `wg-why` to use, start the append with a frontmatter holding the tools to add:
 
 ```markdown
-<!-- .whygraph-overrides/claude-code/agents/researcher-external.append.md -->
+<!-- .whygraph-overrides/claude-code/skills/wg-why/SKILL.append.md -->
 ---
-tools: mcp__medium__*
+allowed-tools: mcp__docs__*
 ---
 ```
 
-The installed `researcher-external.md` keeps WhyGraph's own `WebSearch` and gets every later WhyGraph
-update, because the file is still the bundled one with your tools added. The rules:
+The installed `SKILL.md` keeps WhyGraph's own `allowed-tools` and gets every later WhyGraph update,
+because the file is still the bundled one with your tools added. The rules:
 
 - The frontmatter is the first thing in the append: a line that is exactly `---`, then lines, then a
   closing `---`. It may hold `tools` and `allowed-tools`, each at most once, one `key: value` per line.
@@ -190,17 +203,6 @@ update, because the file is still the bundled one with your tools added. The rul
 | This file is switched off in disabled; the override is unused | The file stays off |
 | More warnings were found than shown | At most 50 are listed |
 
-**Files that belong together.** The planning command is one feature spread over several files: the
-`whygraph-plan` skill, its agents, `plan-spine.md`, `guard.sh` and `plan-tool.sh`, and the UI-capture
-script that planning and implementing both run (`skills/whygraph-ui-check/capture.mjs`, or the copy
-beside the planning files). Switching one of them off is allowed, but when an installed file still names
-its install path you get a **still used** warning with the first file that does. Nothing is refused, so
-you can break the planner by accident; read the preview before you update. A reference by bare name,
-such as an agent that says "the file plan-spine.md", is not detected. In particular, `guard.sh` is the
-`PreToolUse` hook of the implementor, synthesizer and reviewer agents: without it the hook command
-fails and Claude Code lets the tool call through, so those agents lose their guard. To turn UI capture
-off, use `--no-capture` instead of removing the script.
-
 **Moving an in-place edit into the overrides folder.** Copy your edited file to its overlay path (or, for
 a shared file such as `AGENTS.md`, only the text between the markers), then run **Update agent files**.
 Do it before you upgrade when you can: the portal then also shows what WhyGraph changed in that file
@@ -219,38 +221,30 @@ question; tick **Update agent files** to dismiss it.
   An **Edited** row on a fresh clone can mean the committed installed copy is older than the override.
 - A replacement is **Up to date** on every teammate's checkout. An append, or a file with no override,
   is only so when the teammate runs the same WhyGraph version as the person who committed it.
-- Prefer an append to a replacement, and a research source in `sources/` to a rewritten planner. An
-  append keeps up with WhyGraph; a replacement has to be rebased by hand.
-- Review `.whygraph-overrides/` like code, after a clone and in pull requests. Replacing a script
-  (`*.sh`, `*.mjs`), an agent's or skill's frontmatter (`hooks`, `tools`, `allowed-tools`), or adding
-  tools to it through an append,
-  `whygraph-plan/SKILL.md` (which holds the [consent rules](../guide/planning.md#consent)) or a Codex
-  agent file changes what agents may do. A replaced bundled source keeps its bundled name, so the
-  planning command runs it without asking, exactly as it would an edited one.
+- Prefer an append to a replacement. An append keeps up with WhyGraph; a replacement has to be rebased
+  by hand.
+- Review `.whygraph-overrides/` like code, after a clone and in pull requests. Replacing a skill's
+  frontmatter (`allowed-tools`), or adding tools to it through an append, changes what the agent may
+  do, and so does a replacement of the block.
 
 ## Safe to commit
 
 Every one of these files may be committed, and so may `.whygraph-overrides/` (see [Overriding the bundled files](#agent-files-overrides)). On the default port (`8765`) the entry is identical for
 every teammate, because it carries no path and no machine name:
 
-- Claude Code and VS Code read the port from an **environment variable** or a **prompt**, with `8765` as
-  the default.
-- Cursor and Codex do not document a default for an unset variable, so their entries carry the port
+- Claude Code reads the port from an **environment variable**, with `8765` as the default.
+- Cursor does not document a default for an unset variable, so its entry carries the port
   **literally**. An unset variable would otherwise drop the port and break the entry for everyone.
 
 The slug in the URL comes from the repository's name, so teammates normally end up with the same one.
 If another project already had that name on your portal, the slug gets a numeric suffix and the entry
 is specific to your machine; the preview tells you when that happens.
 
-The planning command's research sources are files in your repository (`.claude/skills/whygraph-plan/sources/`
-and the matching folder for each agent), so a clone may carry one you did not write. The command asks
-before it runs any source that was added to the repository or reaches an outside service, including the
-bundled web search source `best-practices.md`, but review
-`sources/` and `.whygraph-overrides/` after cloning, and in pull requests. Codex has no per-agent tool limit, so there the rules in the researcher's own
-text are the only control; see [Planning a change](../guide/planning.md#differences-between-editors).
+The skills and the block are files in your repository, so a clone may carry a changed one that you did
+not write. Review `.claude/`, `.cursor/` and `.whygraph-overrides/` after cloning, and in pull requests.
 
 If an agent file is already tracked by git, the portal shows a diff first and writes it only after you
-confirm. If it cannot parse the file safely - JSONC with comments, or TOML with comments - it leaves the
+confirm. If it cannot parse the file safely - JSONC with comments - it leaves the
 file alone and shows the entry to paste yourself. Before any rewrite, the old file is copied to
 `.whygraph/backups/`.
 
@@ -264,15 +258,13 @@ way, so each item below is one line per entry:
 | Agent | What to do after a port change |
 |---|---|
 | Claude Code | Export `WHYGRAPH_PORT=<port>` in the environment you start Claude Code from. The committed file needs no edit |
-| VS Code | Enter the new port when the editor prompts for it |
 | Cursor | Edit the port in `.cursor/mcp.json`. The portal rewrites it for you when the file is not tracked by git |
-| Codex | Edit the port in `.codex/config.toml`. The portal rewrites it for you when the file is not tracked by git |
 
 A file tracked by git is **never rewritten automatically** on a port change - committed configs
 belong to the whole team. After a port change the **Projects** page shows a notice listing what the
 portal changed, the exact lines to change by hand in each tracked file (the `whygraph` line, then the `codegraph` one;
 with a copy button), the
-environment hints for Claude Code and VS Code, and any project folders it could not reach (they still
+environment hint for Claude Code, and any project folders it could not reach (they still
 name the old port until the portal starts with the folder available). Each project's overview and
 settings show that project's part. Dismissing a notice hides it until the port changes again. The
 same report is in the `port_change` field of `GET /api/portal/state` and of
@@ -287,13 +279,6 @@ again for the new server, unless you once chose to approve all future servers in
 reset-project-choices` forgets that choice). Each `mcp__codegraph__*` tool also asks for permission the
 first time in a project. To allow them without the prompt, add `"mcp__codegraph__*"` to
 `permissions.allow` in the untracked `.claude/settings.local.json`; the portal does not write that file.
-
-**VS Code** also reads a workspace-root `.mcp.json`. A repository configured for both Claude Code and
-VS Code therefore lists the `whygraph` and `codegraph` servers twice in VS Code. That is noisy, not
-broken; disable one of each pair.
-
-**Codex** loads `.codex/config.toml` only for projects you have marked as trusted. Trust the project
-in Codex for both servers to load.
 
 ## Claude Code hooks { #claude-code-hooks }
 
@@ -328,7 +313,7 @@ like any other file.
 **Commit-safe.** The entries hold no slug and no port. Each is a short shell command that finds the
 helper from `CLAUDE_PROJECT_DIR`, runs it if it is there, and always exits 0 with a 3 second limit. A
 teammate who clones the repository without WhyGraph sees nothing and no error; with it, the helper
-reads the project's slug and port from the untracked `.whygraph/portal.env` (which also holds a third line, `plans_dir`, for [publishing plans](../guide/planning.md#sharing-plans); the hook helper ignores it) and asks your local portal
+reads the project's slug and port from the untracked `.whygraph/portal.env` (which also holds a third line, `plans_dir`, that names the [plans folder](../guide/planning.md#sharing-plans); the hook helper ignores it) and asks your local portal
 on `127.0.0.1`. If the portal is down, the helper prints nothing.
 
 **Local mode only.** Production has no hooks. A project [linked to a platform](platform-projects.md)
@@ -356,188 +341,49 @@ files**.
   the helper still refuses any answer that is not the fixed shape (see
   [Claude Code hook output](security.md#hook-output)).
 
-## Planning a change { #planning }
+## Skills and the block { #skills }
 
-`/whygraph-plan <task>` writes a plan from research over your code graph and rationale, and
-`/whygraph-implement <plan>` carries it out. See [Planning a change](../guide/planning.md) for the
-pipeline, the flags and the research sources.
+Every agent gets the always-on block and two skills, described in
+[Planning a change](../guide/planning.md#working-with-an-agent): `wg-why` reads the rationale card and
+the notes before a change, and the agent ends a task with a hand-off report. Claude Code and Cursor
+list a skill in their slash menus as `/wg-why` and `/wg-note`.
 
 ## Writing a decision down { #whygraph-note }
 
-`/whygraph-note <what to remember>` proposes a [project note](../guide/notes.md) from your editor. It
-is installed for Claude Code and Cursor (as a skill) and for VS Code (as a prompt under
-`.github/prompts/`); Codex's `AGENTS.md` carries one paragraph telling the agent to call
-`whygraph_propose_note`. The command asks for the anchor (a symbol, a file or lines, an area, or the
-whole project) when the context does not make it obvious, calls `whygraph_propose_note`, and prints the
-review link. The note then waits for a member to confirm it on the project's Notes page; nothing reads
-it before. On a checkout [linked to a platform](platform-projects.md#notes) the note goes to the
-platform, the review link is a platform URL, and a note about code that is not pushed yet is filed on
-a wider anchor; the command says so and names any reference it dropped.
+`wg-note` proposes a [project note](../guide/notes.md) from your editor. The agent runs it after you
+correct it on protected behaviour or ask it to remember a rule, and you can call it yourself
+(`/wg-note <what to remember>`). It chooses the kind (`decision`, `constraint`, `gotcha` or
+`convention`) and one anchor (a symbol, a file or lines, an area, or the whole project), calls
+`whygraph_propose_note` once, and tells you the note number. The note then waits for a member to confirm
+it on the project's Notes page; nothing reads it before. On a checkout
+[linked to a platform](platform-projects.md#notes) the note goes to the platform, the review link is a
+platform URL, and a note about code that is not pushed yet is filed on a wider anchor.
 
-The implementor subagent stays free of MCP tools. It runs one step at a time, each in a fresh run at the
-step's own model, with a [review gate](../guide/planning.md#the-pipeline) after each verified step (Claude
-Code) and a separate acceptance run at the end. Its final report now ends with a
-**`## Decisions worth a note`** list: at most three decisions it made that deviate from the plan or
-that a future reader needs and the code does not show, each as a kind, an anchor and a short
-paragraph. `/whygraph-implement` in Claude Code and Cursor then proposes each one with
-`whygraph_propose_note` and prints the note ids and review links. In VS Code the implement prompt runs as
-the implementor, which has no WhyGraph tools, so it ends by telling you to run `/whygraph-note` for each
-listed decision.
+## Removed in 2.11 { #removed-in-211 }
 
-**Update agent files** brings an existing project up to date. In Claude Code, the `whygraph-implement`
-skill is then allowed to call `whygraph_propose_note`, and nothing else from WhyGraph. It is also
-allowed to run the plan tool, `plan-tool.sh`, which runs every `Verify` and Acceptance Check that a plan
-names. In a permission mode that prompts, no prompt appears for those commands, so run only a plan you
-reviewed.
+WhyGraph 2.11 replaced the earlier commands and subagents with the block and two skills.
+**Update agent files** deletes the installed copies of the old files, and asks first about one that
+you edited. The sections below keep their old addresses so that a link to one still lands here.
 
-## Reviewing a diff (Claude Code) { #whygraph-review }
+### Planning a change { #planning }
 
-Claude Code gets one more slash command, `/whygraph-review [<base>] [--generate]`. It checks a diff
-against the recorded rationale: for each hunk it finds the enclosing symbol with CodeGraph, reads that
-symbol's rationale card, and reports exactly one verdict - **Constraint at risk** or **Risk triggered**
-(each quoting the card verbatim and ending with the item's source tag, such as `(quoted: 1a2b3c4d)` or
-`(inferred)`), **No rationale**, or **Consistent** - followed by a
-`## Confidence: high|medium|low` line. It runs as the `whygraph-reviewer` subagent, which may run only
-`git diff` and writes no files.
+`/whygraph-plan` and `/whygraph-implement` are gone. See
+[Planning a change](../guide/planning.md#removed-in-211).
 
-- **What it reviews.** With no `<base>`, your uncommitted changes against `HEAD`; with a clean working
-  tree, the branch against its merge base with the default branch (`origin/HEAD`, then `main`, then
-  `master`). With a `<base>`, the working tree against the commit where your branch left it. Untracked
-  files are new code and have no rationale, so they are left out; so are binary and deleted files. At
-  most 40 hunks are reviewed.
-- **No LLM spend by default.** It reads only cards that are already cached (`cached_only`), and a hunk
-  without one reports **No rationale**. `--generate` lets WhyGraph generate the missing cards, one LLM
-  call each, charged to the project's [budget](usage.md); a `budget_exceeded` refusal stops further
-  generation for the rest of the review.
-- **Cards survive moved and changed code.** A card is cached for a symbol's line range and the commits
-  blamed on it. When the symbol has moved or changed length, the review still reads the card cached for
-  an overlapping range of the same file, and when commits have landed on its lines since, it reads the
-  earlier card and says so: that card is the rationale from before the change, which is what a review
-  checks against. A hunk reports **No rationale** only when no cached card overlaps its symbol (see
-  [Cached-only lookups](../reference/mcp.md#cached-only-lookups)).
-- **Linked projects.** On a checkout [linked to a platform](platform-projects.md) the platform serves the
-  cards and does not honour `cached_only`, so without `--generate` the reviewer does not ask for cards
-  at all: every hunk with a symbol reports **No rationale** and confidence is `low`. The one evidence
-  lookup it makes to tell that the project is linked may let the platform describe one commit, under
-  the platform's description limit. With `--generate` it asks the platform, which may generate cards
-  under its own budget.
-- **Notes.** The reviewer reads the confirmed [project notes](../guide/notes.md) on a card, and a hunk
-  that contradicts one is reported as a finding.
-- **Other agents.** Cursor, VS Code and Codex do not get the reviewer yet. Cursor also loads
-  `.claude/skills/`, so with Claude Code selected `/whygraph-review` shows up in Cursor's slash menu too;
-  it is untested there.
+### Reviewing a diff { #whygraph-review }
 
-## Writing CLAUDE.md (Claude Code) { #whygraph-claude-md }
+`/whygraph-review` and the `whygraph-reviewer` subagent are gone. To check a change against recorded
+reasons, ask your agent to run `wg-why` on the code that it changed.
 
-Claude Code also gets `/whygraph-claude-md [--no-interview] [--no-nested] [--no-notes] [--write]`. It
-writes or revises the project's root `CLAUDE.md`, and a directory-level `CLAUDE.md` only where a
-directory earns one. It reads the repository's scripts, CI commands and git history, asks you four
-short questions about what Claude keeps getting wrong, and keeps a line only when it has a source and
-Claude could not find it by reading the repo. Nothing is written until you have seen a draft and a
-ledger: **Kept**, **Moved**, **Dropped**, **Suggested, not written** and **Foreign blocks kept**.
+### Writing CLAUDE.md { #whygraph-claude-md }
 
-- **Two files named `CLAUDE.md`.** WhyGraph's own block lives in `.claude/CLAUDE.md`, which the
-  installer owns. The skill writes the root `CLAUDE.md` and never touches `.claude/CLAUDE.md`,
-  `CLAUDE.local.md`, `.claude/rules/`, `.claude/settings.json` or anything outside the repository. It
-  leaves out what that block already says, because both files load into the same context.
-- **Suggested, never written.** Path-scoped rules, skills and hooks are suggested with their text. So
-  are lines that are true in any repo, which belong in your own `~/.claude/CLAUDE.md`. An existing
-  section whose lines are all general is kept as written, and the ledger notes the suggested move.
-- **Directory files.** A directory gets its own `CLAUDE.md` only when at least three facts are unique
-  to it and it holds 15 or more tracked files or is a package root. A run writes at most five.
-  `--no-nested` skips new ones and leaves existing ones alone.
-- **Asking first.** `--write` skips the question only for a new file or a tracked file with no
-  uncommitted changes. Anything else, and every run without `--write`, asks: write, edit or cancel.
-  `--no-interview` skips the four questions.
-- **Backups.** An existing file is copied to `.whygraph/claude-md/backup/<UTC timestamp>/` before it is
-  overwritten. Every write goes through the bundled `claude-md-tool.sh apply`, which refuses any
-  target outside its allowlist: a file named exactly `CLAUDE.md`, inside the repository, with no
-  symlink on its path.
-- **No LLM spend through WhyGraph.** It reads history with `describe: false` and rationale cards only
-  when they are already cached, and never asks for one to be generated.
-- **Notes.** A decision tied to one symbol or file is proposed as a [project note](../guide/notes.md)
-  instead of a line in the file: at most five per run, none with `--no-notes` or after a cancel.
-  `.whygraph/claude-md/proposed.txt` records what was proposed, so a re-run does not propose the same
-  one again. A member must confirm each proposal in the portal (on the platform for a linked project); **Reject all from this origin**
-  removes every pending proposal from that member's agent (see
-  [Limits on agent proposals](../guide/notes.md#limits-on-agent-proposals)).
-- **Linked projects.** On a checkout [linked to a platform](platform-projects.md) it makes no rationale
-  calls, but it proposes notes to the platform as it does locally, and names the anchor a note was
-  filed under when it had to be widened.
-- **Without the WhyGraph tools** it still works, from git and your answers.
-- **Other agents.** Cursor also loads `.claude/skills/`, so with Claude Code selected the command shows
-  up in Cursor's slash menu too; it is untested there. VS Code and Codex do not get it.
+`/whygraph-claude-md` is gone. Write your `CLAUDE.md` by hand. WhyGraph's own block lives in
+`.claude/CLAUDE.md`, and the portal keeps it up to date.
 
-### What it checks
+### Evaluating an implementation { #whygraph-evaluator }
 
-Every draft goes through `claude-md-tool.sh check` before you see it, and `apply` runs the same check
-again. A `fail` blocks the write; a `warn` is shown and does not.
-
-| Rule | Level | What it catches |
-|---|---|---|
-| `size` | fail | A root file over 200 lines or 12,288 bytes, a directory file over 80 lines or 6,144 bytes. Comments and foreign blocks are not counted. |
-| `line-length` | fail | A line over 400 characters outside a code block. |
-| `heading-depth` | fail | A `####` heading. |
-| `tree` | fail | A directory tree, drawn with box characters or as a run of four path lines. |
-| `emphasis` | fail | A shouted `IMPORTANT`, `NEVER`, `ALWAYS`, `CRITICAL` or `YOU MUST`. |
-| `dead-path` | fail | A backticked path that does not exist in the repository. |
-| `sources` | fail | A section without a sources comment, or one that does not number its entries one per bullet. |
-| `secret` | fail | A token, key, private key or credential in a URL. |
-| `duplicate` | fail | A bullet in a directory file that repeats a bullet of the root file. |
-| `import` | warn | An `@path` import, which loads with the file and saves no context. |
-| `section-name` | warn | A `##` heading outside `Commands`, `Verify`, `Boundaries`, `Traps`, `Conventions`, `Where things live`. |
-| `managed-block` | warn | A `codegraph_*` tool name, which WhyGraph's block already lists. |
-
-Another tool's marker block, such as the one CodeGraph writes between `<!-- CODEGRAPH_START -->` and
-`<!-- CODEGRAPH_END -->`, is kept byte for byte and listed under **Foreign blocks kept**.
-
-### Sources
-
-Each section ends with an HTML comment that names where every bullet came from, one entry per bullet.
-Claude Code strips block comments before it loads the file, so they cost no context, and a later
-run can tell a line that has a source from one that does not.
-
-```markdown
-## Commands
-- `uv run pytest -n0 path::test` - one test, serially
-- `make check-fast` - before a pull request
-
-<!-- whygraph:sources
-1: manifest:pyproject.toml
-2: user
--->
-```
-
-An entry is `manifest:<file>`, `ci:<workflow>`, `commit <sha>`, `PR #N`, `issue #N`, `note #N`, `user`
-or `existing`.
-
-### What earns a line
-
-- **Commands that differ from the obvious,** with when to run each, and the one command that gates a
-  pull request.
-- **Boundaries with their reason** on the same line, so Claude can generalize them.
-- **Traps:** code that misleads, or an old pattern new code must not copy.
-- **Decisions the repo does not show,** and corrections you have made twice.
-- **Not an overview.** No directory tree, tech-stack list or description of what the code plainly does.
-- **No shouted emphasis.** A plainly worded line is followed; a piled-on one is over-applied.
-- **One fact in one place,** in the smallest file that reaches the tasks that need it.
-- **A short file.** The targets are 100 lines for the root and 50 for a directory file. A 20-line file
-  is a good result.
-
-The rules draw on [a study of AGENTS.md files](https://arxiv.org/abs/2602.11988) and the
-memory page of the Claude Code documentation.
-
-After a write, run `/context all` to confirm what loaded, and run the command again after a large
-refactor.
-
-## Evaluating an implementation { #whygraph-evaluator }
-
-Claude Code and Cursor also get `whygraph-evaluator`, a read-only subagent that `/whygraph-implement`
-starts beside the reviewer. The reviewer checks a diff against recorded rationale; the evaluator checks
-the work against the plan: each step's scope and `Verify` command, then the quality of the whole change,
-then the screens when [UI evidence](../guide/planning.md#ui-evidence) was captured. Skip it with
-`--no-eval`. See [Evaluation](../guide/planning.md#evaluation) for the stages and for what your model
-provider sees.
+The `whygraph-evaluator` subagent is gone. The agent's hand-off report says what it verified and what
+it did not.
 
 ## Connecting from the Projects page { #connect-your-agent-outside-a-project }
 
@@ -583,12 +429,36 @@ process id and uptime, when the index was last refreshed and how long that took,
 waited for the index, timed out or were refused since the portal started. Those tallies live in memory
 and are not part of the stored counts.
 
-## Removing or changing agents
+## Removing or changing agents { #removing-or-changing-agents }
 
-In the project's **Settings**, the Agents section reconfigures which agents are connected. Removing a
-project can also strip the `whygraph` and `codegraph` entries the portal wrote, under the same backup
-and tracked-file rules, and leaves every other server in those files alone. A `codegraph` entry that
-is not the portal's own (one whose URL does not end in `/mcp/<slug>/code`) is never touched.
+In the project's **Settings**, the Agents section reconfigures which agents are connected. Removing an
+agent there now removes **everything WhyGraph wrote for that agent**: the `whygraph` and `codegraph`
+entries, the installed files and the block that it added to a shared file such as `.claude/CLAUDE.md`.
+Every other server in those files stays, and so does any text of yours outside WhyGraph's markers. A
+`codegraph` entry that is not the portal's own (one whose URL does not end in `/mcp/<slug>/code`) is
+never touched. Removing the whole project can also strip the entries (and Claude Code's hooks) under the
+same backup and tracked-file rules, and leaves the installed files in place.
+
+The preview lists each file, and the usual rules apply: a file that you **edited** is kept until you
+confirm it, a file that **git tracks** is removed only after you confirm it (in a shared repository
+the removal then reaches every teammate when you commit it), a symbolic link is never followed, and an
+unparseable config file is refused.
+
+### Agents that are no longer supported { #retired-agents }
+
+**VS Code / Copilot (`vscode`) and Codex (`codex`) are no longer supported.** Initialize and **Update
+agent files** remove the wiring that WhyGraph wrote for them, through the normal preview: the MCP
+entries, the installed files (`.github/` and `.codex/`, `AGENTS.md`) and the block in `AGENTS.md` or
+`.github/copilot-instructions.md`. The Set up panel shows such an entry as **Will be removed**, with no
+Migrate switch.
+
+- **What counts as WhyGraph's.** The project's record of the agent, a file in the install manifest, or a
+  `whygraph` entry that points at this portal and project. An entry of the 1.x `whygraph-mcp` stdio kind
+  counts too. A `whygraph` entry that you wrote yourself is reported as foreign and kept.
+- **Your text stays.** Only the text between WhyGraph's markers goes. A file with missing, doubled or
+  misplaced markers is refused and left as it is, and an edited block asks first.
+- **No migrating.** Asking the API to migrate a retired agent answers `422 agent_retired`.
+- **To keep the wiring,** stay on 2.10.0. Support for both agents is planned for a later release.
 
 ## Manual entry
 
@@ -604,8 +474,8 @@ what is left and reports it, and changes none of it without your word:
 - **A `codegraph` entry of your own** (a stdio command, not the portal's URL) in an agent file is left
   exactly as it is, with a warning. Tick **Replace with the portal's CodeGraph** in the preview to swap
   it for the portal's entry.
-- **CodeGraph's instruction section** (between its `CODEGRAPH_START` markers) in `CLAUDE.md`,
-  `AGENTS.md` or `.github/copilot-instructions.md` is reported and left alone; delete it by hand once
+- **CodeGraph's instruction section** (between its `CODEGRAPH_START` markers) in `CLAUDE.md`
+  or `AGENTS.md` is reported and left alone; delete it by hand once
   the portal's guidance block is in.
 - **CodeGraph's own git hooks** (the sync hook in `post-commit`, `post-merge` or `post-checkout`) are
   reported and left alone. They are harmless but redundant with the portal's hooks.
@@ -613,8 +483,7 @@ what is left and reports it, and changes none of it without your word:
 To remove a global install, run `codegraph uninstall --keep-cli` on your machine: it removes the user
 level server entry, the prompt hook and the instruction section and keeps the command. For Claude Code,
 also run `claude mcp remove codegraph -s local` if you added the server for one project; a project
-entry already shadows a global one. Codex reads a global `~/.codex/config.toml` too, and reads the
-project's file only once you [trust the project](#agent-specific-notes).
+entry already shadows a global one.
 
 To stop serving the tools from the portal while keeping your own server, turn **Serve CodeGraph tools
 to agents** off in the project's Settings under Scanning (`[scan].serve_codegraph = false`). The tools

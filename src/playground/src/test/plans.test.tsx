@@ -303,7 +303,7 @@ describe("PlansPage", () => {
     fake.plans = [];
     mount("/p/alpha/plans");
     expect(await screen.findByText("No plans yet")).toBeInTheDocument();
-    expect(screen.getByText(/No plans in docs\/plans yet\. Publish one with/)).toBeInTheDocument();
+    expect(screen.getByText(/No plans in docs\/plans yet\. Commit a plan there/)).toBeInTheDocument();
   });
 
   it("empty under a filter says no matches", async () => {

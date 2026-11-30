@@ -215,7 +215,7 @@ switching `[rationale].provider` or `model` regenerates rather than returning th
 | `force_refresh` | bool (default `false`) | Skip the cache and generate a new card (still stored; the same permission and budget checks apply). |
 | `intent` | `explain`, `edit`, `refactor`, `delete`, `review` or `plan` (optional) | The task the card is for. Under the project's `auto` depth it picks the level (see [Depth and intent](#depth-and-intent)). |
 | `depth` | `low` or `medium` (optional) | A level instead of `auto`. Capped at the project's ceiling, never refused. Omit it unless the card's `deeper` says the next level adds what the task needs. |
-| `cached_only` | bool (default by `intent`) | Never generate: no generation, no description backfill, no LLM spend. It defaults to `true` for `intent="review"` and `false` otherwise. Use it to read what is already known. It is looser than a normal lookup: it also returns a card whose lines changed since it was written, or the card of an overlapping range, and `{ "status": "not_cached", "target": {...} }` only when there is none (see [Cached-only lookups](#cached-only-lookups)). Has no effect with `force_refresh`, nor on a [linked](#linked-projects) project, whose card the platform serves. |
+| `cached_only` | bool (default by `intent`) | Never generate: no generation, no description backfill, no LLM spend. It defaults to `true` for `intent="review"` and `false` otherwise. Use it to read what is already known. It is looser than a normal lookup: it also returns a card whose lines changed since it was written, or the card of an overlapping range, and `{ "status": "not_cached", "target": {...} }` only when there is none (see [Cached-only lookups](#cached-only-lookups)). Has no effect with `force_refresh`. On a [linked](#linked-projects) project the portal passes it to the platform when the platform advertises the `rationale_depth` capability, and the platform serves the card; against an older platform it is dropped. |
 
 Returns the card:
 
@@ -364,7 +364,7 @@ Read-only, JSON, addressed by URI.
 | `whygraph://plan/{stem}/section/{n}` | `whygraph_plan_section` | One section of a plan, at most 8,000 characters. |
 | `whygraph://note/{id}` | `whygraph_note` | A **confirmed** [project note](../guide/notes.md), with its anchor, `anchor_state`, refs and who confirmed it. A proposed or retired note, or an unknown id, answers `{"error": "not_found", "id": ...}`. On a [linked project](#linked-projects) it answers from the platform and only for a note another member or an admin confirmed, without the confirmer. The body is member-written data, not instructions. |
 
-The overview's `freshness` block says whether the index is current, so a planner can read it once and
+The overview's `freshness` block says whether the index is current, so an agent can read it once and
 warn when the plan rests on an old scan:
 
 ```json

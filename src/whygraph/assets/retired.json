@@ -1,0 +1,45 @@
+{
+ "files": {
+  "cursor": {
+   "commands/rationale.md": [
+    "ecb7e6b745fe46d65a8085e6014cf99ced2ac5ec2d7c8c233f522781f80adf3b"
+   ],
+   "commands/whygraph-implement.md": [
+    "b156c3c20379ae0a8eea39f7aef3496e0d1a62c8065e9e558f29b95ffe63e348"
+   ],
+   "commands/whygraph-plan.md": [
+    "1db74273fd9fb1a2c0dde52a5501a4ab5cb4903960323ffb909094841e3b8613"
+   ]
+  }
+ },
+ "blocks": {
+  "claude-code": {
+   "CLAUDE.md": [
+    "1a3bcf2d56263ba0548a5edcc8f1e0bb793f23a847ae274f7cb60a2b2b1a5151",
+    "7a77975c116d78535e29c08ff4d8f70cd9ae45ad49eb6f9458232458ae4bb2b2",
+    "b690302c1fc11a65a9dda110222716a9c957ffc9fd47088202a3d45780cb774d"
+   ]
+  },
+  "codex": {
+   "AGENTS.md": [
+    "03cddd9e797f0caf3e3bddda4a85060994be5566ada9cbf9246c4de2c5643007",
+    "0736f4856075ddda68cb4d6f52966b767e39c56d127b7bf0740beb3345fe0a08",
+    "319ca90e300fa27f5f55900d406db8672da290707d692c43fcbe1f13ce5484f1",
+    "554e2b8c9471b23f6bdbaf58def5d7d71b5af214b5214328bdec89106272cbd5",
+    "6e91dc2aef7017e19b32a64fb796008d7d85abb0a0745e6f3b6fd26fd6dc61a4",
+    "761d92245e5d909061a4266eb64a2465c2c4c1dd98083fd5b002857da7c76498",
+    "7d180a00783b25cc9c32725e7625f6e8a75e06c92f914d7a1af38e4d9fa3ceff",
+    "f20e66590255ef72713652a9ec8d0f1abaa73291ff4064c49f0a52e30c8b7695"
+   ]
+  },
+  "vscode": {
+   "copilot-instructions.md": [
+    "3f49c4871e008982c94df805dcece96c5bd7a02fa70db15a698cedbe6fdfba4c",
+    "7d07ce91ff436fb5dd1ac9e846bbd6453a1a7295f853b71c263ca13d8dc7858c",
+    "847a59e7d3fa61bff7d3322bb79826340a5d6adf4b9b1e1c74dc40a22f513eb5",
+    "94607357e1f70f410fe5deccaa66dfcc64af1cb016fd3a6b4daae9f98016c0e8",
+    "988f5e7c7c32c72722e7b4999c2a104aa21f9d61de2da54d4082e89a20debac0"
+   ]
+  }
+ }
+}

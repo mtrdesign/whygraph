@@ -1,7 +1,9 @@
-"""Claude Code hook routes: ``/api/projects/{slug}/agent-hooks/*`` (plan 40 section 5.9).
+"""Agent hook routes: ``/api/projects/{slug}/agent-hooks/*`` (plan 40 section 5.9).
 
 Two local-only routes the ``whygraph-agent-hook`` helper (``hooks.py``)
-forwards Claude Code's hook stdin to:
+forwards Claude Code's or Cursor's hook stdin to (Cursor sends the same
+``session_id`` and ``tool_input.file_path``; its helper adds
+``?host=cursor``, which selects Cursor's answer shape, plan 66 section 4.6):
 
 - ``session-start`` answers with the project-wide notes and the index
   freshness;
@@ -16,7 +18,8 @@ may carry a whole file (a Read's ``tool_response``): only ``session_id``,
 dropped at once and never logged, stored or audited.
 
 Every answer is exactly ``{}`` or the compact two-key
-``hookSpecificOutput`` envelope built by :func:`hook_envelope`, in which
+``hookSpecificOutput`` envelope (Cursor: one ``additional_context`` key)
+built by :func:`hook_envelope`, in which
 every ``"`` inside ``additionalContext`` is written ``\\u0022`` so the
 helper's prefix / suffix check can pin the shape.
 
@@ -103,7 +106,7 @@ def _escape_context(text: str) -> str:
     )
 
 
-def hook_envelope(event: str, text: str | None) -> Response:
+def hook_envelope(event: str, text: str | None, host: str = "claude") -> Response:
     """The exact answer the helper accepts.
 
     Parameters
@@ -112,16 +115,21 @@ def hook_envelope(event: str, text: str | None) -> Response:
         ``SessionStart`` or ``PostToolUse``.
     text : str or None
         The ``additionalContext``; ``None`` or empty answers ``{}``.
+    host : {"claude", "cursor"}, default "claude"
+        The agent that runs the hook (:func:`_hook_host`).
 
     Returns
     -------
     Response
         ``{}`` or ``{"hookSpecificOutput":{"hookEventName":<event>,
-        "additionalContext":<text>}}`` with compact separators, built by
-        concatenation, no raw ``"`` inside the text.
+        "additionalContext":<text>}}`` (Cursor: ``{"additional_context":
+        <text>}``) with compact separators, built by concatenation, no raw
+        ``"`` inside the text.
     """
     if not text:
         body = "{}"
+    elif host == "cursor":
+        body = '{"additional_context":"' + _escape_context(text) + '"}'
     else:
         body = (
             '{"hookSpecificOutput":{"hookEventName":"'
@@ -131,6 +139,14 @@ def hook_envelope(event: str, text: str | None) -> Response:
             + '"}}'
         )
     return Response(content=body, media_type="application/json")
+
+
+def _hook_host(request: Request) -> str | None:
+    """``claude`` (no ``host`` query), ``cursor``, or ``None`` for any other value."""
+    host = request.query_params.get("host")
+    if host is None:
+        return "claude"
+    return "cursor" if host == "cursor" else None
 
 
 # ---------------------------------------------------------------------------
@@ -542,26 +558,18 @@ def _relative(root: Path, file_path: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-@agent_hooks_router.post("/api/projects/{slug}/agent-hooks/session-start")
-def session_start(
-    request: Request,
-    data: dict[str, Any] = Depends(_hook_input(SESSION_START_MAX_BYTES)),
-) -> Response:
-    """Project-wide notes and the index freshness for a new Claude session.
+def _start_text(project: BoundProject) -> str | None:
+    """The session-start text (project notes, freshness, note paths), or ``None``.
 
     The confirmed purpose is the first note line and, bounded by its body
     (:func:`whygraph.mcp.notes.render_note_line`), always fits
     :data:`TEXT_BUDGET_CHARS` after the header and the freshness line. A
     linked project's notes are the platform's (:data:`LINKED_NOTES`); one
-    without a link row answers ``{}``.
+    without a link row has none.
     """
-    session = data.get("session_id")
-    if data.get("source") == "compact" and session and ID_RE.fullmatch(session):
-        DEDUPE.reset(_digest(session))
-    project = bound_project(request)
     linked = project.source == "platform"
     if linked and _linked_remote(project) is None:
-        return hook_envelope("SessionStart", None)
+        return None
     freshness = None
     try:
         behind = _freshness().get("commits_behind")
@@ -589,12 +597,27 @@ def session_start(
             if total > len(shown):
                 files_line += f" (+{total - len(shown)} more)"
     if not lines and not stale and files_line is None:
-        return hook_envelope("SessionStart", None)
+        return None
     header = "WhyGraph project notes " + _HEADER
     text = _fit(header, lines, [freshness] if freshness else None)
     if files_line is not None and len(text) + 1 + len(files_line) <= TEXT_BUDGET_CHARS:
         text += "\n" + files_line
-    return hook_envelope("SessionStart", text)
+    return text
+
+
+@agent_hooks_router.post("/api/projects/{slug}/agent-hooks/session-start")
+def session_start(
+    request: Request,
+    data: dict[str, Any] = Depends(_hook_input(SESSION_START_MAX_BYTES)),
+) -> Response:
+    """Project-wide notes and the index freshness for a new Claude session."""
+    host = _hook_host(request)
+    if host is None:
+        return hook_envelope("SessionStart", None)
+    session = data.get("session_id")
+    if data.get("source") == "compact" and session and ID_RE.fullmatch(session):
+        DEDUPE.reset(_digest(session))
+    return hook_envelope("SessionStart", _start_text(bound_project(request)), host)
 
 
 @agent_hooks_router.post("/api/projects/{slug}/agent-hooks/post-tool")
@@ -607,30 +630,60 @@ def post_tool(
     For a linked project, only a path the default remote-tracking ref
     tracks is sent to the platform; any other file answers ``{}`` with no
     request.
+
+    **Cursor** (``?host=cursor``) uses no session-start hook: Cursor drops
+    a ``sessionStart`` answer that is not back almost at once (plan 66
+    section 4.6). So the first answer of each Cursor session starts with
+    the session-start text (:func:`_start_text`), once, then the file's notes.
     """
-    empty = hook_envelope("PostToolUse", None)
+    host = _hook_host(request)
     session = data.get("session_id")
     agent = data.get("agent_id")
     file_path = data.get("file_path")
     ctx = current_project()
     if (
-        ctx is None
+        host is None
+        or ctx is None
         or not file_path
         or not session
         or not ID_RE.fullmatch(session)
         or (agent is not None and not ID_RE.fullmatch(agent))
     ):
-        return empty
-    rel = _relative(Path(ctx.root), file_path)
-    if rel is None:
-        return empty
+        return hook_envelope("PostToolUse", None)
     skey = _digest(session)
-    key = _digest(f"{ctx.slug}\0{agent or ''}\0{rel}")
-    if DEDUPE.seen(skey, key):
-        return empty
     project = bound_project(request)
+    start = None
+    if host == "cursor":
+        start_key = _digest(f"{ctx.slug}\0cursor\0session-start")
+        if not DEDUPE.seen(skey, start_key):
+            DEDUPE.record(skey, start_key)
+            start = _start_text(project)
+    texts = [start] if start else []
+    file_text = _file_text(project, Path(ctx.root), file_path, skey, host, agent)
+    if file_text:
+        texts.append(file_text)
+    return hook_envelope("PostToolUse", "\n\n".join(texts) or None, host)
+
+
+def _file_text(
+    project: BoundProject,
+    root: Path,
+    file_path: str,
+    skey: str,
+    host: str,
+    agent: str | None,
+) -> str | None:
+    """The notes for ``file_path`` not yet delivered to this session, or ``None``."""
+    rel = _relative(root, file_path)
+    if rel is None:
+        return None
+    ctx = current_project()
+    assert ctx is not None
+    key = _digest(f"{ctx.slug}\0{host}\0{agent or ''}\0{rel}")
+    if DEDUPE.seen(skey, key):
+        return None
     if project.source == "platform":
-        found = _linked_path_notes(project, Path(ctx.root), rel)
+        found = _linked_path_notes(project, root, rel)
     else:
         found = notes.notes_for_target(
             Target(path=rel, line_start=1, line_end=_LINE_END, qualified_name=None)
@@ -638,6 +691,6 @@ def post_tool(
     lines = [notes.render_note_line(n) for n in found]
     header = f"WhyGraph team notes for {json.dumps(rel)} " + _HEADER
     if not lines or len(header) + 1 + len(lines[0]) > TEXT_BUDGET_CHARS:
-        return empty
+        return None
     DEDUPE.record(skey, key)
-    return hook_envelope("PostToolUse", _fit(header, lines))
+    return _fit(header, lines)

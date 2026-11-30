@@ -70,12 +70,20 @@ export const isRetiredAgent = (id: string): boolean => RETIRED_AGENTS.some((a) =
 export const agentInfo = (id: string): AgentInfo | RetiredAgentInfo | undefined =>
   AGENTS.find((a) => a.id === id) ?? RETIRED_AGENTS.find((a) => a.id === id);
 
-/**
- * Claude Code's hooks file. A pending confirmation for it never blocks Set up or
- * Save: unconfirmed, the hooks just stay uninstalled (the backend still writes the
- * markers), so it is left out of every "confirm the committed file" gate.
- */
+/** Claude Code's hooks file (Cursor runs these hooks too). */
 export const CLAUDE_SETTINGS_FILE = ".claude/settings.json";
+
+/** Cursor's hooks file, written only when Claude Code keeps no hooks. */
+export const CURSOR_HOOKS_FILE = ".cursor/hooks.json";
+
+/**
+ * Whether `file` is an agent hooks file. A pending confirmation for one never
+ * blocks Set up or Save: unconfirmed, the hooks just stay uninstalled (the
+ * backend still writes the markers), so it is left out of every "confirm the
+ * committed file" gate.
+ */
+export const isHooksFile = (file: string): boolean =>
+  file === CLAUDE_SETTINGS_FILE || file === CURSOR_HOOKS_FILE;
 
 /** Notes that depend on the combination of selected agents. */
 export function selectionNotes(selected: readonly string[]): string[] {

@@ -12,7 +12,7 @@ import {
 } from "../lib/configForm";
 import { initialScanRunState, reduceScanRun } from "../lib/scanRun";
 import { projectStatus, timeAgo } from "../lib/projectStatus";
-import { AGENTS, agentInfo, isRetiredAgent, selectionNotes } from "../lib/agents";
+import { AGENTS, agentInfo, isHooksFile, isRetiredAgent, selectionNotes } from "../lib/agents";
 import { agentLabel } from "../lib/labels";
 import { plural } from "../lib/plural";
 
@@ -329,6 +329,15 @@ describe("agent notes", () => {
     expect(selectionNotes(["claude"])[0]).toMatch(/^Claude Code asks/);
     expect(selectionNotes(["cursor"])).toEqual([]);
     expect(selectionNotes(["vscode", "codex"])).toEqual([]);
+  });
+});
+
+describe("hooks files", () => {
+  it("never blocks setup for either agent's hooks file", () => {
+    expect(isHooksFile(".claude/settings.json")).toBe(true);
+    expect(isHooksFile(".cursor/hooks.json")).toBe(true);
+    expect(isHooksFile(".cursor/mcp.json")).toBe(false);
+    expect(isHooksFile(".mcp.json")).toBe(false);
   });
 });
 

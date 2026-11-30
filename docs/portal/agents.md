@@ -341,6 +341,33 @@ files**.
   the helper still refuses any answer that is not the fixed shape (see
   [Claude Code hook output](security.md#hook-output)).
 
+## Cursor hooks { #cursor-hooks }
+
+Cursor gets the same notes. How depends on the agents you selected:
+
+- **Claude Code and Cursor.** Nothing more is installed. Cursor runs the hooks in
+  `.claude/settings.json` too and uses their answers, so the [Claude Code hooks](#claude-code-hooks)
+  serve both agents. A second set would deliver every note twice.
+- **Cursor only.** **Initialize** and **Update agent files** add one entry to `.cursor/hooks.json`
+  (`"version": 1`): `postToolUse` for Cursor's `Read` and `Write` tools (an edit reaches hooks as
+  `Write`). It runs the same `whygraph-agent-hook` helper from `CURSOR_PROJECT_DIR`, and the portal
+  answers in Cursor's `additional_context` shape. There is no `sessionStart` entry: Cursor ignores a
+  `sessionStart` answer that is not back almost at once, and the portal's takes longer. So the first
+  answer in each chat starts with what `SessionStart` delivers for Claude Code (the project-wide notes,
+  the index line and the files that have notes), followed by the file's own notes. The agent sees them
+  after its first read or edit, not before.
+
+Adding Claude Code to a Cursor-only project removes the Cursor entries in the same run; removing Claude
+Code from a project that keeps Cursor adds them. The file rules are those of `.claude/settings.json`:
+only an entry of exactly the portal's shape is its own, a tracked file asks first and declining leaves
+the hooks out, a file that does not parse (or has another `version`) is refused with the snippet, and
+removing Cursor strips exactly the portal's entries. The entry is commit-safe in the same way. The
+portal never uses Cursor's permission events (`beforeReadFile`, `preToolUse`): there an answer Cursor
+cannot read would block your action.
+
+The limits are those of Claude Code's hooks, with Cursor's names: the root is `CURSOR_PROJECT_DIR`, and
+a `Write` sends the whole new file. Tested with Cursor 3.32.
+
 ## Skills and the block { #skills }
 
 Every agent gets the always-on block and two skills, described in
@@ -436,7 +463,7 @@ agent there now removes **everything WhyGraph wrote for that agent**: the `whygr
 entries, the installed files and the block that it added to a shared file such as `.claude/CLAUDE.md`.
 Every other server in those files stays, and so does any text of yours outside WhyGraph's markers. A
 `codegraph` entry that is not the portal's own (one whose URL does not end in `/mcp/<slug>/code`) is
-never touched. Removing the whole project can also strip the entries (and Claude Code's hooks) under the
+never touched. Removing the whole project can also strip the entries (and the Claude Code and Cursor hooks) under the
 same backup and tracked-file rules, and leaves the installed files in place.
 
 The preview lists each file, and the usual rules apply: a file that you **edited** is kept until you

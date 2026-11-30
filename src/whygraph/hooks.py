@@ -150,23 +150,32 @@ AGENT_HOOK_HELPER = (
 #!/bin/sh
 # whygraph agent hook helper (managed by the WhyGraph portal).
 # Claude Code runs it through .claude/settings.json at session start
-# (`session-start`) and after a Read, Edit or Write (`post-tool`). It forwards
+# (`session-start`) and after a read or an edit (`post-tool`); Cursor runs
+# `post-tool cursor` through .cursor/hooks.json after a read or an edit. It forwards
 # the hook input on stdin to the running portal and prints only an answer of
-# the allowed shape: `{}` or one hookSpecificOutput.additionalContext for this
-# event. Anything else - no CLAUDE_PROJECT_DIR, a wrong argument,
-# .whygraph/portal.env missing / tracked / invalid, no curl, portal down, a
-# timeout, an answer of another shape - prints nothing and exits 0. It never
-# writes a file. Re-created whenever the portal initializes this repo; edits
-# are lost.
+# the allowed shape: `{}`, or one hookSpecificOutput.additionalContext for
+# this event (Claude Code), or one additional_context (Cursor). Anything
+# else - no project root variable, a wrong argument, .whygraph/portal.env
+# missing / tracked / invalid, no curl, portal down, a timeout, an answer of
+# another shape - prints nothing and exits 0. It never writes a file.
+# Re-created whenever the portal initializes this repo; edits are lost.
 exec 2>/dev/null
-case "$#:${1:-}" in
-  1:session-start|1:post-tool) event=$1 ;;
+case "$#:${1:-}:${2:-}" in
+  1:session-start:|1:post-tool:) event=$1; host= ;;
+  2:post-tool:cursor) event=$1; host=cursor ;;
   *) exit 0 ;;
 esac
 # The project root where the session started; never the current directory,
 # which follows `cd`.
-[ -n "${CLAUDE_PROJECT_DIR:-}" ] || exit 0
-root=$CLAUDE_PROJECT_DIR
+if [ "$host" = cursor ]; then
+  [ -n "${CURSOR_PROJECT_DIR:-}" ] || exit 0
+  root=$CURSOR_PROJECT_DIR
+  query='?host=cursor'
+else
+  [ -n "${CLAUDE_PROJECT_DIR:-}" ] || exit 0
+  root=$CLAUDE_PROJECT_DIR
+  query=
+fi
 wg="$root/.whygraph"
 fail() { exit 0; }
 """
@@ -176,10 +185,15 @@ command -v curl >/dev/null 2>&1 || exit 0
 # --noproxy: a loopback request must never go through an HTTP(S)_PROXY.
 out=$(curl -fsS -m 2 --noproxy '*' -X POST -H 'X-WhyGraph-Client: 1' \\
   -H 'Content-Type: application/json' --data-binary @- \\
-  "http://127.0.0.1:$port/api/projects/$slug/agent-hooks/$event" 2>/dev/null) || exit 0
-case "$event" in session-start) en=SessionStart ;; *) en=PostToolUse ;; esac
-pre='{"hookSpecificOutput":{"hookEventName":"'$en'","additionalContext":"'
-suf='"}}'
+  "http://127.0.0.1:$port/api/projects/$slug/agent-hooks/$event$query" 2>/dev/null) || exit 0
+if [ "$host" = cursor ]; then
+  pre='{"additional_context":"'
+  suf='"}'
+else
+  case "$event" in session-start) en=SessionStart ;; *) en=PostToolUse ;; esac
+  pre='{"hookSpecificOutput":{"hookEventName":"'$en'","additionalContext":"'
+  suf='"}}'
+fi
 [ "$out" = '{}' ] && { printf '{}'; exit 0; }
 # Exactly the fixed prefix (which pins the event) and suffix, and no `"` in
 # between: a JSON string cannot close without one, so no other key can follow.
@@ -190,14 +204,17 @@ fi
 exit 0
 """
 )
-"""The Claude Code hook helper, written to ``<git-common-dir>/whygraph/whygraph-agent-hook``.
+"""The agent hook helper, written to ``<git-common-dir>/whygraph/whygraph-agent-hook``.
 
 It shares :data:`_PORTAL_ENV_PRELUDE` with ``whygraph-scan`` under a
 silent ``fail``, so it never writes ``hooks.log`` or ``scan.pending``.
 It prints an answer only when it is exactly ``{}`` or exactly the
 two-key ``hookSpecificOutput`` envelope for its own event with no
 literal ``"`` inside ``additionalContext`` (the portal writes every
-``"`` there as ``\\u0022``).
+``"`` there as ``\\u0022``). As ``post-tool cursor`` (Cursor's
+``.cursor/hooks.json``) it takes the root from ``$CURSOR_PROJECT_DIR``,
+asks with ``?host=cursor`` and accepts only ``{}`` or exactly
+``{"additional_context":"..."}`` under the same rule.
 """
 
 _HOOK_BLOCK = (

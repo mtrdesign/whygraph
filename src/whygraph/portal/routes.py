@@ -60,6 +60,7 @@ from whygraph.agents import (
     config_path_for,
     detect_codegraph_hooks,
     remove_claude_hooks,
+    remove_cursor_hooks,
     remove_entry,
     resolve_agent,
 )
@@ -85,6 +86,7 @@ from whygraph.hooks import (
 from whygraph.serve.chat import default_chat_provider
 from whygraph.project_setup import (
     CLAUDE_SETTINGS,
+    CURSOR_HOOKS,
     PORTAL_ENV,
     PORTAL_JSON,
     HttpMcp,
@@ -2855,29 +2857,30 @@ def _remove_project(
                 warnings.append(f"left the {target.name} entry: {unsafe}")
             else:
                 targets.append(target)
-        claude_hooks = False
-        if "claude" in agents:
+        hook_removers = []
+        for agent, rel, label, remover in (
+            ("claude", CLAUDE_SETTINGS, "Claude Code", remove_claude_hooks),
+            ("cursor", CURSOR_HOOKS, "Cursor", remove_cursor_hooks),
+        ):
+            if agent not in agents:
+                continue
             unsafe = _unsafe_reason(
-                project.root,
-                project.root / CLAUDE_SETTINGS,
-                project.root / BACKUPS_DIR,
+                project.root, project.root / rel, project.root / BACKUPS_DIR
             )
             if unsafe:
-                warnings.append(f"left the Claude Code hooks: {unsafe}")
+                warnings.append(f"left the {label} hooks: {unsafe}")
             else:
-                claude_hooks = True
+                hook_removers.append(remover)
         preview = [
             remove_entry(
                 t, project.root, confirm_tracked=body.confirm_tracked, dry_run=True
             )
             for t in targets
         ]
-        if claude_hooks:
-            preview.append(
-                remove_claude_hooks(
-                    project.root, confirm_tracked=body.confirm_tracked, dry_run=True
-                )
-            )
+        preview += [
+            remover(project.root, confirm_tracked=body.confirm_tracked, dry_run=True)
+            for remover in hook_removers
+        ]
         pending = [asdict(f) for f in preview if f.status == "needs_confirmation"]
         if pending:
             raise ApiError(
@@ -2890,14 +2893,10 @@ def _remove_project(
             asdict(remove_entry(t, project.root, confirm_tracked=body.confirm_tracked))
             for t in targets
         ]
-        if claude_hooks:
-            agent_files.append(
-                asdict(
-                    remove_claude_hooks(
-                        project.root, confirm_tracked=body.confirm_tracked
-                    )
-                )
-            )
+        agent_files += [
+            asdict(remover(project.root, confirm_tracked=body.confirm_tracked))
+            for remover in hook_removers
+        ]
 
     if state.codegraph_host is not None:
         # Drops the project's bridge state; the shared child stays.
@@ -3443,6 +3442,7 @@ def init_project(
             contained=True,
             replace_codegraph=body.replace_codegraph,
             claude_hooks=True,
+            cursor_hooks=True,
             acknowledge_upstream=body.acknowledge_upstream,
         )
     except UnsafePathError as exc:

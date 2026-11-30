@@ -1081,3 +1081,168 @@ def test_session_start_of_a_linked_project_has_no_paths_line(
 ) -> None:
     lhooked.fake.notes = [note_body(id=1, body="Keep the demo offline.")]
     assert _files_line(context_of(_start(lhooked))) is None
+
+
+# ---------------------------------------------------------------------------
+# The Cursor host (plan 66 section 4.6): ``?host=cursor``
+# ---------------------------------------------------------------------------
+
+CURSOR_SESSION = SESSION + "?host=cursor"
+CURSOR_POST = POST + "?host=cursor"
+CURSOR_SID = "1ed1a006-bbd0-4b06-93e4-d9475a65c2b4"
+
+
+def _cursor_input(root: Path, rel: str, tool: str = "Read") -> dict:
+    """A copy of what Cursor 3.32.10 sent ``postToolUse`` (plan 66 step 0)."""
+    path = str(root / rel)
+    tool_input: dict = {"file_path": path}
+    if tool == "Write":
+        tool_input["content"] = "def greeting() -> str:\n    return 'x'\n"
+    return {
+        "conversation_id": CURSOR_SID,
+        "generation_id": "1f9216d5-e9a0-4577-bb99-217d0a818b8d",
+        "model": "grok-4.7",
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "tool_output": json.dumps({"file_path": path, "content_length": 42}),
+        "duration": 13.2,
+        "tool_use_id": "call-1\nfc_1",
+        "session_id": CURSOR_SID,
+        "hook_event_name": "postToolUse",
+        "cursor_version": "3.32.10",
+        "workspace_roots": [str(root)],
+        "user_email": None,
+        "transcript_path": None,
+    }
+
+
+def _cursor_check(out: str) -> str:
+    """The helper's Cursor prefix / suffix test (``hooks.AGENT_HOOK_HELPER``)."""
+    script = (
+        'pre=\'{"additional_context":"\'\n'
+        "suf='\"}'\n"
+        "[ \"$out\" = '{}' ] && { printf '{}'; exit 0; }\n"
+        'mid=${out#"$pre"}; mid=${mid%"$suf"}\n'
+        'if [ "$pre$mid$suf" = "$out" ]; then\n'
+        '  case "$mid" in *\'"\'*) ;; *) printf \'%s\' "$out" ;; esac\n'
+        "fi\n"
+    )
+    done = subprocess.run(
+        ["/bin/sh", "-c", script],
+        env={**os.environ, "out": out},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout
+
+
+@pytest.mark.parametrize("text", NASTY)
+def test_the_cursor_envelope_round_trips_through_the_helper_check(text: str) -> None:
+    body = hook_envelope("PostToolUse", text, "cursor").body.decode()
+    assert body.startswith('{"additional_context":"') and body.endswith('"}')
+    assert '"' not in body[len('{"additional_context":"') : -2]
+    assert body.isascii() and "\n" not in body
+    assert _cursor_check(body) == body
+    assert json.loads(body) == {"additional_context": text}
+    assert hook_envelope("SessionStart", None, "cursor").body == b"{}"
+
+
+def test_post_tool_for_cursor_delivers_the_notes_in_cursors_shape(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": None})
+    hooked.note(anchor_kind="path", anchor_path="sample.py", body="keep it in memory")
+    for tool in ("Read", "Write"):
+        hooks.DEDUPE.clear()
+        raw = post(
+            hooked, CURSOR_POST, _cursor_input(hooked.root, "sample.py", tool)
+        ).text
+        assert _cursor_check(raw) == raw
+        start, file_part = json.loads(raw)["additional_context"].split("\n\n")
+        assert start.startswith("WhyGraph project notes (written")
+        assert file_part.startswith('WhyGraph team notes for "sample.py" (written')
+        assert json.dumps("keep it in memory") in file_part
+
+
+def test_the_first_cursor_answer_of_a_session_carries_the_session_start_notes(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cursor drops a slow sessionStart answer, so post-tool brings it, once."""
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 0})
+    hooked.note(body="all money is in cents")  # a project-wide note
+    hooked.note(anchor_kind="path", anchor_path="sample.py")
+
+    # The first read is of a file with no notes: the start notes alone.
+    first = post(hooked, CURSOR_POST, _cursor_input(hooked.root, "other.py")).text
+    assert _cursor_check(first) == first
+    text = json.loads(first)["additional_context"]
+    assert text.startswith("WhyGraph project notes (written")
+    assert json.dumps("all money is in cents") in text
+    assert text.split("\n")[-1] == 'Files with notes: "sample.py"'
+    assert "WhyGraph team notes for" not in text
+    # Later answers carry only file notes; a file with none answers {}.
+    assert post(hooked, CURSOR_POST, _cursor_input(hooked.root, "b.py")).text == "{}"
+    later = post(hooked, CURSOR_POST, _cursor_input(hooked.root, "sample.py")).json()
+    assert later["additional_context"].startswith('WhyGraph team notes for "sample.py"')
+    # Another Cursor session gets them again; Claude Code never does here.
+    other = _cursor_input(hooked.root, "b.py") | {"session_id": "cursor-2"}
+    assert (
+        "project notes" in post(hooked, CURSOR_POST, other).json()["additional_context"]
+    )
+    assert read(hooked, hooked.root / "b.py", session_id="claude-1") == {}
+
+
+def test_a_cursor_project_with_nothing_to_say_answers_empty_braces(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 0})
+    assert post(hooked, CURSOR_POST, _cursor_input(hooked.root, "a.py")).text == "{}"
+
+
+def test_session_start_for_cursor_lists_the_note_paths(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 0})
+    hooked.note(anchor_kind="path", anchor_path="a.py")
+    body = {
+        "conversation_id": CURSOR_SID,
+        "session_id": CURSOR_SID,
+        "hook_event_name": "sessionStart",
+        "composer_mode": "agent",
+        "workspace_roots": [str(hooked.root)],
+    }
+    raw = post(hooked, CURSOR_SESSION, body).text
+    assert _cursor_check(raw) == raw
+    assert json.loads(raw)["additional_context"].split("\n")[-1] == (
+        'Files with notes: "a.py"'
+    )
+
+
+def test_cursor_gets_each_file_once_and_apart_from_claude(
+    hooked: SimpleNamespace,
+) -> None:
+    hooked.note(anchor_kind="path", anchor_path="sample.py")
+    first = post(hooked, CURSOR_POST, _cursor_input(hooked.root, "sample.py")).json()
+    again = post(hooked, CURSOR_POST, _cursor_input(hooked.root, "sample.py")).json()
+    assert "additional_context" in first and again == {}
+    # The same session id through the Claude route is a separate delivery.
+    claude = read(hooked, hooked.root / "sample.py", session_id=CURSOR_SID)
+    assert "hookSpecificOutput" in claude
+
+
+@pytest.mark.parametrize("host", ["Cursor", "claude", "", "cursor&x=1"])
+def test_an_unknown_host_answers_empty_braces(
+    hooked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 3})
+    hooked.note(anchor_kind="path", anchor_path="sample.py")
+    query = "?host=" + host.replace("&", "%26")
+    assert post(hooked, SESSION + query, {"session_id": SID}).text == "{}"
+    answer = post(hooked, POST + query, _cursor_input(hooked.root, "sample.py"))
+    assert answer.text == "{}"
+    # Nothing was recorded: the real route still delivers.
+    assert (
+        "additional_context"
+        in post(hooked, CURSOR_POST, _cursor_input(hooked.root, "sample.py")).json()
+    )

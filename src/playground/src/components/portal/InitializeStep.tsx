@@ -12,7 +12,7 @@ import {
   type InitResult,
   type ProjectDetails,
 } from "../../api";
-import { CLAUDE_SETTINGS_FILE, isRetiredAgent, TRACKED_REASON, trackedAssets } from "../../lib/agents";
+import { isHooksFile, isRetiredAgent, TRACKED_REASON, trackedAssets } from "../../lib/agents";
 import { errorInfo } from "../../lib/apiErrors";
 import { loadDetected } from "../../lib/detected";
 import { usePortalState } from "../../lib/identity";
@@ -145,9 +145,9 @@ export function InitializeStep({
   const pending = (preview.data?.agent_files ?? [])
     .filter((f) => f.status === "needs_confirmation")
     .map((f) => f.file);
-  // An unconfirmed `.claude/settings.json` only leaves the Claude Code hooks out.
-  const unconfirmed = pending.filter((f) => !confirmed.has(f) && f !== CLAUDE_SETTINGS_FILE);
-  const doneUnconfirmed = (done?.needs_confirmation ?? []).filter((f) => f !== CLAUDE_SETTINGS_FILE);
+  // An unconfirmed hooks file only leaves that agent's hooks out.
+  const unconfirmed = pending.filter((f) => !confirmed.has(f) && !isHooksFile(f));
+  const doneUnconfirmed = (done?.needs_confirmation ?? []).filter((f) => !isHooksFile(f));
   // Bundled files the person edited, whose packaged copy changed: left alone unless forced.
   const editedAssets = (preview.data?.asset_files ?? []).filter(
     (f) => f.status === "needs_confirmation" && f.reason !== TRACKED_REASON,

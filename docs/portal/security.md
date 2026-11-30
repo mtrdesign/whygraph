@@ -498,6 +498,15 @@ that holds a literal `"` there, so nothing can follow the text to add a key such
 checkout the same helper and envelope are used; the portal fills them from the platform's
 link-trusted notes, and a failed or slow platform answers `{}`.
 
+### Cursor hook output { #cursor-hook-output }
+
+The [Cursor hook](agents.md#cursor-hooks) runs the same helper as `post-tool cursor`. It then reads
+the project root from `CURSOR_PROJECT_DIR` only, asks the portal with `?host=cursor`, and
+prints only `{}` or exactly `{"additional_context":"..."}`, under the same rule: no literal `"` inside
+the text, so no key such as `permission` can follow it. Any other `host` value gets `{}` from the
+portal. The portal installs the Cursor hook only on `postToolUse`, never on a permission event, where
+an answer Cursor cannot parse blocks the action.
+
 ## Project transfer { #project-transfer }
 
 A bundle from [Export and import](transfer.md) is untrusted input, including one you made.

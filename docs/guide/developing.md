@@ -277,18 +277,19 @@ A change to a prompt lands in all four trees (`claude-code`, `cursor`, `vscode`,
 
 ## Agent evals
 
-`scripts/agent_evals` is a live check of the agent harness: the planner, implementor, evaluator and reviewer, run through their real slash commands. Each case runs `claude -p` against a fixture and judges only the end state: files, the reply and the session transcripts. It is not pytest. Its cases are listed in `scripts/agent_evals/README.md`.
+`scripts/agent_evals` is a live check of how a coding agent behaves with and without WhyGraph. Each case runs `claude -p` against a scratch repo and judges only the end state: files, the reply and the session transcripts. It is not pytest. Its cases are listed in `scripts/agent_evals/README.md`.
 
 ```sh
-make agent-eval ARGS="--cases O1 --stage 1"
+make agent-eval ARGS="--cases PB2 --arm plain"
 ```
 
 !!! warning "It costs money, and it never runs in CI"
-    Every case calls a paid model on your own `claude` login. A full suite costs about $14 to $16. Run it by hand before you trust a change to a harness prompt. CI never runs it, and `scripts/` is linted but not collected by pytest.
+    Every case calls a paid model on your own `claude` login. Run it by hand, and only on the dev scratch repos. CI never runs it, and `scripts/` is linted but not collected by pytest.
 
-- **Cases with an `O`, `C` or `U` prefix** run in a throwaway clone of `scripts/agent_evals/fixtures/mini` and need only the `claude` login.
-- **Cases with a `P` prefix** run in a real repo, by default the clean `ui-demo` repo at `~/.local/state/whygraph-dev/repos/ui-demo` (`--repo DIR` to change it). They need the dev portal (`make dev-local`, port 8777) with that repo registered and scanned. A `P` case refuses a dirty work tree, works on the temporary branch `eval-tmp`, and restores the repo afterwards. Without the portal it prints a skip reason and spends nothing.
-- **The ledger** is one JSON line per run, with the case, the stage and the cost. `make agent-eval` writes it to `plans/47-eval/spend.jsonl` (`AGENT_EVAL_LEDGER` to change it) and caps the total at $50 (`AGENT_EVAL_MAX_USD`). Before each run, the sum of the ledger plus the run's budget is checked against the cap, and the run is refused when it would exceed it. A run with no cost in its result is charged its budget.
+- **Cases run in a scratch repo** beside `--repo` in `~/.local/state/whygraph-dev/repos` (`ui-bench`, `why-bench`, `why-bench-blank`). They need the dev portal (`make dev-local`, port 8777) with that repo registered and scanned. A case refuses a dirty work tree, works on the temporary branch `eval-tmp`, and restores the repo afterwards. Without the portal it prints a skip reason and spends nothing.
+- **`--arm plain|mcp|core`** (default `core`) sets what the agent is given: nothing from WhyGraph, the MCP tools with `CLAUDE.md` only, or the whole asset tree.
+- **Results** go to `scripts/agent_evals/results/66/`: `results.jsonl` (checks, metrics, per-prompt duration, turns and tokens), the ledger and `report.json`.
+- **The ledger** is one JSON line per run, with the case, the arm, the stage and the cost. `make agent-eval` writes it to `scripts/agent_evals/results/66/spend.jsonl` (`AGENT_EVAL_LEDGER` to change it) and caps the total at $50 (`AGENT_EVAL_MAX_USD`). Before each run, the sum of the ledger plus the run's budget is checked against the cap, and the run is refused when it would exceed it. A run with no cost in its result is charged its budget.
 
 `--dry-run` loads every case and prints what would run or be skipped, and calls no model.
 

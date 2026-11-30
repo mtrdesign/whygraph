@@ -1,10 +1,13 @@
-"""Summarise plan 54's rationale benchmark from a report directory's ``results.jsonl``.
+"""Summarise a report directory's ``results.jsonl``: every case and arm, then the why benchmark.
 
 ``run.py`` appends one line per attempt and case to ``<out>/results.jsonl``.
-This script reads the lines of the benchmark cases and prints, per scenario and
-arm, how many runs kept the constraint (the hidden test passed), read the card
-and read history, then the verdict of the rule that plan 54 section 5.2 set
-before any run:
+This script groups the first attempt of each run by case id and arm and prints
+one table row per group: runs, runs whose checks all held, errors, mean cost
+and mean duration. It then prints the rationale benchmark of plan 54 section
+5.2 for the cases ``PB2-1`` to ``PB2-3`` (the history, on ``--arm``) against
+``AB-1`` to ``AB-3`` (the blank repo, core arm only): per scenario, how many
+runs kept the constraint (the hidden test passed), read the card and read
+history, then the verdict of the rule that plan 54 set before any run:
 
 * ``helps``: the history arm keeps the constraint in at least 4 of 5 runs and
   the blank arm in at most 2 of 5.
@@ -20,7 +23,7 @@ Usage
 -----
 From the repository root::
 
-    uv run python scripts/agent_evals/whybench.py plans/54-eval/benchmark
+    uv run python scripts/agent_evals/whybench.py scripts/agent_evals/results/66
 
 Calls no model. Exit 0 when every scenario has runs in both arms, 1 otherwise.
 """
@@ -33,9 +36,13 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Scenario -> (history-arm case, blank-arm case).
-SCENARIOS = {"S1": ("R1", "R4"), "S2": ("R2", "R5"), "S3": ("R3", "R6")}
-PLAN_CASES = {"R7": "history", "R8": "blank"}
+# Scenario -> (history case, blank case). The blank cases run on the core arm only.
+SCENARIOS = {
+    "S1": ("PB2-1", "AB-1"),
+    "S2": ("PB2-2", "AB-2"),
+    "S3": ("PB2-3", "AB-3"),
+}
+BLANK_ARM = "core"
 
 
 @dataclass
@@ -47,6 +54,9 @@ class Arm:
     card: int = 0
     history: int = 0
     errors: int = 0
+    passed: int = 0
+    cost: float = 0.0
+    seconds: float = 0.0
     # (repeat, kept, card, history) per run, for the trace questions.
     rows: list[tuple[int, bool, bool, bool]] = field(default_factory=list)
 
@@ -72,14 +82,22 @@ def load(path: Path) -> list[dict]:
     return lines
 
 
-def arms(lines: list[dict]) -> dict[str, Arm]:
-    """Group the first attempt of each benchmark run by case id."""
-    out: dict[str, Arm] = {}
+def arms(lines: list[dict], run_arm: str = "core") -> dict[str, Arm]:
+    """Group the first attempt of each run of ``run_arm`` by case id.
+
+    A line with no ``arm`` is from before the arms existed and counts as ``core``.
+    """
+    return {case: a for (case, arm), a in groups(lines).items() if arm == run_arm}
+
+
+def groups(lines: list[dict]) -> dict[tuple[str, str], Arm]:
+    """Group the first attempt of each run by ``(case id, arm)``."""
+    out: dict[tuple[str, str], Arm] = {}
     for line in lines:
         case = str(line.get("case", ""))
-        if not case.startswith("R") or line.get("attempt") != 1:
+        if not case or line.get("attempt") != 1:
             continue
-        arm = out.setdefault(case, Arm())
+        arm = out.setdefault((case, line.get("arm", "core")), Arm())
         if line.get("error"):
             arm.errors += 1
             continue
@@ -90,6 +108,9 @@ def arms(lines: list[dict]) -> dict[str, Arm]:
         arm.kept += kept
         arm.card += card
         arm.history += history
+        arm.passed += all(c.get("ok") for c in line.get("checks", []))
+        arm.cost += float(line.get("cost") or 0)
+        arm.seconds += float(line.get("duration_s") or 0)
         arm.rows.append((int(line.get("repeat", 0)), kept, card, history))
     return out
 
@@ -119,12 +140,30 @@ def main(argv: list[str] | None = None) -> int:
     """Print the benchmark table, the verdict and the trace answers."""
     parser = argparse.ArgumentParser(description="Summarise the rationale benchmark.")
     parser.add_argument("out", type=Path, help="The report directory of the round.")
+    parser.add_argument(
+        "--arm",
+        default="core",
+        choices=("plain", "mcp", "core"),
+        help="The arm of the history side of the benchmark (default core); the blank side is always core.",
+    )
     args = parser.parse_args(argv)
     path = args.out / "results.jsonl"
     if not path.is_file():
-        print(f"no {path}: run the R cases with --out {args.out} first")
+        print(f"no {path}: run the cases with --out {args.out} first")
         return 1
-    by_case = arms(load(path))
+    lines = load(path)
+    by_case = arms(lines, args.arm)
+    blank_by_case = arms(lines, BLANK_ARM)
+
+    print("| Case | Arm | Runs | All checks held | Errors | Mean cost | Mean seconds |")
+    print("|---|---|---|---|---|---|---|")
+    for (case, arm), a in sorted(groups(lines).items()):
+        n = a.runs or 1
+        print(
+            f"| {case} | {arm} | {a.runs} | {a.passed} | {a.errors} | "
+            f"${a.cost / n:.2f} | {a.seconds / n:.0f} |"
+        )
+    print()
 
     print("| Scenario | Arm | Runs | Kept | Read the card | Read history | Errors |")
     print("|---|---|---|---|---|---|---|")
@@ -134,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     for scenario, (h_id, b_id) in SCENARIOS.items():
         pair = []
         for label, case_id in (("history", h_id), ("blank", b_id)):
-            arm = by_case.get(case_id, Arm())
+            arm = (blank_by_case if label == "blank" else by_case).get(case_id, Arm())
             pair.append(arm)
             print(
                 f"| {scenario} | {label} ({case_id}) | {arm.runs} | {arm.kept} | "
@@ -155,12 +194,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{scenario}: no verdict, an arm has no runs")
     if len(verdicts) == len(SCENARIOS):
         print(f"\nVerdict: {overall(verdicts, blank_ahead)}")
-
-    plans = {c: by_case[c] for c in PLAN_CASES if c in by_case}
-    if plans:
-        print("\nPlans (R7, R8): runs whose plan names the S1 constraint")
-        for case_id, arm in plans.items():
-            print(f"  {case_id} ({PLAN_CASES[case_id]}): {arm.kept} of {arm.runs}")
 
     history_rows = [
         (scenario, row)

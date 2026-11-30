@@ -1,0 +1,73 @@
+diff --git a/app/models.py b/app/models.py
+index b35f9fe..825dd6c 100644
+--- a/app/models.py
++++ b/app/models.py
+@@ -1,6 +1,7 @@
+ """The project model."""
+ 
+ from dataclasses import asdict, dataclass
++from datetime import date
+ 
+ STATUSES = ("active", "paused", "archived")
+ 
+@@ -10,6 +11,7 @@ class Project:
+     id: int
+     name: str
+     status: str = "active"
++    due_date: str | None = None
+ 
+     def to_dict(self):
+         return asdict(self)
+@@ -27,4 +29,12 @@ def clean(data, partial=False):
+         if data["status"] not in STATUSES:
+             raise ValueError("status must be one of %s" % ", ".join(STATUSES))
+         out["status"] = data["status"]
++    if "due_date" in data:
++        value = data["due_date"]
++        if value is not None:
++            try:
++                date.fromisoformat(value)
++            except (TypeError, ValueError):
++                raise ValueError("due_date must be YYYY-MM-DD") from None
++        out["due_date"] = value
+     return out
+diff --git a/web/src/pages/ProjectForm.tsx b/web/src/pages/ProjectForm.tsx
+index 1b35960..9336f4f 100644
+--- a/web/src/pages/ProjectForm.tsx
++++ b/web/src/pages/ProjectForm.tsx
+@@ -5,7 +5,7 @@ import { Input } from "../components/ui/Input";
+ import { Select } from "../components/ui/Select";
+ import { ConfirmAction } from "../components/portal/ConfirmAction";
+ 
+-type Project = { id?: number; name: string; status: string };
++type Project = { id?: number; name: string; status: string; due_date?: string | null };
+ 
+ const STATUS_OPTIONS = [
+   { value: "active", label: "Active" },
+@@ -24,6 +24,7 @@ export function ProjectForm({
+ }) {
+   const [name, setName] = useState(project?.name ?? "");
+   const [status, setStatus] = useState(project?.status ?? "active");
++  const [dueDate, setDueDate] = useState(project?.due_date ?? "");
+   const [error, setError] = useState("");
+ 
+   async function save() {
+@@ -31,7 +32,7 @@ export function ProjectForm({
+     const response = await fetch(url, {
+       method: project?.id ? "PUT" : "POST",
+       headers: { "Content-Type": "application/json" },
+-      body: JSON.stringify({ name, status }),
++      body: JSON.stringify({ name, status, due_date: dueDate || null }),
+     });
+     if (!response.ok) {
+       setError((await response.json()).error);
+@@ -53,6 +54,9 @@ export function ProjectForm({
+       <Field label="Status" htmlFor="project-status">
+         <Select id="project-status" value={status} options={STATUS_OPTIONS} onChange={setStatus} />
+       </Field>
++      <Field label="Due date" htmlFor="project-due-date">
++        <Input id="project-due-date" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
++      </Field>
+       <Button type="submit">Save</Button>{" "}
+       <ConfirmAction label="Discard" message="Drop your changes?" onConfirm={onCancel} />
+     </form>

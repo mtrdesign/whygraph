@@ -165,8 +165,8 @@ audit: playground  ## Screenshot audit of both portals, ~30 min, by hand, not in
 	$$(command -v caffeinate >/dev/null && echo caffeinate -dimsu) sh src/playground/e2e/run.sh -c e2e/audit/playwright.config.ts $(ARGS)
 	@echo "audit output: $${AUDIT_OUT:-src/playground/e2e/.artifacts/audit} (gaps.md, manifest.json, shots/)"
 
-agent-eval:  ## Agent harness evals on the owner's login, paid, by hand, not in CI (extra args: ARGS="--cases O1 --stage 1")
-	$(UV_RUN) python scripts/agent_evals/run.py --ledger $${AGENT_EVAL_LEDGER:-plans/47-eval/spend.jsonl} --max-total-usd $${AGENT_EVAL_MAX_USD:-50} $(ARGS)
+agent-eval:  ## Agent harness evals on the owner's login, paid, by hand, not in CI (extra args: ARGS="--cases PB2 --arm plain")
+	$(UV_RUN) python scripts/agent_evals/run.py --ledger $${AGENT_EVAL_LEDGER:-scripts/agent_evals/results/66/spend.jsonl} --max-total-usd $${AGENT_EVAL_MAX_USD:-50} $(ARGS)
 
 image:  ## Build the image like the release does (pinned CodeGraph, real version); IMAGE=... to retag
 	docker build -f docker/whygraph/Dockerfile \

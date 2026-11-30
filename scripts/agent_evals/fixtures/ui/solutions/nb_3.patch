@@ -1,0 +1,38 @@
+diff --git a/app/api.py b/app/api.py
+index 4b36ce8..33252f5 100644
+--- a/app/api.py
++++ b/app/api.py
+@@ -29,7 +29,12 @@ class Api:
+     def _collection(self, method, query, body):
+         if method == "GET":
+             status = query.get("status", [None])[0]
+-            return 200, [p.to_dict() for p in self.store.list(status)]
++            items = self.store.list(status)
++            if query.get("sort", [None])[0] == "name":
++                items = sorted(
++                    items, key=lambda p: (p.status == "archived", p.name.lower())
++                )
++            return 200, [p.to_dict() for p in items]
+         if method == "POST":
+             return 201, self.store.create(body).to_dict()
+         return 405, {"error": "method not allowed"}
+diff --git a/tests/test_sort.py b/tests/test_sort.py
+new file mode 100644
+index 0000000..17a9374
+--- /dev/null
++++ b/tests/test_sort.py
+@@ -0,0 +1,14 @@
++import unittest
++
++from app.api import Api
++
++
++class SortTest(unittest.TestCase):
++    def test_sort_by_name(self):
++        api = Api()
++        for name, status in (("beta", "active"), ("Alpha", "archived"), ("gamma", "active"), ("alpha2", "active")):
++            api.request("POST", "/projects", {"name": name, "status": status})
++        names = [p["name"] for p in api.request("GET", "/projects?sort=name")[1]]
++        self.assertEqual(names, ["alpha2", "beta", "gamma", "Alpha"])
++        names = [p["name"] for p in api.request("GET", "/projects")[1]]
++        self.assertEqual(names[0], "beta")

@@ -442,7 +442,9 @@ same backup and tracked-file rules, and leaves the installed files in place.
 The preview lists each file, and the usual rules apply: a file that you **edited** is kept until you
 confirm it, a file that **git tracks** is removed only after you confirm it (in a shared repository
 the removal then reaches every teammate when you commit it), a symbolic link is never followed, and an
-unparseable config file is refused.
+unparseable config file is refused. The installed files that git tracks are listed as **Committed
+file** and confirmed together with one checkbox, **Remove WhyGraph's N committed files**. **Overwrite
+my edits too** does not confirm them.
 
 ### Agents that are no longer supported { #retired-agents }
 

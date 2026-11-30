@@ -257,6 +257,37 @@ describe("InitPreview", () => {
     expect(screen.getByText(/1 to create, 1 already there/)).toBeInTheDocument();
   });
 
+  it("confirms a removed agent's committed files with one checkbox", async () => {
+    const user = userEvent.setup();
+    const onConfirmChange = vi.fn();
+    const tracked = { status: "needs_confirmation" as const, agent: "vscode", reason: "tracked by git", diff: "-x\n" };
+    render(
+      <InitPreview
+        result={result(
+          [],
+          [
+            file({ file: ".github/agents/a.agent.md", ...tracked }),
+            file({ file: "AGENTS.md", ...tracked, agent: "codex" }),
+            file({ file: ".claude/agents/b.md", status: "needs_confirmation", reason: "edited since WhyGraph installed it" }),
+          ],
+        )}
+        selectedAgents={["claude"]}
+        confirmed={new Set()}
+        onConfirmChange={onConfirmChange}
+      />,
+    );
+    expect(screen.getByText(/1 edited by you, 2 committed to git/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("asset-AGENTS.md")).getByText("Committed file")).toBeInTheDocument();
+    expect(within(screen.getByTestId("asset-.claude/agents/b.md")).getByText("Edited")).toBeInTheDocument();
+    const row = screen.getByTestId("confirm-tracked-assets");
+    expect(row).toHaveTextContent("Remove WhyGraph's 2 committed files");
+    await user.click(within(row).getByRole("checkbox"));
+    expect(onConfirmChange.mock.calls).toEqual([
+      [".github/agents/a.agent.md", true],
+      ["AGENTS.md", true],
+    ]);
+  });
+
   it("lists an edited asset with its diff, left as is", () => {
     render(
       <InitPreview

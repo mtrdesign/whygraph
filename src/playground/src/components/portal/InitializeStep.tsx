@@ -12,7 +12,7 @@ import {
   type InitResult,
   type ProjectDetails,
 } from "../../api";
-import { CLAUDE_SETTINGS_FILE, isRetiredAgent } from "../../lib/agents";
+import { CLAUDE_SETTINGS_FILE, isRetiredAgent, TRACKED_REASON, trackedAssets } from "../../lib/agents";
 import { errorInfo } from "../../lib/apiErrors";
 import { loadDetected } from "../../lib/detected";
 import { usePortalState } from "../../lib/identity";
@@ -149,14 +149,18 @@ export function InitializeStep({
   const unconfirmed = pending.filter((f) => !confirmed.has(f) && f !== CLAUDE_SETTINGS_FILE);
   const doneUnconfirmed = (done?.needs_confirmation ?? []).filter((f) => f !== CLAUDE_SETTINGS_FILE);
   // Bundled files the person edited, whose packaged copy changed: left alone unless forced.
-  const editedAssets = (preview.data?.asset_files ?? []).filter((f) => f.status === "needs_confirmation");
+  const editedAssets = (preview.data?.asset_files ?? []).filter(
+    (f) => f.status === "needs_confirmation" && f.reason !== TRACKED_REASON,
+  );
+  // Installed files git tracks (a removed agent's): confirmed with one checkbox, never by force.
+  const pendingAssets = trackedAssets(preview.data?.asset_files ?? []);
 
   const init = useMutation({
     mutationFn: () =>
       projectApi(slug).init({
         agents,
         agent_actions: agentActions,
-        confirm_tracked: pending.filter((f) => confirmed.has(f)),
+        confirm_tracked: [...pending, ...pendingAssets].filter((f) => confirmed.has(f)),
         ...(force && { force }),
         ...(update && { acknowledge_upstream: true }),
         ...(replaceCodegraph.length > 0 && { replace_codegraph: replaceCodegraph }),

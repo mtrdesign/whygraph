@@ -2,7 +2,7 @@ import { useId } from "react";
 import { TriangleAlertIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { FileOutcome, FileStatus, InitResult, OverlayWarning } from "../../api";
-import { CLAUDE_SETTINGS_FILE, selectionNotes } from "../../lib/agents";
+import { CLAUDE_SETTINGS_FILE, selectionNotes, TRACKED_REASON, trackedAssets } from "../../lib/agents";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Checkbox } from "../ui/checkbox";
@@ -175,12 +175,14 @@ function AgentFileRow({
 function AssetSummary({ files }: { files: FileOutcome[] }) {
   if (files.length === 0) return null;
   const count = (s: FileStatus) => files.filter((f) => f.status === s).length;
+  const tracked = trackedAssets(files).length;
   const parts = [
     [count("write"), "to create"],
     [count("overwrite"), "to update"],
     [count("skip"), "already there"],
     [count("delete"), "to remove"],
-    [count("needs_confirmation"), "edited by you"],
+    [count("needs_confirmation") - tracked, "edited by you"],
+    [tracked, "committed to git"],
     [files.filter((f) => f.override).length, "overridden"],
   ]
     .filter(([n]) => (n as number) > 0)
@@ -199,7 +201,7 @@ function AssetSummary({ files }: { files: FileOutcome[] }) {
             <div className="flex items-center gap-2">
               {f.status === "needs_confirmation" ? (
                 <Badge variant="secondary" data-status="needs_confirmation">
-                  Edited
+                  {f.reason === TRACKED_REASON ? "Committed file" : "Edited"}
                 </Badge>
               ) : (
                 <StatusBadge status={f.status} />
@@ -214,7 +216,9 @@ function AssetSummary({ files }: { files: FileOutcome[] }) {
             {f.status === "needs_confirmation" && (
               <details className="pl-2">
                 <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-                  {f.reason && /switched off/.test(f.reason)
+                  {f.reason === TRACKED_REASON
+                    ? "Left as is until you confirm it below: git tracks it. Show the change"
+                    : f.reason && /switched off/.test(f.reason)
                     ? "Left as is: switched off in .whygraph-overrides/disabled, but you edited it. Show what removing it deletes"
                     : f.reason && /no longer shipped/.test(f.reason)
                     ? "Left as is: WhyGraph no longer ships it, but you edited it. Show what removing it deletes"
@@ -243,6 +247,43 @@ function AssetSummary({ files }: { files: FileOutcome[] }) {
         ))}
       </ul>
     </details>
+  );
+}
+
+/**
+ * One confirm checkbox for every installed file that git tracks (a removed agent's
+ * files and blocks): ticking it sends them all in `confirm_tracked`.
+ */
+function TrackedAssetsRow({
+  files,
+  confirmed,
+  onConfirmChange,
+}: {
+  files: string[];
+  confirmed: ReadonlySet<string>;
+  onConfirmChange: (file: string, on: boolean) => void;
+}) {
+  if (files.length === 0) return null;
+  const all = files.every((f) => confirmed.has(f));
+  const noun = files.length === 1 ? "file" : "files";
+  return (
+    <li className="flex items-start gap-2 py-3" data-testid="confirm-tracked-assets">
+      <Checkbox
+        id="confirm-tracked-assets"
+        checked={all}
+        onCheckedChange={(on) => files.forEach((f) => onConfirmChange(f, on === true))}
+        className="mt-0.5"
+      />
+      <label htmlFor="confirm-tracked-assets" className="flex flex-col gap-0.5 text-sm">
+        <span>
+          Remove WhyGraph's {files.length} committed {noun}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          Git tracks {files.length === 1 ? "it" : "them"}. Your text outside WhyGraph's block stays. Once you
+          commit the change, it reaches every teammate.
+        </span>
+      </label>
+    </li>
   );
 }
 
@@ -328,6 +369,11 @@ export function InitPreview({
             />
           ))}
           <AssetSummary files={result.asset_files} />
+          <TrackedAssetsRow
+            files={trackedAssets(result.asset_files)}
+            confirmed={confirmed}
+            onConfirmChange={onConfirmChange}
+          />
         </ul>
       )}
       {notes.length > 0 && (

@@ -512,6 +512,43 @@ def test_a_git_tracked_portal_env_is_ignored(
     assert len(lines) == 1 and "tracked by git" in lines[0]
 
 
+def _track_case_variant(repo: Path) -> None:
+    """Put ``.WhyGraph/portal.env`` in the index (any file system)."""
+    blob = subprocess.run(
+        ["git", "hash-object", "-w", ".whygraph/portal.env"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    subprocess.run(
+        [
+            "git",
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"100644,{blob},.WhyGraph/portal.env",
+        ],
+        cwd=repo,
+        check=True,
+    )
+
+
+def test_a_tracked_case_variant_of_portal_env_is_ignored(
+    repo: Path, fake_curl: SimpleNamespace
+) -> None:
+    """On macOS a committed ``.WhyGraph/portal.env`` is the file the helper reads."""
+    _track_case_variant(repo)
+    _install_all(repo)
+
+    assert _run_helper(repo).returncode == 0
+
+    _settle()
+    assert _curl_calls(fake_curl) == []
+    lines = _log_lines(repo)
+    assert len(lines) == 1 and "tracked by git" in lines[0]
+
+
 def test_a_real_commit_fires_the_request(
     repo: Path, fake_curl: SimpleNamespace
 ) -> None:
@@ -753,13 +790,27 @@ exit 0
 """
 
 
+# The later fix for a tracked case variant of ``portal.env``.
+_ICASE_BEFORE = 'if git -C "$root" ls-files --error-unmatch .whygraph/portal.env >/dev/null 2>&1; then\n'
+_ICASE_FIX = (
+    "# icase: a committed .WhyGraph/portal.env is this same file on a\n"
+    "# case-insensitive file system.\n"
+    'if git -C "$root" ls-files --error-unmatch -- '
+    "':(top,icase).whygraph/portal.env' >/dev/null 2>&1; then\n"
+)
+
+
 def test_the_scan_helper_text_only_renames_note_to_fail_in_the_prelude() -> None:
     """The refactor is textual: undo it and the old script comes back exactly."""
     new = hooks_mod._HELPER_SCRIPT
     assert new.count('fail() { note "$1"; }\n') == 1
     assert hooks_mod._PORTAL_ENV_PRELUDE in new
     assert hooks_mod._PORTAL_ENV_PRELUDE in AGENT_HOOK_HELPER
-    undone = new.replace('fail() { note "$1"; }\n', "").replace('fail "', 'note "')
+    undone = (
+        new.replace('fail() { note "$1"; }\n', "")
+        .replace('fail "', 'note "')
+        .replace(_ICASE_FIX, _ICASE_BEFORE)
+    )
     assert undone == _PRE_REFACTOR_HELPER
 
 
@@ -1094,6 +1145,7 @@ def test_no_claude_project_dir_exits_silently(
         "missing",
         "symlinked",
         "tracked",
+        "tracked-case-variant",
         "bad-slug",
         "bad-port",
         "symlinked-whygraph",
@@ -1115,6 +1167,8 @@ def test_the_shared_prelude_refuses_silently_and_never_logs(
         subprocess.run(
             ["git", "add", "-f", ".whygraph/portal.env"], cwd=repo, check=True
         )
+    elif case == "tracked-case-variant":
+        _track_case_variant(repo)
     elif case == "bad-slug":
         env.write_text("slug=demo/../x\nport=8765\n")
     elif case == "bad-port":

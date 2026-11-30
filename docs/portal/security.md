@@ -367,7 +367,8 @@ tree, so a commit pulled from a remote cannot replace it: git never checks files
 reads `.whygraph/portal.env` with `sed` and validates the two values it takes (a slug and a port); it
 never `source`s the file. The file has a third line, `plans_dir=`, which names the plans folder. The hook
 helper ignores it, and nothing that WhyGraph installs reads it any more (the plan-publish tool that did
-is gone). The helper ignores the file if git tracks it or it is a symbolic link, and it never
+is gone). The helper ignores the file if git tracks it (in any letter case, such as
+`.WhyGraph/portal.env`) or it is a symbolic link, and it never
 writes its log or pending flag through a symbolic link. It only ever sends a request to `127.0.0.1`
 and never runs a scan itself.
 

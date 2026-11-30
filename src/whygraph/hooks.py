@@ -80,7 +80,9 @@ _PORTAL_ENV_PRELUDE = """\
 env_file="$wg/portal.env"
 [ -L "$env_file" ] && fail ".whygraph/portal.env is a symbolic link; ignored"
 [ -f "$env_file" ] || fail "no .whygraph/portal.env; initialize this repo in the WhyGraph portal"
-if git -C "$root" ls-files --error-unmatch .whygraph/portal.env >/dev/null 2>&1; then
+# icase: a committed .WhyGraph/portal.env is this same file on a
+# case-insensitive file system.
+if git -C "$root" ls-files --error-unmatch -- ':(top,icase).whygraph/portal.env' >/dev/null 2>&1; then
   fail ".whygraph/portal.env is tracked by git; ignored"
 fi
 # Parsed, never sourced: only these two values are read, then validated.

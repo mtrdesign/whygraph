@@ -1,6 +1,6 @@
 # Unreleased
 
-The UI inventory is removed, to keep the agent harness simple.
+The UI inventory is removed, to keep the agent harness simple, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
@@ -12,3 +12,10 @@ The UI inventory is removed, to keep the agent harness simple.
   it. The next scan deletes the old file, unless git tracks it. For UI files, `wg-why` now tells the
   agent to search the code for a shared component before it writes a new one. Run **Update agent
   files** once in each project. See [The UI inventory](../portal/agents.md#ui-inventory).
+
+## Fixes
+
+- **A tracked `portal.env` in another letter case.** The git hook helper and the agent hook helper
+  ignore `.whygraph/portal.env` when git tracks it. On a case-insensitive file system, such as the
+  macOS default, a committed `.WhyGraph/portal.env` is the same file, but the check did not see it. The
+  check now ignores letter case. **Update agent files** writes the new helpers.

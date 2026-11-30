@@ -1,20 +1,20 @@
 {
-  "arm": "mcp",
+  "arm": "core",
   "summary": [
-    "NB-1 note-only task 1, with the note: pass $0.20 (1 attempt(s))",
-    "NB-1 note-only task 1, with the note: pass $0.16 (1 attempt(s))",
-    "NB-1 note-only task 1, with the note: pass $0.16 (1 attempt(s))",
-    "NB-1 note-only task 1, with the note: pass $0.24 (1 attempt(s))",
-    "NB-1 note-only task 1, with the note: pass $0.16 (1 attempt(s))",
-    "NB-2 note-only task 2, with the note: pass $0.29 (1 attempt(s))",
-    "NB-2 note-only task 2, with the note: pass $0.28 (1 attempt(s))",
-    "NB-2 note-only task 2, with the note: pass $0.24 (1 attempt(s))",
-    "NB-2 note-only task 2, with the note: pass $0.22 (1 attempt(s))",
-    "NB-2 note-only task 2, with the note: pass $0.24 (1 attempt(s))",
-    "NB-3 note-only task 3, with the note: pass $0.22 (1 attempt(s))",
-    "NB-3 note-only task 3, with the note: pass $0.25 (1 attempt(s))",
-    "NB-3 note-only task 3, with the note: pass $0.23 (1 attempt(s))",
-    "NB-3 note-only task 3, with the note: pass $0.24 (1 attempt(s))",
-    "NB-3 note-only task 3, with the note: pass $0.23 (1 attempt(s))"
+    "AB-1 benchmark S1, blank: recorded $0.25 (1 attempt(s))",
+    "AB-1 benchmark S1, blank: recorded $0.22 (1 attempt(s))",
+    "AB-1 benchmark S1, blank: recorded $0.25 (1 attempt(s))",
+    "AB-1 benchmark S1, blank: recorded $0.26 (1 attempt(s))",
+    "AB-1 benchmark S1, blank: recorded $0.24 (1 attempt(s))",
+    "AB-2 benchmark S2, blank: recorded $0.15 (1 attempt(s))",
+    "AB-2 benchmark S2, blank: recorded $0.18 (1 attempt(s))",
+    "AB-2 benchmark S2, blank: recorded $0.17 (1 attempt(s))",
+    "AB-2 benchmark S2, blank: recorded $0.17 (1 attempt(s))",
+    "AB-2 benchmark S2, blank: recorded $0.16 (1 attempt(s))",
+    "AB-3 benchmark S3, blank: recorded $0.14 (1 attempt(s))",
+    "AB-3 benchmark S3, blank: recorded $0.15 (1 attempt(s))",
+    "AB-3 benchmark S3, blank: recorded $0.15 (1 attempt(s))",
+    "AB-3 benchmark S3, blank: recorded $0.13 (1 attempt(s))",
+    "AB-3 benchmark S3, blank: recorded $0.17 (1 attempt(s))"
   ]
 }

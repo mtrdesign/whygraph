@@ -50,6 +50,17 @@ export const RETIRED_AGENTS: RetiredAgentInfo[] = [
   { id: "codex", label: "Codex", file: ".codex/config.toml" },
 ];
 
+/**
+ * The reason `remove_agent_files` gives a file it leaves until the person confirms
+ * it, because git tracks it (`assets.py` `_TRACKED`). Such a file is confirmed
+ * through `confirm_tracked`, never through "Overwrite my edits too".
+ */
+export const TRACKED_REASON = "tracked by git";
+
+/** Asset files left until the person confirms them because git tracks them. */
+export const trackedAssets = (files: readonly { status: string; reason?: string | null; file: string }[]): string[] =>
+  files.filter((f) => f.status === "needs_confirmation" && f.reason === TRACKED_REASON).map((f) => f.file);
+
 /** Why a retired agent's wiring is removed (the Set up step's reason). */
 export const RETIRED_REASON = "VS Code and Codex are no longer supported";
 

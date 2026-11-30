@@ -46,8 +46,7 @@ The planning commands take flags: `/whygraph-plan` accepts `--shallow`, `--deep`
 `CLAUDE.md`; see [Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md).
 
 Cursor's slash commands (`/rationale`, `/whygraph-plan`, `/whygraph-implement`, `/whygraph-ui-check`, `/whygraph-note`) are installed as skills under
-`.cursor/skills/`. Cursor also loads `.claude/skills/`, so with both Claude Code and Cursor selected each
-command shows up twice in Cursor's slash menu. A project initialized by an earlier build has old
+`.cursor/skills/`. A project initialized by an earlier build has old
 `.cursor/commands/` files: **Update agent files** removes them (it asks first if you edited one). Copilot also reads
 `AGENTS.md`, so with both VS Code and Codex selected the two always-on blocks overlap.
 

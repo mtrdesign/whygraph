@@ -792,6 +792,63 @@ def test_initialize_two_agents_write_two_files(repo: Path) -> None:
     assert result.configured_agents == ("claude", "codex")
 
 
+def _init_agents(repo: Path, names: list[str], **kwargs):
+    return initialize_project(
+        repo,
+        agents=names,
+        hooks=False,
+        mcp=HttpMcp(slug="demo"),
+        marker=None,
+        **kwargs,
+    )
+
+
+def test_cursor_skips_skills_when_claude_is_also_selected(repo: Path) -> None:
+    result = _init_agents(repo, ["claude", "cursor"])
+
+    assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert not (repo / ".cursor" / "skills").exists()
+    assert not any(f.file.startswith(".cursor/skills/") for f in result.asset_files)
+
+
+def test_cursor_alone_keeps_its_own_skills(repo: Path) -> None:
+    _init_agents(repo, ["cursor"])
+
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert (repo / ".cursor" / "skills" / "wg-note" / "SKILL.md").is_file()
+
+
+def test_cursor_skills_are_not_excluded_when_claude_is_removed(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
+
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+
+
+def test_both_agents_retire_an_earlier_cursor_skills_copy(repo: Path) -> None:
+    _init_agents(repo, ["cursor"])
+    skill = repo / ".cursor" / "skills" / "wg-why" / "SKILL.md"
+    edited = repo / ".cursor" / "skills" / "wg-note" / "SKILL.md"
+    edited.write_text("MY EDIT")
+    reason = "Claude Code's copy of the skills serves Cursor too"
+
+    preview = _init_agents(repo, ["claude", "cursor"], dry_run=True)
+    real = _init_agents(repo, ["claude", "cursor"])
+
+    assert preview.asset_files == real.asset_files
+    by_file = {f.file: f for f in real.asset_files}
+    gone = by_file[".cursor/skills/wg-why/SKILL.md"]
+    asked = by_file[".cursor/skills/wg-note/SKILL.md"]
+    assert gone.status == "delete" and gone.reason == reason
+    assert asked.status == "needs_confirmation"
+    assert asked.reason is not None and asked.reason.startswith(reason)
+    assert not skill.exists() and edited.read_text() == "MY EDIT"
+    assert sorted(real.assets["cursor"].excluded) == sorted([skill, edited])
+    assert real.assets["cursor"].disabled == []
+
+
 def test_initialize_http_writes_urls_and_refused_is_reported(repo: Path) -> None:
     (repo / ".vscode").mkdir()
     (repo / ".vscode" / "mcp.json").write_text('{\n // c\n "servers": {}\n}\n')

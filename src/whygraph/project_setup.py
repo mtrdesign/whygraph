@@ -331,6 +331,7 @@ def initialize_project(
                 force=force,
                 dry_run=dry_run,
                 acknowledge_upstream=acknowledge_upstream,
+                exclude=_asset_exclude(name, actions),
             )
             asset_results[name] = installed
             warnings.extend(installed.overlay_warnings)
@@ -457,6 +458,17 @@ def _touched_paths(
     yield from paths
 
 
+def _asset_exclude(agent: str, actions: Mapping[str, str]) -> tuple[str, ...]:
+    """Bundled prefixes ``agent`` does not ship in this call.
+
+    Cursor reads ``.claude/skills/`` too, so with Claude Code also being
+    installed its own ``skills/`` copy would show every skill twice. With
+    Cursor alone it keeps its own.
+    """
+    both = actions.get("claude") == "migrate" and actions.get("cursor") == "migrate"
+    return ("skills/",) if agent == "cursor" and both else ()
+
+
 def _asset_destinations(src, dest: Path) -> list[Path]:
     """Mirror a bundled asset tree onto ``dest`` without touching ``dest``."""
     out: list[Path] = []
@@ -483,7 +495,11 @@ def _asset_outcomes(
     ):
         for p in paths:
             rel = Path(p).relative_to(root).as_posix()
-            if status == "delete" and p in result.disabled:
+            if status in ("delete", "needs_confirmation") and p in result.excluded:
+                reason = "Claude Code's copy of the skills serves Cursor too"
+                if status == "needs_confirmation":
+                    reason += ", and this one was edited since it was installed"
+            elif status == "delete" and p in result.disabled:
                 reason: str | None = "switched off in .whygraph-overrides/disabled"
             elif status == "needs_confirmation" and p in result.disabled:
                 reason = (

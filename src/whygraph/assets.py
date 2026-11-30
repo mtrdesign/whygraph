@@ -220,6 +220,10 @@ class InstallResult:
     disabled : list[Path]
         The paths in ``removed`` or ``retired`` that are there because
         ``.whygraph-overrides/disabled`` switched them off.
+    excluded : list[Path]
+        The paths in ``removed`` or ``retired`` that are there because the
+        caller passed ``exclude`` (not ``disabled``: the user did not
+        switch them off).
     overlay_warnings : list[OverlayWarning]
         Non-blocking notes about ``.whygraph-overrides/`` for this agent,
         without duplicates.
@@ -236,6 +240,7 @@ class InstallResult:
     upstream_diffs: dict[Path, str] = field(default_factory=dict)
     upstream_base_missing: set[Path] = field(default_factory=set)
     disabled: list[Path] = field(default_factory=list)
+    excluded: list[Path] = field(default_factory=list)
     overlay_warnings: list[OverlayWarning] = field(default_factory=list)
 
 
@@ -511,6 +516,7 @@ def install_assets(
     source: Traversable | Path | None = None,
     dry_run: bool = False,
     acknowledge_upstream: bool = False,
+    exclude: tuple[str, ...] = (),
 ) -> InstallResult:
     """Copy ``target``'s bundled asset tree into the project.
 
@@ -555,14 +561,21 @@ def install_assets(
         a behind file keeps its base and is reported again. The upstream
         diff is reported either way. The portal passes ``True`` only when
         "Update agent files" is ticked.
+    exclude : tuple of str, default ()
+        Path prefixes inside the bundled tree (``"skills/"``) that this
+        install does not ship. An excluded file an earlier install wrote
+        is retired like a ``disabled`` one (deleted when unedited, asked
+        about when edited) but is reported in
+        :attr:`InstallResult.excluded`, not ``disabled``. An excluded
+        append-merged file is simply not merged.
 
     Returns
     -------
     InstallResult
         Per-file outcome (written / skipped / overwritten /
         needs_confirmation / removed, with diffs), the overrides, the
-        upstream diffs of behind replacements, the files switched off and
-        the overlay warnings.
+        upstream diffs of behind replacements, the files switched off or
+        excluded and the overlay warnings.
 
     Raises
     ------
@@ -614,6 +627,11 @@ def install_assets(
     effective, held, warnings = _effective_tree(
         src, overlay, merge_set, known_old, target.assets_dest
     )
+    excluded_rels = (
+        {rel for rel in effective if rel.startswith(exclude)} if exclude else set()
+    )
+    for rel in excluded_rels:
+        del effective[rel]
     plan = _Plan(
         agent=target.name,
         root=project_root,
@@ -633,13 +651,13 @@ def install_assets(
             result.overrides[dest_root.joinpath(*rel.split("/"))] = eff.override
 
     bundled = _bundled_paths(src)
-    disabled = bundled - set(effective) - held - merge_set
+    disabled = bundled - set(effective) - held - merge_set - excluded_rels
     retired = retired_assets(
         target,
         plan.old,
         source=src,
         present=set(effective) | held,
-        extra_known=_disabled_overrides(src, overlay, disabled),
+        extra_known=_disabled_overrides(src, overlay, disabled | excluded_rels),
     )
     for rel, known in retired.items():
         _retire(rel, known, dest_root, plan)
@@ -647,6 +665,10 @@ def install_assets(
         path = dest_root.joinpath(*rel.split("/"))
         if path in result.removed or path in result.retired:
             result.disabled.append(path)
+    for rel in sorted(excluded_rels):
+        path = dest_root.joinpath(*rel.split("/"))
+        if path in result.removed or path in result.retired:
+            result.excluded.append(path)
 
     bases = _track_bases(
         project_root,

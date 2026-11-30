@@ -793,6 +793,86 @@ def test_dry_run_reports_a_retired_file_without_removing_it(tmp_path: Path) -> N
     assert _manifest(project) == before
 
 
+# ---- exclude: a prefix this install does not ship -------------------------
+
+
+def _cursor_skill(project: Path, name: str = "wg-why") -> Path:
+    return project / ".cursor" / "skills" / name / "SKILL.md"
+
+
+def test_exclude_writes_the_rule_only(tmp_path: Path) -> None:
+    cursor = agents.resolve_agent("cursor")
+
+    result = assets.install_assets(cursor, tmp_path, exclude=("skills/",))
+
+    rule = tmp_path / ".cursor" / "rules" / "whygraph.mdc"
+    assert result.written == [rule]
+    assert not (tmp_path / ".cursor" / "skills").exists()
+    assert result.excluded == [] and result.disabled == []
+    assert not any(k.startswith("cursor/skills/") for k in _manifest(tmp_path)["files"])
+
+
+def test_exclude_retires_unedited_skills_and_reports_them_as_excluded(
+    tmp_path: Path,
+) -> None:
+    cursor = agents.resolve_agent("cursor")
+    assets.install_assets(cursor, tmp_path)
+    why, note = _cursor_skill(tmp_path), _cursor_skill(tmp_path, "wg-note")
+    assert why.is_file() and note.is_file()
+
+    result = assets.install_assets(cursor, tmp_path, exclude=("skills/",))
+
+    assert sorted(result.removed) == [note, why]
+    assert sorted(result.excluded) == [note, why]
+    assert result.disabled == [] and result.needs_confirmation == []
+    assert not (tmp_path / ".cursor" / "skills").exists()
+    assert (tmp_path / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert not any(k.startswith("cursor/skills/") for k in _manifest(tmp_path)["files"])
+
+
+def test_exclude_asks_before_removing_an_edited_skill(tmp_path: Path) -> None:
+    cursor = agents.resolve_agent("cursor")
+    assets.install_assets(cursor, tmp_path)
+    why, note = _cursor_skill(tmp_path), _cursor_skill(tmp_path, "wg-note")
+    why.write_text("MY EDIT")
+
+    result = assets.install_assets(cursor, tmp_path, exclude=("skills/",))
+
+    assert result.needs_confirmation == [why] and result.retired == [why]
+    assert sorted(result.excluded) == [note, why]
+    assert result.disabled == []
+    assert why.read_text() == "MY EDIT" and not note.exists()
+    assert "cursor/skills/wg-why/SKILL.md" in _manifest(tmp_path)["files"]
+
+    forced = assets.install_assets(cursor, tmp_path, force=True, exclude=("skills/",))
+    assert forced.removed == [why] and not why.exists()
+
+
+def test_exclude_dry_run_equals_the_real_run(tmp_path: Path) -> None:
+    cursor = agents.resolve_agent("cursor")
+    assets.install_assets(cursor, tmp_path)
+    _cursor_skill(tmp_path).write_text("MY EDIT")
+    before = _manifest(tmp_path)
+
+    preview = assets.install_assets(
+        cursor, tmp_path, exclude=("skills/",), dry_run=True
+    )
+    assert _manifest(tmp_path) == before and _cursor_skill(tmp_path).is_file()
+    real = assets.install_assets(cursor, tmp_path, exclude=("skills/",))
+
+    assert dataclasses.asdict(preview) == dataclasses.asdict(real)
+
+
+def test_dropping_the_exclusion_brings_the_skills_back(tmp_path: Path) -> None:
+    cursor = agents.resolve_agent("cursor")
+    assets.install_assets(cursor, tmp_path, exclude=("skills/",))
+
+    result = assets.install_assets(cursor, tmp_path)
+
+    assert _cursor_skill(tmp_path) in result.written
+    assert _cursor_skill(tmp_path, "wg-note").is_file()
+
+
 def test_symlink_at_a_retired_path_is_left_alone(tmp_path: Path) -> None:
     src, project, do_it = _retire_do_it(tmp_path)
     outside = tmp_path / "outside.md"

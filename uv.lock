@@ -2260,7 +2260,7 @@ wheels = [
 
 [[package]]
 name = "whygraph"
-version = "2.11.0"
+version = "2.11.1"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

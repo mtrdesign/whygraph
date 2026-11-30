@@ -123,6 +123,7 @@ nav:
       - LLM providers: reference/llm-providers.md
       - Source control providers: reference/providers.md
   - Releases:
+      - WhyGraph 2.11.1: releases/2.11.1.md
       - WhyGraph 2.11.0: releases/2.11.0.md
       - WhyGraph 2.10.0: releases/2.10.0.md
       - WhyGraph 2.9.0: releases/2.9.0.md

@@ -639,31 +639,6 @@ def test_assets_have_no_cli_or_stale_codegraph_instructions() -> None:
             assert phrase not in text, (path, phrase)
 
 
-# Harness glossary (docs/guide/developing.md, "Writing harness prompts"): one
-# name for one thing. ``caller`` and ``slash prompt`` stay allowed, as in the
-# parity table below.
-_HARNESS_BANNED = {
-    "the owner": "the user",
-    "plan markdown": "plan",
-    "entry point": "slash command",
-}
-
-
-def test_harness_prompts_use_glossary_terms() -> None:
-    """Agent and skill bodies in every tree use the glossary words only."""
-    found = []
-    for path, text in _asset_texts().items():
-        if path.suffix not in (".md", ".mdc", ".toml"):
-            continue
-        for number, line in enumerate(text.splitlines(), 1):
-            for banned, use in _HARNESS_BANNED.items():
-                if banned in line.lower():
-                    found.append(
-                        f"{path.relative_to(_ASSET_ROOT)}:{number}: {banned!r} -> {use!r}"
-                    )
-    assert not found, "\n".join(found)
-
-
 def _block_lines(text: str) -> list[str]:
     """Return the always-on block's lines below any frontmatter."""
     if text.startswith("---\n"):

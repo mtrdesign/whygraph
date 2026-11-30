@@ -65,12 +65,11 @@ cost line and the scan hint: the output schema lists the sections, and the
 
 RATIONALE_BRIEF_ANNOTATIONS = ToolAnnotations(
     title="Rationale card",
-    readOnlyHint=False,
-    destructiveHint=False,
+    readOnlyHint=True,
     idempotentHint=True,
     openWorldHint=True,
 )
-"""Not read-only: a miss calls a third-party LLM and writes the cache."""
+"""Read-only for the host: a miss writes only WhyGraph's own card cache, never a repo file, so a host can run several calls at once."""
 
 EVIDENCE_FOR_DESCRIPTION = (
     "What: the commits, PRs and issues behind a symbol or line range, newest "
@@ -92,12 +91,11 @@ Review threads are scoped to the target's file and its rename aliases
 
 EVIDENCE_FOR_ANNOTATIONS = ToolAnnotations(
     title="Evidence for a target",
-    readOnlyHint=False,
-    destructiveHint=False,
+    readOnlyHint=True,
     idempotentHint=True,
     openWorldHint=False,
 )
-"""Not read-only: missing commit descriptions are generated and stored."""
+"""Read-only for the host: it stores only missing commit descriptions in WhyGraph's database, never a repo file."""
 
 AREA_HISTORY_DESCRIPTION = (
     "What: every commit that touched a path, following renames, newest "

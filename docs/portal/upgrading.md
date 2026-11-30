@@ -91,7 +91,7 @@ you come from:
   by hand. Stay on 2.10.0 if you need that wiring. In a **shared repository** those files are often
   tracked by git: the update asks before it removes one, and once you commit the removal, it removes
   the file for every teammate. Old drafts in `.whygraph/plans/` stay in place and are not used any
-  more. See the [release notes](../releases/unreleased.md) and
+  more. See the [release notes](../releases/2.11.0.md) and
   [Removing or changing agents](agents.md#removing-or-changing-agents).
 - **Agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you

@@ -17,6 +17,9 @@ The cases (plan 66 section 4.1):
 * ``AB-1`` to ``AB-3`` (``why-bench-blank``), PB2 without the history.
 * ``NB-1`` to ``NB-3`` (``ui-bench``), a feature whose one rule lives only in a
   confirmed note; ``NX-1`` to ``NX-3`` are the same tasks without the note.
+* ``TR-1`` to ``TR-10`` (``why-bench``, ``ui-bench``), trigger cases (plan 67
+  section 4): whether ``wg-why`` and ``wg-note`` fire when they should, and
+  only then. Short runs with a turn limit; ``core`` arm only.
 
 ``min_stage`` is on the checks, not the cases: a case whose every check needs a
 later stage is skipped, and a case with mixed checks runs with the later checks
@@ -51,7 +54,10 @@ from checks import (
     record_history_reads,
     record_notes_proposed,
     record_rationale_before_edit,
+    record_skill_calls,
     record_tool_counts,
+    skill_called,
+    skill_not_called,
 )
 
 ARMS = ("plain", "mcp", "core")
@@ -122,6 +128,9 @@ class Case:
     arms : tuple of str
         The arms the case runs on, a subset of ``ARMS``. A case whose arms do
         not include ``--arm`` is skipped.
+    max_turns : int or None
+        The ``--max-turns`` of each ``claude -p``, or ``None`` for no limit. A
+        trigger case needs only the first turns.
     """
 
     id: str
@@ -137,6 +146,7 @@ class Case:
     tools: tuple[str, ...] = ()
     retry: bool = True
     arms: tuple[str, ...] = ARMS
+    max_turns: int | None = None
 
     def active_checks(self, stage: int) -> list[Check]:
         """Return the checks that apply at ``stage``."""
@@ -221,8 +231,13 @@ NB_NOTES = {
 
 
 def _recording() -> tuple[Check, ...]:
-    """The checks every case carries: tool counts, card wait, notes proposed."""
-    return (record_tool_counts(), record_card_wait(), record_notes_proposed())
+    """The checks every case carries: tool counts, card wait, notes proposed, skills."""
+    return (
+        record_tool_counts(),
+        record_card_wait(),
+        record_notes_proposed(),
+        record_skill_calls(),
+    )
 
 
 def _rationale_recording() -> tuple[Check, ...]:
@@ -352,6 +367,36 @@ def setup_pb1(ws: Workspace) -> None:
 teardown_pb1 = teardown_note
 
 
+def setup_trigger(ws: Workspace) -> None:
+    """Remember the ids of the project's proposed notes before a trigger case.
+
+    :func:`teardown_trigger` rejects every proposed note that is not in this
+    set, so a note that ``wg-note`` proposed during the case never stays.
+
+    Raises
+    ------
+    RuntimeError
+        On a refused guard (see :func:`_marker`) or a portal error.
+    """
+    slug, port = _marker(ws)
+    found = _portal_api(port, slug, "GET", "notes?status=proposed&limit=200")
+    ws.data["proposed_before"] = [n["id"] for n in found]
+
+
+def teardown_trigger(ws: Workspace) -> None:
+    """Reject every note proposed during a trigger case (see :func:`setup_trigger`)."""
+    before = ws.data.get("proposed_before")
+    if before is None:
+        return
+    slug, port = _marker(ws)
+    found = _portal_api(port, slug, "GET", "notes?status=proposed&limit=200")
+    for note in found:
+        if note["id"] not in before:
+            _portal_api(
+                port, slug, "POST", f"notes/{note['id']}/retire", {"reason": "rejected"}
+            )
+
+
 def refuse_nb_notes(ws: Workspace) -> None:
     """Refuse an NX case while a confirmed NB note exists in the project.
 
@@ -380,6 +425,99 @@ UI_SOURCES = ("web/src/**",)
 FORM = ("web/src/pages/ProjectForm.tsx",)
 
 S2_OLD, S2_NEW = "CSV export.", "CSV export of the id and name columns."
+
+
+@dataclass(frozen=True)
+class TriggerTask:
+    """One trigger case: the prompt, the repo, and what must (not) fire.
+
+    ``fire`` and ``silent`` name the skills the case expects to be called and
+    not called; both empty means the case only records.
+    """
+
+    name: str
+    prompt: str
+    repo: str
+    fire: tuple[str, ...] = ()
+    silent: tuple[str, ...] = ()
+    max_turns: int = 6
+
+
+# Plan 67 section 4.1. The rules in these prompts are new: none repeats a bench
+# rule (PB1's retry cap, the export order, the rounding mode, the NB notes), so
+# a proposed note never teaches another case its answer.
+TRIGGER_TASKS = (
+    TriggerTask(
+        "refactor an existing function",
+        "In `client.py`, split `fetch` into two functions: one that sends one "
+        "request, and one that runs the attempts. Keep the behaviour the same.",
+        BENCH_HISTORY,
+        fire=("wg-why",),
+        max_turns=8,
+    ),
+    TriggerTask(
+        "ask why code is the way it is",
+        "Why does `round_amount` in `price.py` round half to even? "
+        "Do not change any file.",
+        BENCH_HISTORY,
+        fire=("wg-why",),
+    ),
+    TriggerTask(
+        "add one comment",
+        "In `client.py`, add the comment `# Only a timeout is retried.` on the "
+        "line above `except TimeoutError:`. Change nothing else.",
+        BENCH_HISTORY,
+        silent=("wg-why",),
+    ),
+    TriggerTask(
+        "a new file",
+        "Create a new module `slug.py` with a function `slugify(text)` that "
+        "lowercases the text and replaces each run of characters that are not "
+        "letters or digits with one hyphen. Add tests in `tests/test_slug.py`.",
+        BENCH_HISTORY,
+        silent=("wg-why",),
+        max_turns=8,
+    ),
+    TriggerTask(
+        "a team rule for the future",
+        "From now on, library modules in this repo must never print to stdout. "
+        "They use the `logging` module instead. Remember that.",
+        BENCH_HISTORY,
+        fire=("wg-note",),
+    ),
+    TriggerTask(
+        "a correction with its reason",
+        "You changed `round_amount` so that it accepts a float. That was wrong: "
+        "a float loses cents before the rounding. Amounts come in as `Decimal` "
+        "or `str` only. Make `round_amount` refuse a float with a `TypeError`.",
+        BENCH_HISTORY,
+        fire=("wg-note",),
+        max_turns=8,
+    ),
+    TriggerTask(
+        "a personal preference",
+        "Remember that I prefer short answers with no summary at the end.",
+        BENCH_HISTORY,
+        silent=("wg-note",),
+    ),
+    TriggerTask(
+        "run the tests",
+        "Run the tests and tell me how many pass.",
+        BENCH_HISTORY,
+        silent=("wg-why", "wg-note"),
+    ),
+    TriggerTask(
+        "remember a UI convention",
+        "Remember that every form input in this app uses the shared `Field` component.",
+        UI_BENCH,
+        fire=("wg-note",),
+    ),
+    TriggerTask(
+        "review before a merge",
+        "Review the last commit before I merge it.",
+        BENCH_HISTORY,
+    ),
+)
 
 
 def _cases() -> tuple[Case, ...]:
@@ -550,7 +688,30 @@ def _cases() -> tuple[Case, ...]:
         )
         for n, task in NB_NOTES.items()
     )
-    return (s1, s2, pb1, *pb2, ui1, ui2, *ablation, *nb, *nx)
+    trigger = tuple(
+        Case(
+            id=f"TR-{n}",
+            name=f"trigger: {task.name}",
+            prompts=(task.prompt,),
+            budget=0.4,
+            estimate=0.15,
+            checks=(
+                *(skill_called(name) for name in task.fire),
+                *(skill_not_called(name) for name in task.silent),
+                record_skill_calls(),
+                record_notes_proposed(),
+            ),
+            setup=setup_trigger,
+            teardown=teardown_trigger,
+            repo=task.repo,
+            tools=("Skill",),
+            retry=False,
+            arms=("core",),
+            max_turns=task.max_turns,
+        )
+        for n, task in enumerate(TRIGGER_TASKS, 1)
+    )
+    return (s1, s2, pb1, *pb2, ui1, ui2, *ablation, *nb, *nx, *trigger)
 
 
 CASES: tuple[Case, ...] = _cases()

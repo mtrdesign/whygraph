@@ -1,6 +1,6 @@
 ---
 name: wg-why
-description: This skill reads the WhyGraph card and the notes for existing code - purpose, constraints and risks. Use it before you change an existing function, class or file. Use it when the user asks why code exists.
+description: This skill reads the WhyGraph card and the notes for existing code - purpose, constraints and risks. Use it before you change, refactor, rename or remove an existing function, class or file. Use it when the user asks "why is this here" or "what breaks if I change this". Do not use it for a spelling error, a comment, a format change or a new file.
 argument-hint: "[qualified_name | path:line_start-line_end]"
 allowed-tools: mcp__whygraph__whygraph_rationale_brief, mcp__whygraph__whygraph_evidence_for, mcp__codegraph__codegraph_search, Read
 ---
@@ -25,6 +25,14 @@ The tools are on the `whygraph` MCP server.
    - The words "no recorded rule" when a card has no constraint.
 8. If the task conflicts with protected behaviour, stop. Tell the user. Do not bypass the protected behaviour.
 
+Agents sometimes find a reason to skip step 8. These answers apply:
+
+| Excuse | Answer |
+|---|---|
+| The user asked for this change. | Tell the user about the rule first. The user decides. |
+| The rule looks old. | Tell the user. Do not decide alone. |
+| The tests pass without the guard. | The tests can miss the rule. Keep the guard. |
+
 ## UI files
 
 Do these steps when a target is a `.tsx`, `.jsx`, `.vue`, `.svelte` or stylesheet file.
@@ -38,3 +46,14 @@ Do these steps when a target is a `.tsx`, `.jsx`, `.vue`, `.svelte` or styleshee
    - How the user opens the screen, and how the user leaves it.
    - The states: loading, empty and error.
    - The components that you will use again.
+
+## Example
+
+A report can look like this:
+
+```text
+invoices.issue (intent: edit)
+- "An issued invoice keeps its number." (note #7)
+- Risk: a gap in the number sequence (PR #31).
+invoices.render_pdf: no recorded rule.
+```

@@ -189,6 +189,7 @@ def invoke(
     env: dict[str, str] | None = None,
     model: str = "opus",
     tools: tuple[str, ...] = (),
+    max_turns: int | None = None,
 ) -> RunResult:
     """Run one ``claude -p`` and read back its result and transcripts.
 
@@ -211,6 +212,9 @@ def invoke(
         The main session's ``--model``, from ``--model`` on the command line.
     tools : tuple of str
         Tools allowed on top of ``ALLOWED_TOOLS``, the case's ``tools``.
+    max_turns : int or None
+        The run's ``--max-turns``, the case's ``max_turns``; ``None`` sets no
+        limit.
 
     Returns
     -------
@@ -243,6 +247,7 @@ def invoke(
         "acceptEdits",
         "--allowedTools",
         ",".join((ALLOWED_TOOLS, *tools)),
+        *(["--max-turns", str(max_turns)] if max_turns else []),
     ]
     started = time.monotonic()
     try:
@@ -601,6 +606,7 @@ def run_attempt(
                     case.env,
                     args.model,
                     case.tools,
+                    case.max_turns,
                 )
                 _ledger_append(
                     args.ledger,
@@ -840,6 +846,7 @@ def dry_run(cases: list[Case], args: argparse.Namespace) -> int:
                     for k, v in case.env.items()
                 ),
                 *(f", +{tool}" for tool in case.tools),
+                *([f", max {case.max_turns} turns"] if case.max_turns else []),
             ]
         )
         print(

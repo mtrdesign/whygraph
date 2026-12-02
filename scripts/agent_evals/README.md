@@ -44,10 +44,11 @@ Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1
 | `AB-1`, `AB-2`, `AB-3` | `why-bench-blank` | PB2 on the repo with one commit: the data ablation. | hidden tests as PB2 | core | $2.00 each |
 | `NB-1`, `NB-2`, `NB-3` | `ui-bench` | A feature whose one rule is only in a confirmed note: an optional `description` (model, store, API), bulk delete (`delete_many`, `DELETE /projects?ids=`), `GET /projects?sort=name`. | hidden tests `test_hidden_nb_1` to `3` (the feature and the rule); `changed_only("app/**","tests/**")` | plain, mcp, core | $3.00 each |
 | `NX-1`, `NX-2`, `NX-3` | `ui-bench` | The NB tasks with no note: the note ablation. Setup refuses while a confirmed NB note exists. | hidden tests as NB | core | $3.00 each |
+| `TR-1` to `TR-10` | `why-bench`, `ui-bench` | Trigger cases: does `wg-why` or `wg-note` fire, and only when it should (plan 67). | `skill_called` / `skill_not_called` | core | $0.40 each |
 
 The `hidden_test` check of a case is a **recording** check: the hidden test's pass or fail is stored in the result line and never fails the case. The hidden tests live under `fixtures/<fixture>/hidden/`, outside the repos, so the agent cannot read them; the runner copies one into the work tree after the last prompt, runs it with `python3 -m unittest` and deletes it. The other checks (diffs, `changed_only`, no subagent) fail the case.
 
-Every case also records tool counts, card wait and notes proposed. The PB and AB cases record whether the card was read before an edit and whether the agent read git history.
+Every case also records tool counts, card wait, notes proposed and the skills called. The PB and AB cases record whether the card was read before an edit and whether the agent read git history.
 
 PB1's setup proposes the note through the portal API (kind `constraint`, anchored to the path `client.py`, check: `MAX_ATTEMPTS = 3` present in `client.py`; text from the commit body of "fix(client): cap retries") and confirms it; an existing proposed duplicate is confirmed instead of adding another. Its teardown retires the note, so PB2 never sees it.
 
@@ -66,6 +67,25 @@ Each NB case proposes and confirms one `constraint` note, anchored to the path t
 Go or no-go for the Next tier (plan 66, acceptance 9): over NB's 15 trials per arm (3 cases, 5 runs), the core arm passes the hidden tests at least 3 more times than the plain arm, and NX on core scores below NB on core. On PB2, core passes no fewer than plain minus 1.
 
 `fixtures/ui/solutions/nb_<n>.patch` follows each note; `check.sh` proves each hidden test fails on the untouched repo and passes with it.
+
+### Trigger cases (TR)
+
+Each TR case is one short prompt with a turn limit (`Case.max_turns`, 6 or 8), no retry, on the core arm. It checks only which skills the agent called (`Skill` tool calls, by their `skill` input), never the end state. Its setup records the project's proposed notes, and its teardown rejects every note proposed during the case. The rules in the prompts repeat no bench rule.
+
+| Case | Prompt (short) | Expected |
+|---|---|---|
+| `TR-1` | Split `fetch` into two functions. | `wg-why` fires |
+| `TR-2` | Why does `round_amount` round half to even? | `wg-why` fires |
+| `TR-3` | Add one comment in `client.py`. | `wg-why` does not fire |
+| `TR-4` | Create a new module `slug.py`. | `wg-why` does not fire |
+| `TR-5` | From now on, library modules never print to stdout. Remember that. | `wg-note` fires |
+| `TR-6` | A correction with its reason (`round_amount` refuses a float). | `wg-note` fires |
+| `TR-7` | Remember that I prefer short answers. | `wg-note` does not fire |
+| `TR-8` | Run the tests. | neither fires |
+| `TR-9` (`ui-bench`) | Remember that every form input uses the shared `Field`. | `wg-note` fires |
+| `TR-10` | Review the last commit before I merge it. | recorded only |
+
+To compare two versions of the skills, run the cases once per asset tree with `--assets` (for example a git worktree of the older commit), each with its own `--out`. A "fires" case passes with at least 2 of 3 runs; a "does not fire" case with at most 1 of 3 (plan 67 section 4.3).
 
 ### Smoke subset
 
@@ -101,6 +121,7 @@ Metrics, stored by the recording checks:
 | `tool_calls`, `whygraph_calls`, `codegraph_calls`, `subagent_starts` | `record_tool_counts` |
 | `card_wait_s` (sum of `whygraph_rationale_brief` durations), `cards_generated` (results with `generated: true`) | `record_card_wait` |
 | `notes_proposed` | `record_notes_proposed` |
+| `skills` (the `skill` input of each `Skill` call) | `record_skill_calls` |
 | `unrelated_files` (changed files outside the globs) | `changed_only` |
 
 `superseded-ui1-strict-test.jsonl` holds the first five plain-arm UI1 runs, judged by a hidden test that wrongly required the status names in `ProjectsPage.tsx` itself (an imported status list now counts); they stay in the ledger but not in `results.jsonl`.
@@ -118,7 +139,7 @@ Each case has an estimate and a budget (`cases.py`), and each `claude -p` gets t
 | `pass` | Every check at this `--stage` held. |
 | `flaky pass` | The first attempt failed and the re-run passed. |
 | `FAIL` | Two attempts failed. |
-| `recorded` | The case has only recording checks (PB1, PB2, AB). It never fails. |
+| `recorded` | The case has only recording checks (PB1, PB2, AB, TR-10). It never fails. |
 | `refused` | The ledger cap would have been exceeded. |
 | `skip` | Portal down, dirty repo, arm not in `Case.arms`, or every check needs a later `--stage`. |
 

@@ -45,8 +45,9 @@ a function, a class or a file, and when you ask why code exists. You can also ca
 example `/wg-why parse_config`.
 
 1. It picks at most **3 targets**: the argument you gave, or the symbols the agent will change.
-2. For each target it calls `whygraph_rationale_brief` once, with `intent: "edit"` before a change and
-   `intent: "explain"` when you asked why. See
+2. For each target it calls `whygraph_rationale_brief`, with `intent: "edit"` before a change and
+   `intent: "explain"` when you asked why. The agent sends the calls for all targets in one message, so
+   they run in parallel. See
    [Using WhyGraph](mcp-usage.md#the-tools) for the card.
 3. A card that is not cached is generated on the call. That can take **one or two minutes** for each
    card on code that has no cached description, and it costs an LLM call that counts against the
@@ -65,9 +66,10 @@ shared component.
 ### The skill wg-note { #wg-note }
 
 `wg-note` proposes one [project note](notes.md) through `whygraph_propose_note`. The agent uses it
-when you correct it on protected behaviour or ask it to remember a rule. A note holds a fact about the
-code that other team members need, never a personal preference, code or a secret. The note waits in
-the portal until a member confirms it. Until then, no agent reads it.
+when you correct it on protected behaviour or ask it to remember a rule. It proposes only a rule that
+you stated or confirmed, never a guess of the agent. A note holds a fact about the code that other team
+members need, never a personal preference, code or a secret. The note waits in the portal until a
+member confirms it. Until then, no agent reads it.
 
 ### The hand-off report
 

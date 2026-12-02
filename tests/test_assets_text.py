@@ -260,6 +260,35 @@ def test_skill_copies_are_identical_below_frontmatter(name: str) -> None:
     assert claude == cursor
 
 
+def _description(text: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith("description:"))
+
+
+@pytest.mark.parametrize("name", SKILL_NAMES)
+def test_skill_copies_share_one_description(name: str) -> None:
+    """The Claude Code and Cursor copies of a skill carry the same description."""
+    claude = _description(_read(f"claude-code/skills/{name}/SKILL.md"))
+    cursor = _description(_read(f"cursor/skills/{name}/SKILL.md"))
+    assert claude == cursor
+
+
+def test_skill_frontmatter_has_no_angle_brackets() -> None:
+    """No frontmatter value of a shipped skill holds `<` or `>`."""
+    for path in sorted(_ASSET_ROOT.glob("*/skills/*/SKILL.md")):
+        front = _read(str(path.relative_to(_ASSET_ROOT))).split("---")[1]
+        assert "<" not in front and ">" not in front, path
+
+
+def test_wg_why_allows_the_codegraph_search_tool() -> None:
+    """The Claude Code wg-why skill may call CodeGraph's search tool."""
+    from whygraph.agents import CODEGRAPH_SERVER_NAME
+
+    front = _read("claude-code/skills/wg-why/SKILL.md").split("---")[1]
+    line = next(x for x in front.splitlines() if x.startswith("allowed-tools:"))
+    tools = [t.strip() for t in line.split(":", 1)[1].split(",")]
+    assert f"mcp__{CODEGRAPH_SERVER_NAME}__codegraph_search" in tools
+
+
 def test_block_copies_differ_only_in_the_toolsearch_line() -> None:
     """The two block bodies match, apart from the Claude-only ToolSearch line."""
     assert block_copies_match(_read(BLOCK_FILES[0]), _read(BLOCK_FILES[1]))

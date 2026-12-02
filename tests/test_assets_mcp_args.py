@@ -51,11 +51,10 @@ def test_asset_tool_arguments_exist_in_the_tool_schemas() -> None:
 
 
 # The Core skills name a tool's arguments as code spans, not as a call (plan 66).
+# wg-why names only ``intent``: the target arguments are in the tool's own
+# schema, so the skill no longer repeats them (plan 67).
 _SKILL_ARGS = {
-    "wg-why": (
-        "whygraph_rationale_brief",
-        ("qualified_name", "path", "line_start", "line_end", "intent"),
-    ),
+    "wg-why": ("whygraph_rationale_brief", ("intent",)),
     "wg-note": (
         "whygraph_propose_note",
         ("kind", "qualified_name", "path", "area", "project_wide"),

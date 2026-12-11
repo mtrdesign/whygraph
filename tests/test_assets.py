@@ -23,6 +23,8 @@ from whygraph import agents, assets
 _CLAUDE_TREE = (
     "CLAUDE.md",
     "skills/wg-note/SKILL.md",
+    "skills/wg-plan/SKILL.md",
+    "skills/wg-plan/plan-format.md",
     "skills/wg-why/SKILL.md",
 )
 _CURSOR_TREE = (
@@ -48,7 +50,7 @@ def _tree_files(root) -> set[str]:
 
 
 def test_packaged_claude_assets_present() -> None:
-    """The Claude Code tree ships exactly the block and the two skills (plan 66 §3).
+    """The Claude Code tree ships exactly the block and its skills (plans 66, 68).
 
     Guards against a packaging regression: if hatch stopped shipping
     ``src/whygraph/assets/claude-code/`` for any reason, this test
@@ -59,7 +61,7 @@ def test_packaged_claude_assets_present() -> None:
 
 
 def test_packaged_cursor_assets_present() -> None:
-    """The Cursor tree ships exactly the always-on rule and the two skills."""
+    """The Cursor tree ships exactly the always-on rule and the two skills (no ``wg-plan``)."""
     root = assets.packaged_assets_for(agents.resolve_agent("cursor"))
     assert _tree_files(root) == set(_CURSOR_TREE)
 
@@ -228,8 +230,8 @@ def test_install_from_packaged_source(tmp_path: Path) -> None:
     assert (
         "## WhyGraph and CodeGraph" in (project / ".claude" / "CLAUDE.md").read_text()
     )
-    # 2 skills + CLAUDE.md (merge file, written fresh).
-    assert len(result.written) == 3
+    # Every file of the tree, CLAUDE.md (the merge file) written fresh.
+    assert len(result.written) == len(_CLAUDE_TREE)
 
 
 # ---- install_assets: defensive guard -------------------------------------

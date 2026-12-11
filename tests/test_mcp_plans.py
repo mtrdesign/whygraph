@@ -4,7 +4,8 @@ Plan 61 section 9.1 cases 3, 4, 4a, 4b, 4d, 4e and the pure half of 5.
 The harness fixtures are real harness-written plans:
 ``tests/fixtures/plans/harness.md`` (``plans/58-eval/replay/plan.md``,
 tagged quotes), ``harness-untagged.md`` (a 47-eval plan, no basis tags)
-and ``c17.md`` (a ui-demo gate plan).
+and ``c17.md`` (a ui-demo gate plan). ``wg-plan.md`` is the example plan of
+the ``wg-plan`` skill (plan 68 section 5.2): the parser reads it unchanged.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ def _fixture(name: str) -> str:
 HARNESS = _fixture("harness.md")
 UNTAGGED = _fixture("harness-untagged.md")
 C17 = _fixture("c17.md")
+WG_PLAN = _fixture("wg-plan.md")
 
 
 def _parts(body: str) -> tuple[list, list[dict]]:
@@ -779,3 +781,31 @@ def test_builders_stay_linear_on_hostile_lines() -> None:
         build_why_index(body, outline, spans)
         path_mentions(body, outline, spans)
     assert time.monotonic() - started < 20
+
+
+# --- plan 68: the wg-plan format needs no parser change -------------------------------------
+
+
+def test_wg_plan_example_reads_as_a_harness_plan() -> None:
+    """Steps, log marks with an attempt line, echo text and declared links."""
+    doc = plans._Doc(WG_PLAN)
+    assert doc.harness
+    assert parse_header(WG_PLAN) == (
+        "Status filter on the scans list",
+        "A user filters the scans list by status, and a refresh keeps the filter.",
+    )
+    assert plans._log_marks(doc) == {1: True, 2: True, 3: False}
+    quote = '"Every validator must return all of its keys."'
+    assert _echo_text(WG_PLAN) == [("b", quote), ("a", quote + " (cited: a00c9c50)")]
+    why = _why(WG_PLAN)
+    assert [step["k"] for step in why["steps"]] == [1, 2, 3, 4]
+    step2 = next(step for step in why["steps"] if step["k"] == 2)
+    assert step2["files"] == [
+        {"path": "src/playground/src/lib/routeSearch.ts", "ranges": [], "points": [105]}
+    ]
+    mentions = _mentions(WG_PLAN)
+    assert mentions["src/playground/src/lib/routeSearch.ts"].declared is True
+    assert (
+        mentions["src/playground/src/components/portal/ScanHistory.tsx"].declared
+        is False
+    )

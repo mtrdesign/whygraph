@@ -48,6 +48,7 @@ from typing import Any, Callable
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
 
+from whygraph.core.config import PlansConfig
 from whygraph.core.context import current_project
 from whygraph.core.remote import RemoteError, RemoteProject
 from whygraph.core.safe_paths import UnsafePathError, check_inside
@@ -517,6 +518,25 @@ def _linked_path_notes(project: BoundProject, root: Path, rel: str) -> list[dict
 NOTE_PATHS_MAX = 20
 """Most paths the SessionStart ``Files with notes`` line names."""
 
+DEFAULT_PLANS_DIR = PlansConfig().dir
+"""The plans folder that the ``wg-plan`` skill uses when the session start names none."""
+
+
+def _plans_line() -> str | None:
+    """The ``Plans folder:`` line, or ``None`` for the default or an unset folder.
+
+    The ``wg-plan`` skill writes a plan into ``docs/plans/`` unless the session
+    start names another folder (plan 68 decision 6), so a project on the
+    default pays nothing for the line.
+    """
+    try:
+        plans_dir = current_project().config.plans.dir
+    except Exception:  # noqa: BLE001 - the hook never fails a session start
+        return None
+    if not plans_dir or plans_dir == DEFAULT_PLANS_DIR:
+        return None
+    return "Plans folder: " + json.dumps(plans_dir)
+
 
 def _fit(header: str, lines: list[str], extra: list[str] | None = None) -> str:
     """``header``, ``extra`` and as many whole ``lines`` as fit the budget."""
@@ -559,7 +579,7 @@ def _relative(root: Path, file_path: str) -> str | None:
 
 
 def _start_text(project: BoundProject) -> str | None:
-    """The session-start text (project notes, freshness, note paths), or ``None``.
+    """The session-start text (notes, freshness, note paths, plans folder), or ``None``.
 
     The confirmed purpose is the first note line and, bounded by its body
     (:func:`whygraph.mcp.notes.render_note_line`), always fits
@@ -596,12 +616,14 @@ def _start_text(project: BoundProject) -> str | None:
             files_line = "Files with notes: " + ", ".join(json.dumps(p) for p in shown)
             if total > len(shown):
                 files_line += f" (+{total - len(shown)} more)"
-    if not lines and not stale and files_line is None:
+    plans_line = _plans_line()
+    if not lines and not stale and files_line is None and plans_line is None:
         return None
     header = "WhyGraph project notes " + _HEADER
     text = _fit(header, lines, [freshness] if freshness else None)
-    if files_line is not None and len(text) + 1 + len(files_line) <= TEXT_BUDGET_CHARS:
-        text += "\n" + files_line
+    for extra in (files_line, plans_line):
+        if extra is not None and len(text) + 1 + len(extra) <= TEXT_BUDGET_CHARS:
+            text += "\n" + extra
     return text
 
 

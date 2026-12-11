@@ -13,6 +13,8 @@ inventories live beside the other route tables.
 
 from __future__ import annotations
 
+import dataclasses
+
 import json
 import os
 import subprocess
@@ -1074,6 +1076,37 @@ def test_session_start_drops_the_paths_line_whole_when_it_does_not_fit(
     context = context_of(json.loads(post(hooked, SESSION, {"session_id": SID}).text))
     assert "Files with notes" not in context
     assert len(context) <= hooks.TEXT_BUDGET_CHARS
+
+
+@pytest.mark.parametrize(
+    ("plans_dir", "expect"),
+    [
+        ("docs/plans", None),
+        ("", None),
+        ("design/plans", 'Plans folder: "design/plans"'),
+    ],
+)
+def test_session_start_names_a_plans_folder_other_than_the_default(
+    hooked: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    plans_dir: str,
+    expect: str | None,
+) -> None:
+    """Plan 68 decision 6: the line appears only for a folder the skill cannot guess."""
+    monkeypatch.setattr(hooks, "_freshness", lambda: {"commits_behind": 0})
+    config = dataclasses.replace(
+        hooked.ctx.config,
+        plans=dataclasses.replace(hooked.ctx.config.plans, dir=plans_dir),
+    )
+    monkeypatch.setattr(
+        hooks, "current_project", lambda: SimpleNamespace(config=config)
+    )
+    raw = post(hooked, SESSION, {"session_id": SID}).text
+    if expect is None:
+        assert raw == "{}"
+        return
+    assert _helper_check(raw, "SessionStart") == raw
+    assert context_of(json.loads(raw)).split("\n")[-1] == expect
 
 
 def test_session_start_of_a_linked_project_has_no_paths_line(

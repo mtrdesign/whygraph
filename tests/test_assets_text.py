@@ -1,9 +1,10 @@
 """Text lint for the shipped agent texts (plan 66, section 4.7).
 
 Lints only the ``claude-code/`` and ``cursor/`` asset trees: the always-on
-block (``claude-code/CLAUDE.md``, ``cursor/rules/whygraph.mdc``) and the two
-skills in each tree. Other trees (``vscode/``, ``codex/``) are out of scope, so
-this test does not depend on their removal.
+block (``claude-code/CLAUDE.md``, ``cursor/rules/whygraph.mdc``), the two
+skills in each tree, and the Claude Code-only ``wg-plan`` skill with its
+format file (plan 68). Other trees (``vscode/``, ``codex/``) are out of scope,
+so this test does not depend on their removal.
 
 The rules follow ASD-STE100 style (``STE-n``). Each failure prints
 ``STE-n <file>:<line>: <text>``. The lint is a set of plain functions over text,
@@ -31,7 +32,12 @@ SKILL_FILES = tuple(
     for tree in ("claude-code", "cursor")
     for name in SKILL_NAMES
 )
-LINTED_FILES = BLOCK_FILES + SKILL_FILES
+# Plan 68: shipped for Claude Code only (decision 10).
+CLAUDE_ONLY_FILES = (
+    "claude-code/skills/wg-plan/SKILL.md",
+    "claude-code/skills/wg-plan/plan-format.md",
+)
+LINTED_FILES = BLOCK_FILES + SKILL_FILES + CLAUDE_ONLY_FILES
 
 INSTRUCTION_MAX = 20
 PROSE_MAX = 25
@@ -55,6 +61,8 @@ _BANNED = (
     # "fix" as a noun ("a fix") is allowed; the verb is not.
     r"(?<!\ba )(?<!\bthe )(?<!\bno )fix(?:es|ed|ing)?",
 )
+# STE-11 (plan 68): one instruction, one action. "and then" joins two commands.
+_JOINED_COMMANDS = re.compile(r"\band then\b", re.I)
 _TOOL_EDIT = re.compile(r"\bEdit(?= tools?\b)")
 _FILLERS = ("simply", "basically", "just", "in order to", "please note")
 _PHRASAL = (
@@ -204,6 +212,8 @@ def _check_unit(
         found.append(("STE-9", raw))
     if kind == "item" and _has_participle(_PERFECT_RE, text):
         found.append(("STE-10", raw))
+    if kind == "item" and _JOINED_COMMANDS.search(text):
+        found.append(("STE-11", raw))
     return found
 
 
@@ -247,7 +257,7 @@ def _read(rel: str) -> str:
 
 @pytest.mark.parametrize("rel", LINTED_FILES)
 def test_shipped_texts_pass_the_lint(rel: str) -> None:
-    """Every shipped block and skill passes STE-1, STE-2 and STE-4 to STE-10."""
+    """Every shipped block and skill passes STE-1, STE-2 and STE-4 to STE-11."""
     failures = lint_text(_read(rel), rel)
     assert not failures, "\n".join(failures)
 
@@ -338,6 +348,19 @@ def test_lint_fails_on_passive_instruction() -> None:
 def test_lint_fails_on_perfect_tense_instruction() -> None:
     assert "STE-10" in _rules("- Check what has changed.\n")
     assert "STE-10" not in _rules("- Check what changes.\n")
+
+
+def test_lint_fails_on_two_commands_in_one_instruction() -> None:
+    assert "STE-11" in _rules("- Run the tests and then commit the files.\n")
+    assert "STE-11" not in _rules("- Run the tests. Then commit the files.\n")
+    assert "STE-11" not in _rules("- Write the rule: the rule, then the reason.\n")
+
+
+def test_wg_plan_is_started_by_the_user_only() -> None:
+    """Plan 68 decision 1: the agent cannot start ``wg-plan``; the user types it."""
+    front = _read("claude-code/skills/wg-plan/SKILL.md").split("---")[1]
+    assert "disable-model-invocation: true" in front.splitlines()
+    assert not (_ASSET_ROOT / "cursor" / "skills" / "wg-plan").exists()
 
 
 def test_lint_fails_on_semicolon() -> None:

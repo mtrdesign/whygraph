@@ -588,12 +588,11 @@ def test_guidance_blocks_key_on_iserror_and_pin_u6() -> None:
     assert cursor.startswith(
         "---\ndescription: WhyGraph and CodeGraph usage\nalwaysApply: true\n---\n"
     )
-    # The two carriers differ only by the Claude-only ToolSearch line.
+    # The two carriers differ only by Claude-only lines: the ToolSearch line and
+    # the plan 68 groups, which test_assets_text.py checks line by line.
     only_claude = [x for x in _block_lines(claude) if x not in _block_lines(cursor)]
-    assert len(only_claude) == 1 and "ToolSearch" in only_claude[0]
-    assert [x for x in _block_lines(claude) if "ToolSearch" not in x] == _block_lines(
-        cursor
-    )
+    assert sum("ToolSearch" in x for x in only_claude) == 1
+    assert [x for x in _block_lines(cursor) if x not in _block_lines(claude)] == []
     # The deferral clause is Claude Code only.
     for path, text in _asset_texts().items():
         if "claude-code" not in path.parts:

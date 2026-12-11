@@ -238,9 +238,53 @@ def body_below_frontmatter(text: str) -> str:
     return "\n".join(body).strip()
 
 
-def block_copies_match(claude: str, cursor: str) -> bool:
-    """Whether two block bodies differ only in the Claude-only ToolSearch line."""
-    claude_lines = body_below_frontmatter(claude).splitlines()
+# Plan 68: block text for Claude Code only (decision 10). Each paragraph group
+# starts at one of these lines and ends at the first blank line outside a
+# fence that does not open a fence; each start line appears exactly once in the Claude Code block.
+CLAUDE_ONLY_BLOCK_STARTS = (
+    "Before you correct a defect, write these lines in the chat:",
+    "Before the first change, tell the user to type `/wg-plan` with the task when one of these is true:",
+    "Then wait for the answer. Do not change a file before the answer.",
+    "Write these lines only when the task ran a plan:",
+)
+
+
+def _without_groups(text: str, starts: tuple[str, ...]) -> str | None:
+    """``text`` without the groups that begin at ``starts``, or ``None``.
+
+    ``None`` when a start line is missing or appears twice.
+    """
+    lines = text.splitlines()
+    for start in starts:
+        found = [i for i, line in enumerate(lines) if line == start]
+        if len(found) != 1:
+            return None
+        end, fenced = found[0], False
+        while end < len(lines):
+            stripped = lines[end].strip()
+            if stripped.startswith("```"):
+                fenced = not fenced
+            elif not stripped and not fenced:
+                after = lines[end + 1] if end + 1 < len(lines) else ""
+                if not after.startswith("```"):
+                    break
+            end += 1
+        del lines[found[0] : end + 1]
+    return "\n".join(lines)
+
+
+def block_copies_match(
+    claude: str, cursor: str, claude_only: tuple[str, ...] = ()
+) -> bool:
+    """Whether two block bodies differ only in Claude-only text.
+
+    The Claude-only text is the ToolSearch line and the paragraph groups that
+    start at the ``claude_only`` lines.
+    """
+    stripped = _without_groups(body_below_frontmatter(claude), claude_only)
+    if stripped is None:
+        return False
+    claude_lines = stripped.strip().splitlines()
     kept = [line for line in claude_lines if "ToolSearch" not in line]
     return (
         len(claude_lines) - len(kept) == 1
@@ -300,8 +344,10 @@ def test_wg_why_allows_the_codegraph_search_tool() -> None:
 
 
 def test_block_copies_differ_only_in_the_toolsearch_line() -> None:
-    """The two block bodies match, apart from the Claude-only ToolSearch line."""
-    assert block_copies_match(_read(BLOCK_FILES[0]), _read(BLOCK_FILES[1]))
+    """The two block bodies match, apart from the Claude-only lines (plans 66, 68)."""
+    assert block_copies_match(
+        _read(BLOCK_FILES[0]), _read(BLOCK_FILES[1]), CLAUDE_ONLY_BLOCK_STARTS
+    )
 
 
 # --- negative tests (plan test 9) ------------------------------------------
@@ -422,3 +468,11 @@ def test_block_copy_check_fails_when_copies_differ_outside_toolsearch() -> None:
     assert not block_copies_match(
         claude, "## T\n- one\n- If Claude Code shows the tools.\n- two\n"
     )
+
+
+def test_block_copy_check_needs_each_claude_only_group_once() -> None:
+    cursor = "## T\n- one\n"
+    claude = "## T\n- one\n- Use ToolSearch.\n\nOnly here:\n- extra\n"
+    assert block_copies_match(claude, cursor, ("Only here:",))
+    assert not block_copies_match(claude, cursor, ("Missing:",))
+    assert not block_copies_match(claude + "\nOnly here:\n", cursor, ("Only here:",))

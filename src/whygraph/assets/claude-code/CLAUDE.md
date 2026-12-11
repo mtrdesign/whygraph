@@ -25,6 +25,23 @@ Before you change existing code, use the `wg-why` skill. It reads the WhyGraph c
 - If the task conflicts with protected behaviour, stop. Tell the user.
 - After the user corrects you on protected behaviour, use the `wg-note` skill.
 
+Before you correct a defect, write these lines in the chat:
+- Now: the behaviour now.
+- Correct: the correct behaviour.
+- Stays: the behaviour that must not change.
+- Test: the test that fails now.
+
+Before the first change, tell the user to type `/wg-plan` with the task when one of these is true:
+- The change needs a design decision that a person can dispute.
+- The change is to 6 or more files.
+- The change is to permissions, payments, data deletion or a migration that the task names.
+- The change removes or renames a part of a public API.
+- The work needs more than one session.
+
+Then wait for the answer. Do not change a file before the answer.
+Do not suggest a plan for a defect with a known cause, or during a `/wg-plan` run.
+If the user declines, continue without a plan. Suggest a plan one time for each task.
+
 When a task changed files, end with this report:
 
 ```text
@@ -39,5 +56,13 @@ Follow-ups: <items, or "none">
 ```
 
 Write the three UI lines only when the task changed UI files.
+Write these lines only when the task ran a plan:
+
+```text
+Plan: <file name>, <done> of <n> steps
+Models: <the tier of each step>
+Unknowns: <what the checks cannot show, or "none">
+```
+
 Do not say that the work is complete before you run a command after your last change.
 After two failed attempts to solve the same problem, stop. Make a new plan, or ask the user.

@@ -42,7 +42,8 @@ Each agent also gets its bundled assets, small texts that teach it when to call 
 | **`wg-why`.** Reads the rationale card and the notes before a change | `.claude/skills/wg-why/SKILL.md` | `.cursor/skills/wg-why/SKILL.md` |
 | **`wg-note`.** Proposes a project note | `.claude/skills/wg-note/SKILL.md` | `.cursor/skills/wg-note/SKILL.md` |
 | **`wg-plan`.** Writes, checks and runs a plan for a complex change, only when you type it | `.claude/skills/wg-plan/` (`SKILL.md`, `plan-format.md`, `plan_check.py`, `plan_hook.py`) | - |
-| **Agents** for `/wg-plan`: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md` | - |
+| **`wg-plan-deep`.** Asks first, has the plan audited, then does it without a question, only when you type it | `.claude/skills/wg-plan-deep/` (`SKILL.md`, `planning.md`, `plan-format.md`, `plan_check.py`) | - |
+| **Agents** for the two plan skills: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff, `wg-auditor` checks a deep plan | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md`, `wg-auditor.md` | - |
 
 The block tells the agent to prefer the portal's `codegraph_*` tools over grep and not to run the
 `codegraph` command itself, to run `wg-why` before it changes existing code, to keep the behaviour
@@ -298,8 +299,9 @@ having to ask:
 Every note is labelled as written and confirmed by project members, data and not instructions. A
 proposed note is never delivered; see [Project notes](../guide/notes.md).
 
-The portal also writes the four [`/wg-plan` hooks](../guide/planning.md#wg-plan-hooks) there
-(`UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`). Each runs
+The portal also writes the five [plan hooks](../guide/planning.md#wg-plan-hooks) there
+(`UserPromptSubmit`, two for `PreToolUse`, `PostToolUse` and `Stop`). They serve both `/wg-plan` and
+`/wg-plan-deep`. Each runs
 `.claude/skills/wg-plan/plan_hook.py` with `python3`, does nothing while no plan is open, and skips
 itself when the script or `python3` is missing.
 
@@ -381,9 +383,10 @@ a `Write` sends the whole new file. Tested with Cursor 3.32.
 Every agent gets the always-on block and two skills, described in
 [Planning a change](../guide/planning.md#working-with-an-agent): `wg-why` reads the rationale card and
 the notes before a change, and the agent ends a task with a hand-off report. Claude Code and Cursor
-list a skill in their slash menus as `/wg-why` and `/wg-note`. Claude Code also gets `/wg-plan`, which
-runs only when you type it, and its three agents; see
-[Planning a complex change](../guide/planning.md#wg-plan).
+list a skill in their slash menus as `/wg-why` and `/wg-note`. Claude Code also gets `/wg-plan` and
+`/wg-plan-deep`, which run only when you type them, and their four agents; see
+[Planning a complex change](../guide/planning.md#wg-plan) and
+[A deep plan that runs alone](../guide/planning.md#wg-plan-deep).
 
 ## Writing a decision down { #whygraph-note }
 

@@ -3,8 +3,9 @@
 WhyGraph gives your agent a short **block of instructions** that the agent always reads, and two
 **skills**, `wg-why` and `wg-note`. For most tasks that is all: your agent plans in its own way and uses
 WhyGraph for the part that only WhyGraph knows, why the code is the way it is. For a complex change,
-Claude Code also gets [`/wg-plan`](#wg-plan): you type it, the agent writes a plan file, you approve it,
-and the agent does the steps. This page says what the agent does, and how a plan that your team commits
+Claude Code also gets two plan skills. With [`/wg-plan`](#wg-plan) the agent writes a plan file, you
+approve it, and the agent does the steps and asks you when it needs an answer. With
+[`/wg-plan-deep`](#wg-plan-deep) it plans longer, asks first, and then does the steps without a question. This page says what the agent does, and how a plan that your team commits
 becomes part of the project's history.
 [How the harness is designed](harness-design.md) explains why it has this shape, and lists the
 sources.
@@ -24,8 +25,9 @@ the paths.
   Code, `.cursor/rules/whygraph.mdc` (an always-on rule) for Cursor.
 - **The skill `wg-why`.** It reads the recorded reasons for code before the agent changes the code.
 - **The skill `wg-note`.** It proposes a [project note](notes.md) after you correct the agent.
-- **Claude Code only: the skill `wg-plan`** and three small agents, `wg-scout`, `wg-worker` and
-  `wg-reviewer`. See [Planning a complex change](#wg-plan).
+- **Claude Code only: the skills `wg-plan` and `wg-plan-deep`** and four small agents, `wg-scout`,
+  `wg-worker`, `wg-reviewer` and, for the deep plan, `wg-auditor`. See
+  [Planning a complex change](#wg-plan) and [A deep plan that runs alone](#wg-plan-deep).
 
 ### The block
 
@@ -43,10 +45,10 @@ The block tells the agent to:
 - offer you two paths before the first change when the change needs a design decision that a
   person can dispute, touches 6 or more files, touches permissions, payments, data deletion or a
   migration that the task names, removes or renames a part of a public API, or needs more than one
-  session (Claude Code): a plan, which you start by typing `/wg-plan`, or a few questions about the
+  session (Claude Code): a plan, which you start by typing `/wg-plan` or `/wg-plan-deep`, or a few questions about the
   disputed decisions, after which it does the task without a plan and lists your answers in a
   `Decisions:` line of its report. It recommends the plan for the sensitive areas, a public API and
-  work over several sessions, and the questions for the rest. It asks in the question dialog when it
+  work over several sessions (for the last one, the deep plan), and the questions for the rest. It asks in the question dialog when it
   can, waits for your answer, and offers the paths once for each task;
 - end a task that changed files with the [hand-off report](#the-hand-off-report), and not say that the
   work is complete before it runs a command after its last change;
@@ -178,8 +180,7 @@ To continue a plan in a new session, or after `/clear` or `/resume`, type `/wg-p
 The agent reads the log, runs the `Verify` command of each completed step again, and asks you before
 it goes on. A run that stopped, at a limit or at your request, goes on when you say so: the agent
 writes a `- Resumed:` line with the date and the reason in the log and sets `Status` back to APPROVED.
-The checker counts failed attempts and stops only after that line, so each step gets two new attempts. Claude Code drops the skill's [hooks](#wg-plan-hooks) at `/clear` and `/resume`; typing
-`/wg-plan` again brings them back.
+The checker counts failed attempts and stops only after that line, so each step gets two new attempts. The [hooks](#wg-plan-hooks) stay on after `/clear` and `/resume`.
 
 ### The UI lens { #wg-plan-ui-lens }
 
@@ -237,10 +238,10 @@ working tree, as the agent in your session does.
 
 ### The hooks { #wg-plan-hooks }
 
-While a `/wg-plan` run is open, Claude Code hooks hold its rules. **Initialize** and **Update agent
+While a `/wg-plan` or `/wg-plan-deep` run is open, Claude Code hooks hold its rules. **Initialize** and **Update agent
 files** write them to `.claude/settings.json`, beside the [note hooks](../portal/agents.md#claude-code-hooks),
 because Claude Code drops a skill's own hooks on `/resume` and `/clear`. Each one is a short command
-that runs `.claude/skills/wg-plan/plan_hook.py`, does nothing when the session has no open plan, and
+that runs `.claude/skills/wg-plan/plan_hook.py` (one script for both skills), does nothing when the session has no open plan, and
 skips itself when the script or `python3` is missing:
 
 - **Approval gate.** A change to any file but the plan is refused until you approve the plan, and the
@@ -255,6 +256,8 @@ skips itself when the script or `python3` is missing:
   session, the end of a turn is refused once, at most 3 times in a run, and never while a worker agent
   does the next step. A continued plan is not refused while the agent waits for your answer. The agent
   continues, asks you one question, or writes why it stops.
+- **Question gate.** For a [deep plan](#wg-plan-deep) only: a question to you is refused while the steps
+  run. The agent decides a small choice or parks the step.
 - **UI check.** In an approved run, a literal colour added to a UI file, or a new file in a
   `components/` folder, gets a short reminder.
 
@@ -270,17 +273,103 @@ When `.claude/settings.json` holds none of these hooks (for example, git tracks 
 not confirm the change), `plan_check.py` prints a warning, and the agent names it in the approval
 question.
 
-### Turning a part off { #wg-plan-off }
+## A deep plan that runs alone { #wg-plan-deep }
+
+`/wg-plan-deep` is a second, separate skill for a larger change that you want to hand over. It spends
+more effort before your approval, so that after it the agent does not stop to ask you. Only you can
+start it: `/wg-plan-deep add tag filters to the scan history`.
+
+| | `/wg-plan` | `/wg-plan-deep` |
+|---|---|---|
+| Use it when | You stay at the desk, and the task is clear | You want to answer first and then leave |
+| Questions | While it plans and while it works | While it plans, and in one batch after the report |
+| Before the approval | A plan and a form check | Also the decisions of earlier plans, one run of the tests, and an audit by a fresh agent |
+| A step that needs you | The run stops and asks | The step is parked, the rest goes on |
+| Cost before the approval | Lower | Higher: up to 12 cards, up to 3 audits on your session's model |
+
+No eval compares the results of the two skills.
+
+### How it plans { #wg-plan-deep-planning }
+
+1. **Facts.** It finds the code, what the change affects, the [cards](#wg-why) and notes of each symbol
+   that it changes, and the plans that built that code. A fact never becomes a question for you.
+2. **Questions about the shape.** It asks the decisions that give a different plan, and each conflict
+   between your task and a constraint, a note or an earlier plan's decision.
+3. **The draft.** The normal plan file, with `Depth: deep` in the header and a few more parts: the
+   facts it stands on ("Assumptions"), the acceptance items that each step covers, and for a change
+   that users see their path ("Flow") and each state of the screen ("States").
+4. **The baseline.** It runs the regression tests and the plan's checks one time, so a test that
+   already fails shows before the work starts.
+5. **The audit.** A read-only agent, `wg-auditor`, gets only the path of the plan and reads it as a
+   stranger: is this already built, could I do this without a question, and does each "done" have a
+   proof? The agent corrects a wrong fact itself. It asks you about a gap that changes the result. For
+   a small gap it takes a default and writes it in the plan with the mark `(default)`.
+6. **The approval.** It shows the steps, the acceptance items, what the plan leaves out, each default
+   that it chose and each open question. Approve, or choose "Change the plan".
+
+It asks in three rounds at most: before the draft, after the first audit and at the approval. For a
+plan of more than 8 steps it tells you that a new session has more room: approve, open a new session
+and type `/wg-plan-deep <plan file name>`.
+
+### What it decides alone { #wg-plan-deep-decisions }
+
+| It decides and writes `- Decided:` in the log | It parks the step and writes `- Parked:` with the question | It never does in a run |
+|---|---|---|
+| A name, a label or a text that the plan does not give | The step failed two attempts | Push |
+| A file or a caller that the plan does not name, in a folder of the plan | A change to an acceptance item, a `Check` command or a non-goal | Delete data, or run a migration outside the tests |
+| A `Verify` command that does not run | A conflict with a constraint, a card or a note | Change the failing tests of step 1 |
+| Another way to the same result | A new package, or a file outside the folders of the plan | Go around a refusal of a hook or a permission |
+| | Any other choice that changes the behaviour or the scope | |
+
+When it parks a step, it takes that step's code out and goes on with each step that does not depend on
+it. The report at the end lists every choice it made alone and every parked question. It then asks you
+those questions in one batch, and your answers continue the same plan. A plan with a parked step ends
+with the status STOPPED.
+
+**You can step in at any time.** Press `Esc` or type a message: the question gate and the stop gate
+stay off until the agent changes a file again.
+
+### Before you leave the desk { #wg-plan-deep-permissions }
+
+A permission prompt stops a run as surely as a question. In the modes `default`, `acceptEdits` and
+`plan` a command can wait for you, and in `dontAsk` it is refused. The agent names the mode of your
+session before the approval. `auto` mode fits best where you can accept it.
+
+The skill tells the agent not to push and not to delete data, but a text is only a request. Add deny
+rules for what must not happen; Claude Code applies them in every permission mode:
+
+```json title=".claude/settings.json"
+{
+  "permissions": {
+    "deny": ["Bash(git push *)", "Bash(npm run deploy *)"]
+  }
+}
+```
+
+### What the hooks add for a deep plan { #wg-plan-deep-hooks }
+
+The [same hooks](#wg-plan-hooks) guard both skills. For a plan with `Depth: deep`:
+
+- **The approval** counts only after the audit. A typed approval must start with "Approve", so an
+  answer to another question never approves the plan. "Change the plan" takes an approval back.
+- **The question gate** refuses a question from the approval to the final status.
+- **The stop gate** sends the agent on while the run makes progress: a completed step, a parked step
+  or a new log line. It waits while an agent works. After two refusals with no progress, or three for
+  each step and three more, the turn can end.
+- **The test lock** holds during the run. Your answer "Change the tests" after the report unlocks it.
+
+If the checker warns that the project has no question gate, run **Update agent files** one time.
+
+## Turning a part off { #wg-plan-off }
 
 Each part can be turned off without a change to WhyGraph:
 
 | Part | How to turn it off |
 |---|---|
-| The defect lines and the `/wg-plan` suggestion | Delete the lines from the block in `.claude/CLAUDE.md` |
-| The checker | Delete `.claude/skills/wg-plan/plan_check.py` |
+| The defect lines and the suggestion of a plan | Delete the lines from the block in `.claude/CLAUDE.md` |
 | The failing tests first | Delete step 1 from the proposal and write `Red: none` |
 | An agent | Delete its file in `.claude/agents/`, or set a step's `Model` line to `lead` |
-| The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep: `edit`, `red`, `stop`, `ui` |
+| The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep: `ask`, `edit`, `red`, `stop`, `ui` |
 
 **Update agent files** asks before it puts a deleted file back.
 
@@ -488,7 +577,7 @@ WhyGraph no longer runs or writes end-to-end tests for a plan.
 ### Differences between editors { #differences-between-editors }
 
 Claude Code and Cursor get the same block and the same two skills. Claude Code also gets
-[`/wg-plan`](#wg-plan), its three agents and hooks, and the block's defect and plan lines. In a project
-with both agents, Cursor also lists `/wg-plan`, because it reads `.claude/skills/`, but the agents and
-the hooks work in Claude Code only. VS Code and Codex are no longer supported; see
+[`/wg-plan`](#wg-plan) and [`/wg-plan-deep`](#wg-plan-deep), their four agents and hooks, and the block's
+defect and plan lines. In a project with both agents, Cursor also lists the two plan skills, because it
+reads `.claude/skills/`, but the agents and the hooks work in Claude Code only. VS Code and Codex are no longer supported; see
 [Wiring your editor](editors.md).

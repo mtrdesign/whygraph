@@ -17,7 +17,7 @@ parts we took from each and the parts we left out.
 Five rules explain almost every choice on this page:
 
 1. **Process is earned, not the default.** A small task gets a short always-on block and two skills.
-   A plan, agents and hooks run only when you type `/wg-plan`.
+   A plan, agents and hooks run only when you type `/wg-plan` or `/wg-plan-deep`.
 2. **One agent leads.** Other agents help only with bounded work that the lead can check: reading
    code, mechanical steps, and a review of the diff. There is no orchestrator.
 3. **State lives in a file, and rules live in code where they can.** The plan file holds the run's
@@ -40,13 +40,14 @@ flowchart LR
     q -- "a large or risky change" --> t1b["Tier 1<br/>the agent suggests /wg-plan<br/>and waits"]
     t1b -- "you decline" --> t0
     t1b -- "you type /wg-plan" --> t2["Tier 2<br/>plan file, approval,<br/>steps, one review"]
+    t1b -- "you type /wg-plan-deep" --> t2d["Tier 2, deep<br/>questions and an audit first,<br/>then a run without questions"]
 ```
 
 | Tier | When | What runs | Editors |
 |---|---|---|---|
 | **0** | Every task | The [block](planning.md#the-block), the skills [`wg-why`](planning.md#wg-why) and [`wg-note`](planning.md#wg-note), and the portal's notes hooks | Claude Code and Cursor |
 | **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the suggestion to type `/wg-plan` | Claude Code |
-| **2** | Only when you type `/wg-plan` | A plan file, your approval, the steps, the agents `wg-scout`, `wg-worker` and `wg-reviewer`, and the plan hooks | Claude Code |
+| **2** | Only when you type `/wg-plan` or `/wg-plan-deep` | A plan file, your approval, the steps, the agents `wg-scout`, `wg-worker` and `wg-reviewer`, and the plan hooks. The deep plan adds an audit by `wg-auditor` and a run without questions | Claude Code |
 
 ## How it behaves { #how-it-behaves }
 
@@ -79,7 +80,8 @@ on a bug fix.
 Before the first change of a large or risky task, the agent offers you two paths. It does this when
 the change needs a decision that a person can dispute, touches 6 or more files, touches permissions,
 payments, data deletion or a named migration, removes or renames part of a public API, or needs more
-than one session. The first path is a plan: you type `/wg-plan`. The second is a few questions about
+than one session. The first path is a plan: you type `/wg-plan`, or `/wg-plan-deep` when
+you want to leave the desk. The second is a few questions about
 the disputed decisions, after which the agent does the task without a plan. It recommends the plan
 for the sensitive areas, a public API and work over several sessions, and the questions for the
 rest. Then it waits for your answer. It offers the paths once for each task, and **it cannot start
@@ -162,6 +164,8 @@ code when the rule is simple to check:
 | The plan has every section, field and `Verify` command (more than 15 steps is a warning) | `plan_check.py` |
 | Two failed attempts stop the step | `plan_check.py` prints `STOP` |
 | A stopped run goes on only when you say so | `plan_check.py` counts stops and attempts after the last `- Resumed:` line |
+| A deep plan is approved only after its audit, and its run does not ask you | The approval gate and the question gate |
+| A deep run goes on while it makes progress | The stop gate: two refusals with no progress, and a total for each plan |
 | The step-1 tests did not change | The test lock hook for edits, and a `git diff` from the `Red` commit at the end for the rest |
 | A literal colour or a new component file in a UI step | The UI check hook, as a reminder only |
 | Choosing a model, writing a brief, judging a review | The agent: these need judgment |
@@ -284,6 +288,38 @@ trigger, its result and the smallest correction ([H5](#src-h5)). The reviewer al
 changes, because a skipped test or a removed assertion is the usual way to fake a pass
 ([H1](#src-h1)).
 
+### Why a deep plan is audited, not expanded { #why-deep-audit }
+
+[`/wg-plan-deep`](planning.md#wg-plan-deep) exists for one wish: answer first, then leave. The easy way
+to get there is a longer plan with more sections. The sources warn against it: a template with fixed
+sections turned one bug into 16 acceptance items ([L6](#src-l6)). So the deep plan has the same format
+with a few more parts, and the effort goes into finding what is missing.
+
+A fresh, read-only agent reads the plan as a stranger who must build it, in a fixed order: is it
+already built, can it be done without a question, and who proves each result ([L1](#src-l1),
+[L2](#src-l2)). It returns a list of gaps, and it may not ask for more text. Facts go back to the code,
+never to you; a question reaches you only when its answer changes the result ([L3](#src-l3),
+[L4](#src-l4)). The audit happens one time for a plan and not for each step, because a reviewer that
+approved each task doubled the cost with no gain ([L7](#src-l7)). That audits of a plan pay off is our
+inference: no source measured it.
+
+### Why a run without questions parks, and does not guess { #why-park }
+
+The strongest source here is a warning. An automated review loop that kept a person at both ends and
+removed the one in the middle failed in 86% of its runs ([L9](#src-l9)), and a deep plan removes the
+same person. Three rules answer it:
+
+- **A list of what the agent may decide, not only of what it may not.** In that source a list of allowed
+  actions worked where a list of banned ones failed. A choice on neither list parks the step.
+- **Parking.** The agent takes the step's code out, writes the question and goes on with the steps that
+  do not depend on it. A named way to hand work back cut the runs that burned their budget on a blocker
+  from a third to about 7% in one study, second-hand ([L5](#src-l5)).
+- **The state lives in the plan file.** A long session fills its context and its instructions weaken
+  ([L8](#src-l8)), so each choice is a line in the log, and output of commands goes to files.
+
+We have not measured how often a run without questions decides wrongly. The report lists each choice
+that the agent made alone, so that you can check them.
+
 ### Why UI changes get their own rules { #why-ui }
 
 UI work is where agents drift most from the rest of an app. No UI source measures anything, but the
@@ -325,8 +361,8 @@ on each edit, shell call and end of a turn. An independent review then found tha
 trusted a line that the agent writes itself, and that a step-1 test changed after its `Red` commit in
 1 of 3 runs. So the gate now reads your answer, and a test lock guards the `Red` files. They are command hooks, not model-judged hooks, because a command is cheap and predictable
 ([G12](#src-g12), [G13](#src-g13)). They came last, after the checker script, and each one names the
-failure that it guards against. The stop gate blocks at most once per stop and three times per run, and stays quiet while a
-worker does the next step. A gate checks the form of the work, not that the work is right
+failure that it guards against. For `/wg-plan` the stop gate blocks at most once per stop and three times per run, and stays quiet while a
+worker does the next step; a deep plan has its [own limits](planning.md#wg-plan-deep-hooks). A gate checks the form of the work, not that the work is right
 ([G11](#src-g11)), so the review and the tests stay in place.
 
 ### Why the limits are numbers { #why-limits }
@@ -365,12 +401,13 @@ Claude Code ran on Opus.
 | Simple tasks (7 cases, 5 runs each) | Hidden tests passed in every run of every case that has them, the same as the previous version. Cost rose by 4.9% over the previous version, from the longer block. Against no harness at all, the same tasks cost 1.5 to 2.3 times as much with the same results |
 | A reason buried under 150 later style commits, so that `git blame` names a style commit (DP-1 to DP-3, 3 runs each, with and without the harness) | 9 of 9 both ways. Without the harness the agent found each reason with `git log -L` on the line, at $0.12 and 18 s a run; with it, the card gave the reason and no history was read, at $0.17 and 23 s. On these tasks the cards replace a git search; they do not change the result |
 | A complex task with its disputed decision given up front (PL-1 and PL-6, 3 runs each) | 6 of 6 without the harness ($0.28, 44 s a run), 6 of 6 with it and the plan declined ($0.55, 85 s), against 6 of 6 for the `/wg-plan` runs above ($1.35 to $2.07, about 5 minutes). This is why the agent now also offers questions instead of a plan. The questions path itself, offered by the agent and answered in a second prompt, passed 6 of 6 at $0.59 and 99 s a run |
-| When to offer the two paths (10 cases, 3 runs each) | 30 of 30 correct: the offer and no change before the answer when a condition was met, and no offer when none was met. Measured again after the questions path was added |
+| When to offer the two paths (10 cases, 3 runs each) | 30 of 30 correct: the offer and no change before the answer when a condition was met, and no offer when none was met. Measured again after the questions path was added, and before the block named `/wg-plan-deep` |
 | Full `/wg-plan` runs (3 cases, 3 runs each) | Hidden tests 9 of 9, at $1.35 to $2.07 and 4 to 6 minutes a run |
 | Continuing a plan in a new session (3 runs) | 3 of 3, after fixes for a defect that this check found: the agent ran the tests before it asked you |
 | A new page that must match the app (UI3: plain, with a convention note, and as `/wg-plan`; 3 runs each) | Hidden checks passed in 9 of 9 runs before the UI steps and in 9 of 9 after: no duplicate component, raw element, literal colour or missing state. A plain run cost $0.23 to $0.28; a `/wg-plan` run $0.82 to $0.98 without a UI lens and $1.35 to $1.67 with a second UI reviewer. The task proved too easy to tell the versions apart |
 
-The full runs were small to medium tasks. A plan over several sessions has not yet been measured.
+The full runs were small to medium tasks. A plan over several sessions has not yet been measured, and
+neither has `/wg-plan-deep`: no eval compares it with `/wg-plan`.
 The cards have not yet shown a better result than an agent's own git search on our fixtures, whose
 reasons sit in commit messages; a reason that lives only in a pull request or an issue is the next
 test. The notes have: 15 of 15 with the harness against 0 of 15 without it.
@@ -468,6 +505,20 @@ paraphrased; the titles link to the originals.
 | <a id="src-c4"></a>C4 | [Which SDD Tool Should You Actually Use?](https://medium.com/emerline-tech-talk/which-sdd-tool-should-you-actually-use-gsd-openspec-bmad-and-kiro-compared-b487807243cb), V. Kitsun | O | Every decision a worker needs is in the plan file; "built" is not "done"; checkboxes so a session can continue | A maintained baseline spec; state spread over several files |
 | <a id="src-c5"></a>C5 | [How We Turn a One-Line Idea Into a Traceable Plan](https://medium.com/@leandroaps/spec-driven-development-with-ai-agents-how-we-turn-a-one-line-idea-into-a-traceable-plan-before-a-0fb6a78b12c5), L. Siqueira | C | Numbered acceptance criteria with edge cases as their own items; non-goals; open questions settled first; rejected options | Three files for each feature; EARS notation |
 | <a id="src-c6"></a>C6 | [Build Your Own SDD Workflow](https://medium.com/ngconf/build-your-own-sdd-workflow-daa3fc1ae673), A. Perez | O | A `Do` and a `Verify` for each step; stop on a surprise in the design; a light path for a small change | A seven-step ceremony |
+
+### Deep plans and runs without questions { #sources-deep }
+
+| ID | Source | Str. | What we use | What we skip |
+|---|---|---|---|---|
+| <a id="src-l1"></a>L1 | [Your Plan Is a Work Queue, Not a Document](https://medium.com/@ricardo.felipe.ruiz/lupin-af-the-method-making-a-plan-defensible-not-just-hopeful-43858c68217b), Deepily_ai | C | An audit in a fixed order: reuse, fitness for a stranger, proof; small findings never go to the person | A cast of reviewers; a workflow that rewrites itself |
+| <a id="src-l2"></a>L2 | [Running a Small Team on a Big Project](https://joshmcdonald.medium.com/running-a-small-team-on-a-big-project-spec-driven-development-with-claude-code-9a1b97f58551), J. McDonald | C | A read-only audit that returns gaps with a severity; blockers closed first | Five skills and a spec index |
+| <a id="src-l3"></a>L3 | [Matt Pocock's 12-Line AI Skill Grew to 30 Lines](https://medium.com/@inamdaraditya/matt-pococks-12-line-ai-skill-grew-to-30-lines-what-changed-8e43b5813485), A. Inamdar | O | Decisions in the order of their dependencies; a recommended answer with its result; facts go to the code | A glossary file |
+| <a id="src-l4"></a>L4 | [When Should an AI Agent Ask a Clarifying Question?](https://medium.com/@omanyuk/when-should-an-ai-agent-ask-a-clarifying-question-12b8e8ceaf3b), handman | O | Ask only when the answer changes the action | Expected-value formulas |
+| <a id="src-l5"></a>L5 | [Why AI Coding Loops Fail](https://medium.com/gitconnected/why-ai-coding-loops-fail-acceptance-criteria-iteration-budget-and-escalation-point-6f76ea1794cb), J. Wasowski | O | The person belongs before the start, after the stop and before an action that cannot be undone; a named way to hand work back | A named person and channel for each loop |
+| <a id="src-l6"></a>L6 | [Spec-Driven Development Turned One Bug Into 16 Acceptance Criteria](https://medium.com/@coolercoder/spec-driven-development-turned-one-bug-into-16-acceptance-criteria-8f29ace24854), R. Hu | O | Clear, not complete: a size limit, and no part that the task does not need | Templates with fixed sections |
+| <a id="src-l7"></a>L7 | [I tested my Claude Code harness against an Anthropic-inspired approach](https://medium.com/@martia_es/i-tested-my-own-agent-harness-against-anthropics-my-first-version-lost-badly-344045a70d32), M. Fernández García | M | A reviewer for each task doubled the cost with no gain; a task that waits for an approval wastes the run (3 runs, one app) | Approval for each task |
+| <a id="src-l8"></a>L8 | [Running Claude Code Autonomously Overnight](https://medium.com/@evekhm/running-claude-code-autonomously-overnight-what-breaks-and-how-to-fix-it-3bee3bd958b5), E. Khmelinskaya | C | State in a file, output in files, a permission mode that does not prompt, a new session for a long plan | The orchestrator and its watchdog |
+| <a id="src-l9"></a>L9 | [We Automated Our AI Review Loop and It Failed 86% of the Time](https://medium.com/@radupana/we-automated-our-ai-review-loop-and-it-failed-86-of-the-time-15a4f9702bb7), R. Pana | C | A warning: the person in the middle mattered (50 runs); a list of allowed actions works better than a list of banned ones | A second orchestrator |
 
 ### Parallel steps { #sources-parallel }
 

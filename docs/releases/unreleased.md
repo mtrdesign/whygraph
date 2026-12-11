@@ -1,6 +1,6 @@
 # Unreleased
 
-Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, and the hook helpers close a letter-case gap.
+Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, the UI inventory is removed, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
@@ -19,10 +19,18 @@ Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, an
   turned off; see
   [Planning a complex change](../guide/planning.md#wg-plan). Run **Update agent files** once in each
   project.
+- **`/wg-plan-deep` for a change that you want to hand over (Claude Code).** A second, separate skill,
+  which only you can start. It asks its questions first, runs the tests one time, and has a fresh
+  read-only agent (`wg-auditor`) check the plan before your approval. Then it does the steps without a
+  question: it decides small choices and logs them, parks a step that needs you and goes on with the
+  rest. The report lists both, and the parked questions come after it. A run costs more than
+  `/wg-plan` before the approval, and no eval compares the two. See
+  [A deep plan that runs alone](../guide/planning.md#wg-plan-deep). Run **Update agent files** once in
+  each project: it adds a fifth plan hook.
 - **Defect lines and two paths for a large change in the block (Claude Code).** Before the agent corrects a
   defect it writes the behaviour now, the correct behaviour, what must not change and the failing test,
   and writes that test first. For a change that needs a disputed decision, 6 or more files, a sensitive
-  area, a break of a public API or more than one session, it offers `/wg-plan` or a few questions about
+  area, a break of a public API or more than one session, it offers a plan (`/wg-plan` or `/wg-plan-deep`) or a few questions about
   the disputed decisions, once, and waits for your answer. With the questions it does the task without
   a plan, at about a third of the cost of a plan run in our evals.
 - **UI steps for a new UI file.** `wg-why` now also runs before the agent writes a new UI file, which

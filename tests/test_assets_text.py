@@ -243,6 +243,7 @@ def body_below_frontmatter(text: str) -> str:
 # fence that does not open a fence; each start line appears exactly once in the Claude Code block.
 CLAUDE_ONLY_BLOCK_STARTS = (
     "Before you correct a defect, write these lines in the chat:",
+    "Write that test before the correction when the project has tests.",
     "Before the first change, tell the user to type `/wg-plan` with the task when one of these is true:",
     "Then wait for the answer. Do not change a file before the answer.",
     "Write these lines only when the task ran a plan:",

@@ -49,6 +49,8 @@ _ATTEMPT_RE = re.compile(r"^- Step (\d+): attempt \d+ failed\b")
 _STOPPED_RE = re.compile(r"^- Stopped:[ \t]*(.*)$")
 _ITEM_RE = re.compile(r"^\d+\.[ \t]+(.*)$")
 _NUMBER_RE = re.compile(r"\d+")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_TEST_PATH_RE = re.compile(r"test|spec", re.I)
 
 
 @dataclass
@@ -249,6 +251,27 @@ def check(plan: Plan) -> list[str]:
             errors.append(f'the plan has no "{name}" section')
     errors += _acceptance_errors(plan)
     errors += _step_errors(plan)
+    errors += _red_errors(plan)
+    return errors
+
+
+def _red_errors(plan: Plan) -> list[str]:
+    """The test-first rules (plan 68 revision 5): step 1 writes the failing tests."""
+    red = plan.header.get("Red", "").strip().strip("`")
+    if red.lower() == "none" or not plan.steps:
+        return []
+    errors = []
+    if red and not _COMMIT_RE.match(red):
+        errors.append("`Red` is not a commit or none")
+    first = plan.steps[0]
+    if not _TEST_PATH_RE.search(first.fields.get("Files", "")):
+        errors.append(
+            "step 1 writes no test file; write `Red: none` when no acceptance "
+            "item can have a test"
+        )
+    commits = plan.header.get("Commits", "").lower() == "yes"
+    if commits and not red and plan.is_done(first.k):
+        errors.append("step 1 is done but the plan has no `Red` line")
     return errors
 
 

@@ -31,6 +31,8 @@ Before you correct a defect, write these lines in the chat:
 - Stays: the behaviour that must not change.
 - Test: the test that fails now.
 
+Write that test before the correction when the project has tests.
+
 Before the first change, tell the user to type `/wg-plan` with the task when one of these is true:
 - The change needs a design decision that a person can dispute.
 - The change is to 6 or more files.

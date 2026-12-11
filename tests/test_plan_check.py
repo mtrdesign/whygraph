@@ -58,7 +58,7 @@ def _plan(
 ) -> str:
     if not steps:
         steps = "".join(
-            f"{k}. **Step {k}**\n   - **Files:** src/a{k}.py\n   - **Change:** C.\n"
+            f"{k}. **Step {k}**\n   - **Files:** tests/test_a{k}.py\n   - **Change:** C.\n"
             f"   - **Model:** lead\n   - **Verify:** `make test`\n\n"
             for k in (1, 2)
         )
@@ -260,3 +260,47 @@ def test_the_script_runs_alone_and_imports_only_the_standard_library() -> None:
     )
     assert result.returncode == 0
     assert result.stdout.splitlines()[0] == "OK"
+
+
+# --- test-first rules (plan 68 phase 1c) -------------------------------------------------
+
+
+_NO_TEST_STEPS = (
+    "1. **Code**\n   - **Files:** src/a.py\n   - **Change:** C.\n   - **Model:** lead\n"
+    "   - **Verify:** `t`\n\n"
+)
+_HEADER = (
+    "**Status:** APPROVED\n**Approved:** 2026-12-11\n**Commits:** yes\n"
+    "**Base:** abc1234\n**Verdict:** BUILD\n**Objective:** O.\n**Non-goals:** N.\n"
+)
+
+
+def test_step_1_must_write_tests_unless_red_is_none() -> None:
+    error = (
+        "step 1 writes no test file; write `Red: none` when no acceptance item "
+        "can have a test"
+    )
+    assert error in _errors(_plan(steps=_NO_TEST_STEPS))
+    red_none = _plan(header=_HEADER + "**Red:** none\n", steps=_NO_TEST_STEPS)
+    assert _errors(red_none) == []
+
+
+def test_a_done_step_1_needs_the_red_line_when_commits_is_yes() -> None:
+    done = _plan(log="- [x] Step 1: tests fail (ran on: lead)\n")
+    assert "step 1 is done but the plan has no `Red` line" in _errors(done)
+    with_red = _plan(
+        header=_HEADER + "**Red:** 3f1c2aa\n",
+        log="- [x] Step 1: tests fail (ran on: lead)\n",
+    )
+    assert _errors(with_red) == []
+    no_commits = _plan(
+        header=_HEADER.replace("yes", "no"),
+        log="- [x] Step 1: tests fail (ran on: lead)\n",
+    )
+    assert _errors(no_commits) == []
+
+
+def test_red_must_name_a_commit() -> None:
+    assert "`Red` is not a commit or none" in _errors(
+        _plan(header=_HEADER + "**Red:** later\n")
+    )

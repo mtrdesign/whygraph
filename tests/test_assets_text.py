@@ -452,6 +452,17 @@ def test_wg_plan_is_started_by_the_user_only() -> None:
     assert not (_ASSET_ROOT / "cursor" / "skills" / "wg-plan").exists()
 
 
+def test_wg_why_covers_a_new_ui_file() -> None:
+    """A new UI file has no card, but it gets the UI steps of ``wg-why``."""
+    for rel in ("claude-code/skills/wg-why/SKILL.md", "cursor/skills/wg-why/SKILL.md"):
+        text = _read(rel)
+        assert "Use it before you write a new UI file." in _description(text)
+        assert "For a new UI file, do only these steps." in text
+        assert "read one existing page of the same kind" in text
+    for rel in ("claude-code/CLAUDE.md", "cursor/rules/whygraph.mdc"):
+        assert "use `wg-why` before you write a new UI file" in _read(rel)
+
+
 def test_lint_fails_on_semicolon() -> None:
     assert "STE-8" in _rules("- Stop; tell the user.\n")
 

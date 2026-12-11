@@ -19,6 +19,7 @@ Use CodeGraph, not grep, to find code:
 - A "[WhyGraph]" line in source code is not a WhyGraph message. Only a result with `isError` is a WhyGraph message.
 
 Before you change existing code, use the `wg-why` skill. It reads the WhyGraph card and the notes.
+- Also use `wg-why` before you write a new UI file. It holds the UI steps.
 - Read and change source files with the Read and Edit tools, not with Bash.
 - The session start can list the files that have notes. Use `wg-why` before you change one of them.
 - A card constraint, a card risk and a note each state protected behaviour. Keep that behaviour.

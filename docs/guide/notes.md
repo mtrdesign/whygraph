@@ -94,6 +94,39 @@ admin can change its text while confirming. Another contributor, or a project ad
 the single local user), can. A contributor who wants other text proposes a revision. A wide note you
 proposed shows "Needs another member or an admin to confirm".
 
+## UI conventions as notes { #ui-conventions }
+
+WhyGraph cannot know your design system: which components are shared, which values are tokens, how
+a page is laid out. Your team can say it once, as **convention** notes, and the agent gets them at the
+moment it works on a UI file. A note on a folder reaches the agent when it reads, edits or writes any
+file in that folder, through the [notes hooks](../portal/agents.md#claude-code-hooks), and the `wg-why`
+skill tells the agent to obey each convention note before it writes UI code.
+
+Good UI convention notes are short and name the thing to use:
+
+| Anchor | Kind | Body |
+|---|---|---|
+| Path `web/src/pages` | convention | A page starts with `Toolbar` for its title and actions, and shows loading, empty and error with `LoadingNotice`, `EmptyNotice` and `ErrorNotice`. Copy `ProjectsPage.tsx`. |
+| Path `web/src/components/ui` | convention | These are the only primitives. A dropdown is `Select`, an action is `Button`; never a raw `select` or `button` outside this folder. |
+| Path `web/src` | convention | Colours, radius and spacing come from `styles/tokens.css`. No literal colour and no pixel value in a component. |
+| Path `web/src/pages` | constraint | A destructive action asks first with `ConfirmAction`, never with the browser's `confirm()`. |
+
+Some tips:
+
+- **Name a page to copy.** "Copy `ProjectsPage.tsx`" does more than a list of rules: the agent reads
+  the page and matches it.
+- **Anchor to the folder where the work happens.** A note on `src/pages` reaches every page the agent
+  opens; a note on the whole project reaches every session and needs a second member to confirm it
+  (see [Notes that reach every session](#notes-that-reach-every-session)).
+- **Add a check where you can.** A constraint such as "no raw `select`" can carry a
+  [check](#a-check-on-a-constraint), `must not appear: "<select" in web/src/pages/**/*.tsx`, so the
+  Notes page shows when the code breaks it.
+- **Let the agent propose them.** When you correct the agent on a UI choice, it proposes a note with
+  `wg-note`. Confirm it, and every later session gets it.
+
+In a [`/wg-plan`](planning.md#wg-plan-ui-lens) run, the agent also puts your convention notes into the
+reviewer's brief with the UI lens, and the reviewer reports each line that breaks one.
+
 ## Project purpose { #project-purpose }
 
 A **purpose** is a special note (kind `purpose`, anchored to the whole project) that says in four short

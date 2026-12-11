@@ -58,6 +58,8 @@ tokens on every task. It sets the ground rules:
 - Find code with CodeGraph, not grep.
 - Run `wg-why` before you change existing code. It reads up to three rationale cards and the notes,
   and quotes each constraint word for word with its source.
+- Run `wg-why` before you write a new UI file too. It holds the UI steps: obey the convention notes,
+  match an existing page of the same kind, and reuse shared components and tokens.
 - Keep protected behaviour. When the task conflicts with it, stop and tell the user.
 - After the user corrects you on protected behaviour, propose a note with `wg-note`.
 - End with one [hand-off report](planning.md#the-hand-off-report) that names what was verified and
@@ -122,10 +124,10 @@ sequenceDiagram
    acceptance items, and not the lead's plan for the code, writes them. Their commit is recorded as
    `Red`, and later steps may not change them.
 5. **Do the steps.** Each step has a `Model` line that says who does it. The lead runs every `Verify`
-   command itself, because an agent's report proves nothing. Two independent mechanical steps can run
-   at the same time in git worktrees.
-6. **Review.** One fresh `wg-reviewer` reads the diff. It gets the acceptance items and the
-   constraints, but not the lead's reasons. There are at most two review rounds.
+   command itself, because an agent's report proves nothing. Steps run one at a time.
+6. **Review.** One fresh `wg-reviewer` reads the diff from a file. It gets the acceptance items and
+   the constraints, but not the lead's reasons. When the diff changes a UI file, its brief adds a UI
+   lens. A second round runs only after the lead corrected a defect.
 7. **Finish.** The agent runs the acceptance checks and the regression tests, confirms that the
    step-1 tests did not change, and ends with the hand-off report.
 
@@ -143,7 +145,7 @@ code when the rule is simple to check:
 | The run does not stop silently with open steps | The stop gate hook: at most once for each stop, 3 times for each run |
 | The plan has every section, field and `Verify` command, and at most 8 steps | `plan_check.py` |
 | Two failed attempts stop the step | `plan_check.py` prints `STOP` |
-| Which steps can run at the same time | `plan_check.py` prints the `Wave:` line |
+| A stopped run goes on only when you say so | `plan_check.py` counts stops and attempts after the last `- Resumed:` line |
 | The step-1 tests did not change | A `git diff` from the `Red` commit at the end |
 | A literal colour or a new component file in a UI step | The UI check hook, as a reminder only |
 | Choosing a model, writing a brief, judging a review | The agent: these need judgment |
@@ -240,19 +242,17 @@ study lost 5 points, and some tasks took five times as long ([B1](#src-b1)). So:
   guessed from the price of a token ([B2](#src-b2)).
 - **Coupled steps stay in your session**, because each hand-off loses context ([G2](#src-g2)).
 
-### Why at most two steps at the same time { #why-two }
+### Why steps run one at a time { #why-two }
 
 Running steps in parallel is the part with the weakest support. Multi-agent setups lose on sequential
-work ([A5](#src-a5)), and parallel steps help only with independent work longer than about 10-15
-minutes ([D5](#src-d5)). A worktree isolates tracked files and nothing else: ports, indexes and
-temporary folders are still shared ([D2](#src-d2)). So waves are narrow:
-
-- two writers at most ([D1](#src-d1), [D3](#src-d3));
-- only steps that share no file, and never a UI step, a migration or a shared configuration file
-  ([D3](#src-d3));
-- the smaller branch is merged first, `Verify` runs after each merge, and on a conflict the rest runs
-  in sequence ([D5](#src-d5), [D6](#src-d6));
-- `Waves: no` in the plan header turns it off.
+work ([A5](#src-a5)), and the one measured gain from isolated parallel writers was on long builds, not
+on a plan of eight connected steps ([A2](#src-a2)). Parallel steps help only with independent work
+longer than about 10-15 minutes ([D5](#src-d5)), and a worktree isolates tracked files and nothing
+else: ports, indexes, dependencies and `.env` files are still shared or missing ([D2](#src-d2),
+[D1](#src-d1)). An earlier build ran two worker steps at the same time in git worktrees. The
+[independent review](#independent-review) found that a new worktree starts from the default branch, not
+from the plan's branch, and lacks the project's installed dependencies, so a wave failed in common
+repositories and used up a step's first attempt. We removed it: steps run one at a time.
 
 ### Why one fresh reviewer and at most two rounds { #why-review }
 
@@ -260,10 +260,42 @@ An author does not see the defects of its own context, so the reviewer is a sepa
 ([H2](#src-h2)). One measured source gained 13 points from one review pass, at 22% more tokens; a
 second round added nothing ([I1](#src-i1)). A large vendor report gives convergence rules for review:
 review only the new diff, do not repeat a finding, name a class of bug once, and do not block on
-defects that the change did not cause ([H3](#src-h3)). A finding must give its file and line, its
+defects that the change did not cause ([H3](#src-h3)). So the second round runs only after the lead
+corrected a defect. The lead writes the diff to a file and names the file in the brief: a diff typed
+into each brief costs output tokens every round, and a retyped diff can lose lines or carry the
+author's framing into a review whose value is its independence ([G15](#src-g15)). A finding must give its file and line, its
 trigger, its result and the smallest correction ([H5](#src-h5)). The reviewer also reads the test
 changes, because a skipped test or a removed assertion is the usual way to fake a pass
 ([H1](#src-h1)).
+
+### Why UI changes get their own rules { #why-ui }
+
+UI work is where agents drift most from the rest of an app. No UI source measures anything, but the
+case reports agree on three points. An agent cannot judge whether a UI works, and will claim a state
+it never showed ([J1](#src-j1)). Reuse fails exactly where a component is missing, because the agent
+improvises at the gap ([E2](#src-e2)). An agent invents props unless it reads the real component first
+([J3](#src-j3)). And a rule with nothing to check it drifts within weeks ([E1](#src-e1)). So the
+harness asks for less trust, not more process:
+
+- **Look before writing.** `wg-why`'s UI steps run for a new UI file too. They have the agent read an
+  existing page of the same kind and match it, and search for a shared component before writing one
+  ([J2](#src-j2), [E1](#src-e1)).
+- **Your conventions, at the right moment.** WhyGraph cannot know your design system, so your team
+  writes it as [convention notes](notes.md#ui-conventions). A note on a folder reaches the agent when it
+  works on a file there. We tried a generated list of shared components in 2.11, and removed it: its
+  detection fit only a few project layouts, and no test showed that agents did better with it.
+- **Name what is reused and what is missing.** A UI step in a plan names the page it copies
+  (`Copy from`), the components the project lacks (`Missing`) and the states it must show (`States`)
+  ([E2](#src-e2), [E3](#src-e3), [J2](#src-j2)).
+- **The lead does UI steps.** No UI step goes to a cheaper model, because no
+  machine check can prove it ([B3](#src-b3), [D2](#src-d2)).
+- **A UI lens in the one review.** In a plan run that changes a UI file, the reviewer's brief adds
+  consistency checks: duplicates, raw elements, literal values, differences from the copied page and
+  missing states ([D3](#src-d3), [E3](#src-e3)). A first build ran the lens as a second reviewer. The
+  [independent review](#independent-review) found no measured support for a second agent here, and a
+  second reviewer is a second full read of the diff; one brief carries the same checks.
+- **An honest report.** "UI check: not checked" is an allowed answer. A screenshot is evidence for a
+  person, not the agent's own verdict ([J1](#src-j1), [E3](#src-e3)).
 
 ### Why the hooks came last, and live in the skill { #why-hooks }
 
@@ -302,17 +334,43 @@ Claude Code ran on Opus.
 | When to suggest `/wg-plan` (10 cases, 3 runs each) | 30 of 30 correct: a suggestion and no change before the answer when a condition was met, and no suggestion when none was met |
 | Full `/wg-plan` runs (3 cases, 3 runs each) | Hidden tests 9 of 9, at $1.35 to $2.07 and 4 to 6 minutes a run |
 | Continuing a plan in a new session (3 runs) | 3 of 3, after fixes for a defect that this check found: the agent ran the tests before it asked you |
+| A new page that must match the app (UI3: plain, with a convention note, and as `/wg-plan`; 3 runs each) | Hidden checks passed in 9 of 9 runs before the UI steps and in 9 of 9 after: no duplicate component, raw element, literal colour or missing state. A plain run cost $0.23 to $0.28; a `/wg-plan` run $0.82 to $0.98 without a UI lens and $1.35 to $1.67 with a second UI reviewer. The task proved too easy to tell the versions apart |
 
 The full runs were small to medium tasks. A plan in several parts over several sessions has not yet
-been measured.
+been measured. Nor has a plan run been measured against a plain prompt on the same larger task, or
+the hooks under pressure: the eval approves a plan in a resumed `claude -p` prompt, and Claude Code
+drops a skill's hooks at a resume, so the gates were checked only in one-process smoke runs.
+
+## An independent review { #independent-review }
+
+After the first build, we asked for a second opinion from agents that had none of our context. Five
+readers each summed up a share of the [sources](#sources) without seeing the harness, and labelled
+each rule as measured, documented, experience or opinion. A fresh reviewer then judged the shipped
+files against those summaries and the measurements above, without this page. Every addition it
+proposed had to state its cost and beat a single agent on evidence.
+
+It kept the small-task path, the plan file, the checker, tests first, one reviewer and the limits, and
+rejected an orchestrator, agent teams, reviewer panels, a separate test-writing session and a
+screenshot loop. It found defects that we fixed:
+
+- reading an older open plan made it the session's plan, so its approval could open the gate; now only
+  writing, changing or checking a plan does that;
+- a `- Stopped:` line stopped the run for good; a `- Resumed:` line now lets it go on;
+- the stop gate offered only "continue" or "stop", though the skill tells the agent to ask you in four
+  places; it now allows one question;
+- the example plan and the model table disagreed about who writes the tests; they now agree.
+
+It also argued for less machinery: no parallel steps ([why](#why-two)), the UI lens inside the one
+review, a second review round only after a correction, and the diff as a file.
 
 ## Where we went against the evidence { #against-the-evidence }
 
 - **The lead model still runs the step loop.** The best case report says plain code should run it
   ([A1](#src-a1)). In Claude Code, the native way to do that is a workflow script, which is an opt-in,
   paid feature. The plan file and `plan_check.py` are shaped so that a script can run the plan later.
-- **Steps can run at the same time** although the best measured source argues against it
-  ([A5](#src-a5)). The limit of two, the conditions and `Waves: no` keep the risk small.
+- **Step 1 still goes to a cheaper worker.** The tests come from an agent that did not plan the
+  code ([T1](#src-t1), [T3](#src-t3)), although the measured worker results are narrow
+  ([B1](#src-b1)) and no eval of ours compares it with tests written by the lead.
 - **The hooks came last**, although one case report favours early gates ([A8](#src-a8)). The checker
   script ran from the first phase and covered that gap.
 
@@ -322,7 +380,12 @@ These ideas have support, but no failure that we saw needs them yet. Each one wa
 failure that it would fix:
 
 - a scripted runner for the step loop ([A1](#src-a1), [G15](#src-g15));
-- extra reviewers for a risky change, such as security or tests ([D3](#src-d3));
+- more review lenses for a risky change, such as security or tests ([D3](#src-d3)); the UI lens is
+  the first one, as a line of the one reviewer's brief;
+- an approval gate that also needs a message from you after the proposal, so the agent cannot
+  approve its own plan in the same turn ([A8](#src-a8));
+- a hook that refuses a change to the step-1 test files, also when commits are off
+  ([H1](#src-h1), [T3](#src-t3));
 - an effort level for each step ([B5](#src-b5));
 - a rule for a second change to a committed plan ([C2](#src-c2));
 - a cost ceiling that falls back to a single agent ([A2](#src-a2));

@@ -11,15 +11,24 @@ Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, an
   a plan file of at most 8 steps, checks it with a small script, and waits for your approval before it
   changes code. Step 1 is the failing tests; each step has a `Verify` command; with your consent each
   step is one commit. Small agents do the reading (`wg-scout`, Haiku), the tests and the mechanical
-  steps (`wg-worker`, Sonnet, two at a time in git worktrees) and the review (`wg-reviewer`). Three
+  steps (`wg-worker`, Sonnet) and the review (`wg-reviewer`, which reads the diff from a file). Three
   hooks, active only during a plan run, refuse a change before the approval and an early end of a
-  turn. Every part can be turned off; see
+  turn. A stopped run goes on when you say so, with a `- Resumed:` line in its log. Every part can be
+  turned off; see
   [Planning a complex change](../guide/planning.md#wg-plan). Run **Update agent files** once in each
   project.
 - **Defect lines and a plan suggestion in the block (Claude Code).** Before the agent corrects a
   defect it writes the behaviour now, the correct behaviour, what must not change and the failing test,
   and writes that test first. For a change that needs a disputed decision, 6 or more files, a sensitive
   area, a break of a public API or more than one session, it suggests `/wg-plan` once and waits for your answer.
+- **UI steps for a new UI file.** `wg-why` now also runs before the agent writes a new UI file, which
+  has no card. It tells the agent to obey your convention notes, read one existing page of the same
+  kind and match its header, layout, states and controls, reuse shared components and tokens, and
+  name the page it followed. See [UI conventions as notes](../guide/notes.md#ui-conventions).
+- **A UI lens in `/wg-plan` reviews (Claude Code).** When the diff of a plan run changes a UI file, the
+  reviewer's brief adds UI checks: a duplicate component, a raw element, a literal value, a page that
+  differs from the one it copies, a missing state. See
+  [The UI lens](../guide/planning.md#wg-plan-ui-lens).
 - **The plans folder at session start.** When `[plans].dir` is not `docs/plans`, the session-start hook
   names it, so that `/wg-plan` writes there.
 - **`.claude/worktrees/` in `.gitignore`.** Initialize and **Update agent files** add it.

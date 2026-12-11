@@ -56,8 +56,9 @@ instruction.
 
 `wg-why` reads the rationale card and the notes for existing code. The agent runs it before it changes,
 refactors, renames or removes a function, a class or a file, and when you ask why code is there or what
-breaks if it changes. It skips a spelling error, a comment, a format change and a new file: the notes
-hooks still show the notes of each file it reads or writes. You can also call it yourself, for example
+breaks if it changes, and before it writes a new UI file. It skips a spelling error, a comment, a
+format change and a new file that is not a UI file: the notes hooks still show the notes of each file it
+reads or writes. You can also call it yourself, for example
 `/wg-why parse_config`.
 
 1. It picks at most **3 targets**: the argument you gave, or the symbols the agent will change.
@@ -77,9 +78,18 @@ hooks still show the notes of each file it reads or writes. You can also call it
 6. If the task conflicts with a recorded rule, the agent stops and tells you, even when you asked for
    the change, the rule looks old or the tests pass without the guard. You decide.
 
-For UI files (`.tsx`, `.jsx`, `.vue`, `.svelte` and style sheets) the skill also tells the agent to
-search the code for a shared component before it writes a new one, and to ask you before it adds a new
-shared component.
+For UI files (`.tsx`, `.jsx`, `.vue`, `.svelte` and style sheets) the skill also gives the agent UI
+steps. For a new UI file, which has no card, it does only these:
+
+- obey each convention note and each UI rule of your project instructions (see
+  [UI conventions as notes](notes.md#ui-conventions));
+- before a new page, read one existing page of the same kind, and use the same header, layout, states
+  and controls;
+- search the code for a shared component before it writes a new one, use the style tokens, and ask you
+  before it adds a new shared component;
+- for a new screen, plan how the user gets in and out, the loading, empty and error states, and the
+  components it reuses;
+- name the page it followed in the hand-off report.
 
 ### The skill wg-note { #wg-note }
 
@@ -143,21 +153,43 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
    changes nothing. When Python is missing the agent checks the plan itself.
 3. **You approve it.** The agent shows the path, a verdict (BUILD, SIMPLIFY or DROP) and its open
    questions, each with a default, and asks whether it can commit each step. It changes no code before
-   your answer. You can change the plan file first: a `Model` line, `Waves: no`, or a step.
+   your answer. You can change the plan file first: a `Model` line or a step.
 4. **The agent does the steps** in order. Step 1 is the failing tests of the acceptance items, written
    before any code; after each step it runs that step's `Verify` command, and with commits allowed it
    commits the step's files with a `WhyGraph-Plan:` trailer. It never pushes.
-5. **A reviewer reads the diff.** The `wg-reviewer` agent gets the diff, the acceptance items and the
-   constraints, and not the agent's reasons. A defect it reports must name the file and line, the
-   trigger, the result and the smallest correction. The agent corrects those, and asks you after a second review.
+5. **A reviewer reads the diff.** The agent writes the diff from `Base` to
+   `.whygraph/plan-runs/<plan name>.diff`, and one `wg-reviewer` agent reads it with the acceptance items
+   and the constraints, but not the agent's reasons. A defect it reports must name the file and line,
+   the trigger, the result and the smallest correction. The agent corrects those. The reviewer runs a
+   second time only after a correction, and the agent asks you about what is still open after that.
+   When the diff changes a UI file, the same reviewer also applies the [UI lens](#wg-plan-ui-lens).
 6. **The agent finishes**: it runs the acceptance checks and the regression tests, checks that the
    step-1 tests did not change, sets `Status` to DONE (or STOPPED) and ends with the hand-off report
    and the plan lines.
 
 To continue a plan in a new session, or after `/clear` or `/resume`, type `/wg-plan <plan file name>`.
 The agent reads the log, runs the `Verify` command of each completed step again, and asks you before
-it goes on. Claude Code drops the skill's [hooks](#wg-plan-hooks) at `/clear` and `/resume`; typing
+it goes on. A run that stopped, at a limit or at your request, goes on when you say so: the agent
+writes a `- Resumed:` line with the date and the reason in the log and sets `Status` back to APPROVED.
+The checker counts failed attempts and stops only after that line, so each step gets two new attempts. Claude Code drops the skill's [hooks](#wg-plan-hooks) at `/clear` and `/resume`; typing
 `/wg-plan` again brings them back.
+
+### The UI lens { #wg-plan-ui-lens }
+
+UI changes are where agents most often drift from the rest of an app: a new component where a shared
+one exists, a raw `<button>`, a literal colour, a page laid out unlike its neighbours. When the diff
+of a plan run changes a UI file, the agent adds the line `Lens: UI` to the reviewer's brief, with the
+`Copy from`, `Missing` and `States` lines of the UI steps, the UI rules of your project instructions
+and your [convention notes](notes.md#ui-conventions). The reviewer then also reports:
+
+- a new component or a raw element where a shared component fits, with the shared component's name;
+- a literal colour, size or spacing value where the project has a token;
+- a difference in header, layout, states or controls from the page that the step copies;
+- a state of `States` that the diff does not show;
+- a line that breaks a UI rule or a convention note.
+
+The lens is part of the one review, not a second agent. A second reviewer is a second full read of the
+diff; one reviewer with a longer brief covers the same checks.
 
 ### Limits { #wg-plan-limits }
 
@@ -167,12 +199,12 @@ it goes on. Claude Code drops the skill's [hooks](#wg-plan-hooks) at `/clear` an
 | Parts of one piece of work | 4 |
 | Attempts at a step | 2, then the agent stops and asks you |
 | `wg-scout` agents | 3 in one round, 2 rounds |
-| Steps at the same time | 2 |
+| Review rounds | 2; the second only after a correction |
 
 ### The plan file { #wg-plan-file }
 
 The plan is a Markdown file in the format that the [Plans page](#the-plans-page) already reads. The
-header holds `Status` (PROPOSAL, APPROVED, DONE or STOPPED), `Approved`, `Commits`, `Waves`, `Base`
+header holds `Status` (PROPOSAL, APPROVED, DONE or STOPPED), `Approved`, `Commits`, `Base`
 (the commit the work started from), `Red` (the commit of the failing tests, or `none`), `Verdict`,
 `Objective` and `Non-goals`. The sections are Acceptance (each item with a `Check` command), Regression
 tests, Steps, Open questions and the Implementation log. Each step has `Files`, `Change`, `Depends on`,
@@ -194,11 +226,8 @@ The agent runs the `Verify` command itself after each worker reports. When an ag
 or its step fails, the agent in your session does the step. Change a `Model` line to `lead` before you
 approve to keep a step in your session.
 
-**Steps at the same time.** When commits are allowed and `Waves` is `yes`, two worker steps that are
-ready and share no file run at the same time, each in its own git worktree under `.claude/worktrees/`
-(Initialize adds that folder to `.gitignore`). The agent merges them one at a time and runs `Verify`
-after each merge; on a conflict it aborts the merge and does the rest in sequence. A UI step, a
-migration and a shared configuration file always run alone.
+Steps run one at a time, in the order of their `Depends on` lines. A worker changes files in your
+working tree, as the agent in your session does.
 
 ### The hooks { #wg-plan-hooks }
 
@@ -209,12 +238,14 @@ after you type `/wg-plan`, and do nothing when the session has no open plan:
   refused, and the agent is told to ask you.
 - **Stop gate.** When an approved plan still has open steps and the agent has changed a file in this
   session, the end of a turn is refused once, at most 3 times in a run, and never while a worker agent
-  does the next step. A continued plan is not refused while the agent waits for your answer. The agent continues, or
-  writes why it stops.
+  does the next step. A continued plan is not refused while the agent waits for your answer. The agent
+  continues, asks you one question, or writes why it stops.
 - **UI check.** In an approved run, a literal colour added to a UI file, or a new file in a
   `components/` folder, gets a short reminder.
 
-The hooks remember the session's plan in `.whygraph/plan-runs/<session id>.json`. They run no command,
+The hooks remember the session's plan in `.whygraph/plan-runs/<session id>.json`: the plan that the
+session writes, changes or checks with `plan_check.py`. Reading another open plan does not change it.
+They run no command,
 and never fail a session. The agent writes the `Approved` line itself after your answer, so the gate
 stops an early change, not a wrong approval.
 
@@ -228,7 +259,6 @@ Each part can be turned off without a change to WhyGraph:
 | The checker | Delete `.claude/skills/wg-plan/plan_check.py` |
 | The failing tests first | Delete step 1 from the proposal and write `Red: none` |
 | An agent | Delete its file in `.claude/agents/`, or set a step's `Model` line to `lead` |
-| Steps at the same time | `Waves: no` in the plan header |
 | The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep: `edit`, `stop`, `ui` |
 
 **Update agent files** asks before it puts a deleted file back.

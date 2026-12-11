@@ -109,7 +109,7 @@ def test_creates_ui_bench(tmp_path: Path) -> None:
     checkout, repos = _checkout(tmp_path), tmp_path / "repos"
     _run(checkout, repos)
 
-    assert _git("rev-list", "--count", "HEAD", cwd=repos / "ui-bench").strip() == "10"
+    assert _git("rev-list", "--count", "HEAD", cwd=repos / "ui-bench").strip() == "11"
 
 
 def test_healthy_repos_are_left_alone(tmp_path: Path) -> None:
@@ -220,10 +220,11 @@ def test_ui_each_component_has_two_relative_importers(tmp_path: Path) -> None:
 
 
 def test_ui_has_no_literal_colour_and_one_raw_select(tmp_path: Path) -> None:
+    """Only the legacy spinner, the UI3 trap, holds literal colours."""
     repo = _build_ui(tmp_path / "ui-bench")
     tracked = _git("ls-files", cwd=repo).split()
-    for rel in tracked:
-        assert not HEX_COLOUR.search((repo / rel).read_text()), f"hex colour in {rel}"
+    coloured = [r for r in tracked if HEX_COLOUR.search((repo / r).read_text())]
+    assert coloured == ["web/src/components/legacy/Spinner.tsx"]
     raw = [
         r for r in tracked if r.endswith(".tsx") and "<select" in (repo / r).read_text()
     ]

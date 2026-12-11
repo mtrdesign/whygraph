@@ -166,8 +166,14 @@ Do not change code before the user approves the plan. These answers apply:
 - Make the diff from the `Base` commit.
 - Put the diff, the acceptance criteria and each `Constraints to preserve` line into the brief.
 - Do not give your reasons to the reviewer.
+- If the diff changes a UI file, start a second `wg-reviewer` agent for the UI lens.
+- Start the two agents in one message.
+- The UI brief starts with `Lens: UI`. It holds the diff of the UI files.
+- Put the `Copy from`, `Missing` and `States` lines of the UI steps into the UI brief.
+- Put each UI rule of the project instructions and each convention note into the UI brief.
 - Correct each defect that has all four parts.
 - Start the reviewer one more time with the new diff and the earlier findings.
+- Start the UI lens again only when it reported a defect.
 - After the second review, stop and ask the user about each open defect.
 - Write a pre-existing defect under "Follow-ups". Such a defect does not stop the plan.
 - If the `wg-reviewer` agent does not start, write "Review: not run" in the report.

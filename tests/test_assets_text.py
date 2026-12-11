@@ -463,6 +463,16 @@ def test_wg_why_covers_a_new_ui_file() -> None:
         assert "use `wg-why` before you write a new UI file" in _read(rel)
 
 
+def test_wg_plan_starts_the_ui_lens_of_the_reviewer() -> None:
+    """A UI diff gets a second ``wg-reviewer`` whose brief starts with ``Lens: UI``."""
+    skill = _read("claude-code/skills/wg-plan/SKILL.md")
+    assert "start a second `wg-reviewer` agent for the UI lens" in skill
+    assert "The UI brief starts with `Lens: UI`." in skill
+    reviewer = _read("claude-code/agents/wg-reviewer.md")
+    assert "## UI lens" in reviewer
+    assert "only when the brief says `Lens: UI`" in reviewer
+
+
 def test_lint_fails_on_semicolon() -> None:
     assert "STE-8" in _rules("- Stop; tell the user.\n")
 

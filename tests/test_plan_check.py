@@ -160,15 +160,26 @@ def _steps(count: int) -> str:
     )
 
 
-def test_more_than_fifteen_steps_is_an_error() -> None:
-    assert (
-        'the plan has 16 steps; write 15 at most and put the rest under "Follow-ups"'
-        in _errors(_plan(steps=_steps(16)))
-    )
+def test_more_than_fifteen_steps_is_a_warning_not_an_error() -> None:
+    plan = pc.read_plan(_plan(steps=_steps(16)))
+    assert pc.warnings(plan) == [
+        "the plan has 16 steps, more than the advised 15; "
+        "name the number in the approval question"
+    ]
+    assert not [e for e in pc.check(plan) if "steps" in e and "16" in e]
 
 
-def test_fifteen_steps_is_no_step_count_error() -> None:
-    assert not [e for e in _errors(_plan(steps=_steps(15))) if "steps;" in e]
+def test_fifteen_steps_is_no_warning() -> None:
+    assert pc.warnings(pc.read_plan(_plan(steps=_steps(15)))) == []
+
+
+def test_main_prints_the_warning_and_ok(tmp_path: Path, capsys) -> None:
+    path = tmp_path / "p.md"
+    path.write_text(_plan(steps=_steps(16)), encoding="utf-8")
+    pc.main([str(path)])
+    out = capsys.readouterr().out
+    assert "WARNING: the plan has 16 steps" in out
+    assert not [line for line in out.splitlines() if "ERROR" in line and "16" in line]
 
 
 def test_missing_sections_are_errors() -> None:

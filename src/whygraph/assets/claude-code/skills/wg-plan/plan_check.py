@@ -5,6 +5,8 @@ Usage: ``python3 plan_check.py <plan file>``.
 The script reads the plan and prints, one per line:
 
 * ``ERROR: <text>`` for each rule the plan breaks;
+* ``WARNING: <text>`` for advice the plan does not follow (more steps than
+  advised); a warning never blocks the plan;
 * the state: the status, the approval, the steps that are done, the failed
   attempts per step and the steps that can run next;
 * ``STOP: <reason>`` when the run must stop: a ``- Stopped:`` line in the log,
@@ -29,8 +31,8 @@ import re
 import sys
 from dataclasses import dataclass, field
 
-MAX_STEPS = 15
-"""The most steps of one plan (the skill's limit)."""
+ADVISED_STEPS = 15
+"""The advised most steps of one plan; more is a warning, not an error."""
 
 MAX_ATTEMPTS = 2
 """Failed attempts after which a step stops the run."""
@@ -297,10 +299,6 @@ def _step_errors(plan: Plan) -> list[str]:
     errors = []
     if not plan.steps:
         return ["the plan has no steps"] if "Steps" in plan.sections else []
-    if len(plan.steps) > MAX_STEPS:
-        errors.append(
-            f'the plan has {len(plan.steps)} steps; write {MAX_STEPS} at most and put the rest under "Follow-ups"'
-        )
     numbers = [step.k for step in plan.steps]
     if numbers != list(range(1, len(numbers) + 1)):
         errors.append("the steps are not numbered 1, 2, 3 and so on")
@@ -314,6 +312,27 @@ def _step_errors(plan: Plan) -> list[str]:
                     f"step {step.k} depends on {dep}, which is not an earlier step"
                 )
     return errors
+
+
+def warnings(plan: Plan) -> list[str]:
+    """Return the advice that the plan does not follow; a warning never blocks it.
+
+    Parameters
+    ----------
+    plan : Plan
+        A plan from :func:`read_plan`.
+
+    Returns
+    -------
+    list of str
+        Empty when the plan follows the advice.
+    """
+    if len(plan.steps) > ADVISED_STEPS:
+        return [
+            f"the plan has {len(plan.steps)} steps, more than the advised "
+            f"{ADVISED_STEPS}; name the number in the approval question"
+        ]
+    return []
 
 
 def state(plan: Plan) -> list[str]:
@@ -400,6 +419,8 @@ def main(argv: list[str]) -> int:
         errors = check(plan)
         for error in errors:
             print(f"ERROR: {error}")
+        for warning in warnings(plan):
+            print(f"WARNING: {warning}")
         if not errors:
             print("OK")
         for line in state(plan):

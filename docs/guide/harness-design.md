@@ -119,7 +119,7 @@ sequenceDiagram
    questions at the same time. The agent then asks you each decision through Claude Code's question
    dialog: up to 4 questions at a time, each with 2 to 4 options, its default first. It writes the
    steps after your answers, so a decision does not wait until the plan is complete.
-2. **Write and check the plan.** The task gets one plan file of at most 15 steps. It holds acceptance items, each
+2. **Write and check the plan.** The task gets one plan file, of about 15 steps at most. It holds acceptance items, each
    with a command that proves it, non-goals, open questions with a default answer, and a verdict:
    BUILD, SIMPLIFY or DROP. `plan_check.py` checks its form and prints its state.
 3. **Wait for you.** One dialog asks for the approval and for a commit per step; "Change the plan"
@@ -148,7 +148,7 @@ code when the rule is simple to check:
 |---|---|
 | No code change before you approve | The approval gate hook |
 | The run does not stop silently with open steps | The stop gate hook: at most once for each stop, 3 times for each run |
-| The plan has every section, field and `Verify` command, and at most 15 steps | `plan_check.py` |
+| The plan has every section, field and `Verify` command (more than 15 steps is a warning) | `plan_check.py` |
 | Two failed attempts stop the step | `plan_check.py` prints `STOP` |
 | A stopped run goes on only when you say so | `plan_check.py` counts stops and attempts after the last `- Resumed:` line |
 | The step-1 tests did not change | A `git diff` from the `Red` commit at the end |
@@ -316,16 +316,20 @@ worker does the next step. A gate checks the form of the work, not that the work
 ### Why the limits are numbers { #why-limits }
 
 A loop with no budget runs until something breaks ([H4](#src-h4), [H3](#src-h3)). So every loop has a
-number: 15 steps, 2 attempts, 2 review rounds, 3 scouts per round, 2 workers. The sources support
+number: 2 attempts, 2 review rounds, 3 scouts per round, 2 workers, and 15 steps as advice. The sources support
 having caps; **none of them supports these exact numbers.** They are our first guesses, and real use
 can move them.
 
 Real use already moved one. The step cap started at 8, and larger work was split into parts of one
 plan each, up to 4. The first real task came back as part 1 of 4, so the developer had to start,
-approve and follow four plans for one task. Now a task gets one plan of at most 15 steps, and a step
-is one change of behaviour with its imports, refactors and docs. What does not fit goes under
-"Follow-ups" with the verdict SIMPLIFY, and the final report names it. The plan file holds the state
-of the run, so a longer run survives a compaction of the context.
+approve and follow four plans for one task. Now a task gets one plan, and a step is one change of
+behaviour with its imports, refactors and docs. A hard cap of 15 steps came next, and it had the same
+fault: work it pushed to "Follow-ups" needed another plan, and a model could meet it by merging steps,
+which makes each step harder for a worker. So 15 is now advice. `plan_check.py` prints a warning above
+it, and the approval dialog lets you keep the steps or move some to "Follow-ups" with the verdict
+SIMPLIFY. A long plan still costs something: one reviewer reads a larger diff, and later steps are
+planned against code that earlier steps change. The plan file holds the state of the run, so a longer
+run survives a compaction of the context.
 
 ### Why the texts are written in simple English { #why-ste }
 

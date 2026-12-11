@@ -8,7 +8,7 @@ Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, an
 ## Changes
 
 - **`/wg-plan` for a complex change (Claude Code).** Type `/wg-plan` with a task, and the agent writes
-  one plan file of at most 15 steps, checks it with a small script, and waits for your approval before it
+  one plan file (about 15 steps at most, as advice), checks it with a small script, and waits for your approval before it
   changes code. Step 1 is the failing tests; each step has a `Verify` command; with your consent each
   step is one commit. Small agents do the reading (`wg-scout`, Haiku), the tests and the mechanical
   steps (`wg-worker`, Sonnet) and the review (`wg-reviewer`, which reads the diff from a file).

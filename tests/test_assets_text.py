@@ -505,11 +505,12 @@ def test_wg_plan_asks_with_the_question_tool_and_has_a_text_fallback() -> None:
 
 
 def test_wg_plan_writes_one_plan_for_a_task() -> None:
-    """A task gets one plan: no parts, and what does not fit goes to Follow-ups."""
+    """A task gets one plan: no parts, and 15 steps is advice the user can pass."""
     skill = _read("claude-code/skills/wg-plan/SKILL.md")
     fmt = _read("claude-code/skills/wg-plan/plan-format.md")
-    assert "Write one plan for one task. A plan has 15 steps at most." in skill
-    assert 'Write the rest under "Follow-ups".' in skill
+    assert "Write one plan for one task. Plan 15 steps at most when you can." in skill
+    assert 'add the option "Move steps to Follow-ups"' in skill
+    assert "A `WARNING` line does not block the plan." in skill
     for text in (skill, fmt):
         assert "`Part`" not in text and '"Parts"' not in text
 

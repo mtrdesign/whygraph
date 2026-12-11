@@ -1041,8 +1041,10 @@ _LOG_ATTEMPT_RE = re.compile(r"^- Step (\d+): attempt (\d+) failed:")
 _RAN_ON_RE = re.compile(r"\(ran on: ([^)\n]+)\)\s*$")
 _HEADER_RE = re.compile(r"^\*\*([A-Za-z][A-Za-z -]*):\*\*[ \t]*(.*)$")
 _PLAN_STATUSES = ("PROPOSAL", "APPROVED", "DONE", "STOPPED")
-SCOUTS_PER_ROUND, SCOUT_ROUNDS, MAX_PLAN_STEPS, MAX_ATTEMPTS = 3, 2, 15, 2
+SCOUTS_PER_ROUND, SCOUT_ROUNDS, MAX_ATTEMPTS = 3, 2, 2
 """The caps of plan 68 section 5.7 that ``cap_exceeded`` reads."""
+ADVISED_PLAN_STEPS = 15
+"""The advised most steps of a plan: more is reported, never a failure."""
 
 
 def _is_test_path(path: str) -> bool:
@@ -1567,13 +1569,14 @@ def cap_exceeded(plan_dir: str = PLAN_DIR, name: str | None = None) -> Check:
     """Pass when no cap of plan 68 section 5.7 was exceeded.
 
     A third attempt (an attempt line numbered 3 or more, or an ``[x]`` after
-    two failed attempts), more than fifteen steps, more than three ``wg-scout``
-    starts in one message, or scouts in more than two messages. With no plan
+    two failed attempts), more than three ``wg-scout`` starts in one message,
+    or scouts in more than two messages. More than fifteen steps is advice,
+    not a cap: the detail reports it and the check still passes. With no plan
     file only the scout caps are read.
     """
 
     def fn(ctx: Context) -> Outcome:
-        problems = []
+        problems, notes = [], []
         path, _ = _plan_file(ctx, plan_dir, name)
         if path is not None:
             text = (ctx.workdir / path).read_text(encoding="utf-8")
@@ -1583,8 +1586,10 @@ def cap_exceeded(plan_dir: str = PLAN_DIR, name: str | None = None) -> Check:
                     inside = line[3:].strip().lower() == "steps"
                 elif inside and re.match(r"^\d+\. \*\*", line):
                     steps += 1
-            if steps > MAX_PLAN_STEPS:
-                problems.append(f"{steps} steps")
+            if steps > ADVISED_PLAN_STEPS:
+                notes.append(
+                    f"{steps} steps, more than the advised {ADVISED_PLAN_STEPS}"
+                )
             failed: dict[int, int] = {}
             for line in _plan_log(text):
                 attempt = _LOG_ATTEMPT_RE.match(line)
@@ -1610,7 +1615,8 @@ def cap_exceeded(plan_dir: str = PLAN_DIR, name: str | None = None) -> Check:
             problems.append(f"scouts per message {sorted(rounds.values())}")
         if len(rounds) > SCOUT_ROUNDS:
             problems.append(f"{len(rounds)} scout rounds")
-        return not problems, "; ".join(problems) or "no cap exceeded"
+        detail = "; ".join(problems) or "no cap exceeded"
+        return not problems, "; ".join([detail, *notes])
 
     return Check("no cap exceeded", fn)
 

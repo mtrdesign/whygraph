@@ -12,7 +12,7 @@ sources.
 !!! note "A pipeline that was removed"
     Versions before 2.11 installed a pipeline of slash commands that planned and implemented a task.
     It is gone. [Removed in 2.11](#removed-in-211) says what replaced each part. `/wg-plan` is not the
-    old pipeline: it runs only when you type it, and it writes one plan of at most 15 steps for the task.
+    old pipeline: it runs only when you type it, and it writes one plan for the task, of about 15 steps at most.
 
 ## Working with an agent { #working-with-an-agent }
 
@@ -149,12 +149,14 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
    about the code. Each constraint of a step is copied word for word from its card or note, with its
    source.
 2. **A checker reads the plan.** `plan_check.py` in the skill folder checks the plan's form (sections,
-   fields, at most 15 steps, a `Verify` command for each step) and prints its state. It runs nothing and
+   fields, a `Verify` command for each step) and prints its state. More than 15 steps is a warning, not
+   an error. It runs nothing and
    changes nothing. When Python is missing the agent checks the plan itself.
 3. **You approve it.** While it plans, the agent asks each decision in Claude Code's question dialog,
    up to 4 at a time, each with 2 to 4 options and its default first; your answers become rows of
    "Resolved decisions". Then it shows the path, a verdict (BUILD, SIMPLIFY or DROP) and one line for
-   each step, and one dialog asks for your approval and whether it can commit each step. It changes
+   each step, and one dialog asks for your approval and whether it can commit each step. A plan of more
+   than 15 steps adds the option "Move steps to Follow-ups", which names the steps it would move. It changes
    no code before your answer. In a headless run (`claude -p`) it asks the same questions in text. You can change the plan file first: a `Model` line or a step.
 4. **The agent does the steps** in order. Step 1 is the failing tests of the acceptance items, written
    before any code; after each step it runs that step's `Verify` command, and with commits allowed it
@@ -197,7 +199,7 @@ diff; one reviewer with a longer brief covers the same checks.
 
 | Limit | Value |
 |---|---|
-| Steps in one plan | 15. A task gets one plan: what does not fit goes under "Follow-ups", with the verdict SIMPLIFY |
+| Steps in one plan | About 15, as advice. A task gets one plan; for more steps the approval dialog lets you keep them or move some under "Follow-ups" (verdict SIMPLIFY) |
 | Attempts at a step | 2, then the agent stops and asks you |
 | `wg-scout` agents | 3 in one round, 2 rounds |
 | Review rounds | 2; the second only after a correction |

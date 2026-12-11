@@ -31,9 +31,9 @@ Read [plan-format.md](plan-format.md) before you write a plan.
 
 ## Limits
 
-- Write one plan for one task. A plan has 15 steps at most.
-- If the task needs more steps, plan the main part. Write the rest under "Follow-ups".
-- Then write the verdict SIMPLIFY, and name the parts that the plan leaves out.
+- Write one plan for one task. Plan 15 steps at most when you can.
+- A plan can have more steps. Do not join two changes in one step only to make fewer steps.
+- The user decides about a plan of more than 15 steps in the approval question.
 - A step has 2 attempts. An attempt ends when its `Verify` command runs.
 - After the second failed attempt, stop the run and ask the user.
 - When a limit stops the run, write `- Stopped:` and the reason in the log.
@@ -58,6 +58,7 @@ python3 "${CLAUDE_SKILL_DIR}/plan_check.py" <plan file>
 
 - Run the command after you write the plan, after each failed attempt and when you continue a plan.
 - Correct each error that the command prints. Then run the command again.
+- A `WARNING` line does not block the plan. Tell the user about it in the approval question.
 - If the command prints `STOP`, stop the run and ask the user.
 - If the command does not run, check the plan yourself.
 
@@ -109,6 +110,10 @@ Use the `AskUserQuestion` tool for each decision, for the approval and for the c
 - In the approval question, name the plan file and the number of steps.
 - Give the approval question the options "Approve" and "Change the plan".
 - If the user selects "Change the plan", change it. Check it again and ask again.
+- If the plan has more than 15 steps, add the option "Move steps to Follow-ups".
+- In its description, name the steps that you would move.
+- If the user selects it, move those steps to "Follow-ups". Write the verdict SIMPLIFY.
+- Then check the plan again and ask again.
 - If the tool is not available, ask in text. Give the options and your default.
 
 ## Write the plan

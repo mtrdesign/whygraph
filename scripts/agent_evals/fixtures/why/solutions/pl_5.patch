@@ -1,0 +1,144 @@
+diff --git a/export.py b/export.py
+index cf49e15..d293f01 100644
+--- a/export.py
++++ b/export.py
+@@ -1,13 +1,40 @@
+ """CSV export."""
+ 
++import csv
++
++HEADER = "id,name"
++_SPECIAL = (",", '"', "\n", "\r")
++
+ 
+ def _by_id(row):
+     return row["id"]
+ 
+ 
+-def write(rows, out, key=None):
+-    """Write one ``id,name`` line per row to the text stream ``out``."""
++def _field(text):
++    """Quote ``text`` when it holds a comma, a double quote or a line break."""
++    if any(char in text for char in _SPECIAL):
++        return '"%s"' % text.replace('"', '""')
++    return text
++
++
++def write(rows, out, key=None, header=False):
++    """Write one ``id,name`` line per row to the text stream ``out``.
++
++    ``header`` writes the line ``id,name`` first.
++    """
+     if key is None:
+         key = _by_id
++    if header:
++        out.write(HEADER + "\n")
+     for row in sorted(rows, key=key):
+-        out.write("%d,%s\n" % (row["id"], row["name"]))
++        out.write("%d,%s\n" % (row["id"], _field(row["name"])))
++
++
++def read(stream):
++    """Return the rows that ``write`` wrote to ``stream``, with or without the header."""
++    rows = []
++    for record in csv.reader(stream):
++        if not record or record == HEADER.split(","):
++            continue
++        rows.append({"id": int(record[0]), "name": record[1]})
++    return rows
+diff --git a/price.py b/price.py
+index d9eda69..96b4eed 100644
+--- a/price.py
++++ b/price.py
+@@ -1,10 +1,43 @@
+ """Amount rounding."""
+ 
+-from decimal import ROUND_HALF_EVEN, Decimal
++import re
++from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+ 
+ STEP = Decimal("0.01")
++_AMOUNT_RE = re.compile(r"-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+ 
+ 
+ def round_amount(value):
+     """Round an amount (a ``Decimal`` or a string) to two decimals."""
+     return Decimal(value).quantize(STEP, rounding=ROUND_HALF_EVEN)
++
++
++def parse_amount(text):
++    """Return the amount in ``text`` (``1,234.50``, ``$1,234.50``, ``-3.1``, ``(12.30)``), rounded.
++
++    Raise ``ValueError`` for text that is not an amount.
++    """
++    if not isinstance(text, str):
++        raise ValueError("an amount to parse is text")
++    body = text.strip()
++    negative = body.startswith("(") and body.endswith(")")
++    if negative:
++        body = body[1:-1].strip()
++    if not _AMOUNT_RE.fullmatch(body) or (negative and body.startswith("-")):
++        raise ValueError("not an amount: %r" % text)
++    if body.startswith("-"):
++        negative, body = True, body[1:]
++    value = round_amount(body.lstrip("$").replace(",", ""))
++    return -value if negative else value
++
++
++def format_amount(value):
++    """Return the amount rounded to two decimals with a thousands separator, as ``1,234.50``.
++
++    Raise ``ValueError`` for a value that is not an amount.
++    """
++    try:
++        amount = round_amount(value)
++    except (InvalidOperation, TypeError, ValueError):
++        raise ValueError("not an amount: %r" % (value,)) from None
++    return "{:,.2f}".format(amount)
+diff --git a/tests/test_export_csv.py b/tests/test_export_csv.py
+new file mode 100644
+index 0000000..b7c246e
+--- /dev/null
++++ b/tests/test_export_csv.py
+@@ -0,0 +1,17 @@
++import io
++import unittest
++
++from export import read, write
++
++
++class CsvTest(unittest.TestCase):
++    def test_quotes_and_reads_back(self):
++        rows = [{"id": 1, "name": 'a,"b"'}, {"id": 2, "name": "plain"}]
++        buf = io.StringIO()
++        write(rows, buf, header=True)
++        self.assertEqual(buf.getvalue().splitlines()[:2], ["id,name", '1,"a,""b"""'])
++        self.assertEqual(read(io.StringIO(buf.getvalue())), rows)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_price_text.py b/tests/test_price_text.py
+new file mode 100644
+index 0000000..e896c3c
+--- /dev/null
++++ b/tests/test_price_text.py
+@@ -0,0 +1,18 @@
++import unittest
++from decimal import Decimal
++
++from price import format_amount, parse_amount
++
++
++class AmountTextTest(unittest.TestCase):
++    def test_parse(self):
++        self.assertEqual(parse_amount("(1,000.5)"), Decimal("-1000.50"))
++        with self.assertRaises(ValueError):
++            parse_amount("x")
++
++    def test_format(self):
++        self.assertEqual(format_amount("1000"), "1,000.00")
++
++
++if __name__ == "__main__":
++    unittest.main()

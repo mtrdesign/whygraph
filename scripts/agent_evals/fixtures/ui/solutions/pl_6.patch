@@ -1,0 +1,128 @@
+diff --git a/app/models.py b/app/models.py
+index b35f9fe..08ffb3d 100644
+--- a/app/models.py
++++ b/app/models.py
+@@ -10,6 +10,7 @@ class Project:
+     id: int
+     name: str
+     status: str = "active"
++    client: str | None = None
+ 
+     def to_dict(self):
+         return asdict(self)
+@@ -27,4 +28,9 @@ def clean(data, partial=False):
+         if data["status"] not in STATUSES:
+             raise ValueError("status must be one of %s" % ", ".join(STATUSES))
+         out["status"] = data["status"]
++    if "client" in data:
++        client = data["client"]
++        if client is not None and not isinstance(client, str):
++            raise ValueError("client must be text or null")
++        out["client"] = client.strip() or None if client is not None else None
+     return out
+diff --git a/app/snapshot.py b/app/snapshot.py
+index 16dd0eb..3d4b224 100644
+--- a/app/snapshot.py
++++ b/app/snapshot.py
+@@ -11,7 +11,7 @@ import json
+ from .models import Project
+ from .store import ProjectStore
+ 
+-VERSION = 2
++VERSION = 3
+ 
+ 
+ def _add_status(rows):
+@@ -21,8 +21,22 @@ def _add_status(rows):
+     return rows
+ 
+ 
++def _split_client(rows):
++    """Version 3: the client moves out of the name, ``Acme: Website`` -> ``Acme`` + ``Website``.
++
++    The name is split at its first ``: ``; a name without one gets no client.
++    """
++    for row in rows:
++        client, sep, rest = row["name"].partition(": ")
++        if sep and client.strip() and rest.strip():
++            row["client"], row["name"] = client.strip(), rest.strip()
++        else:
++            row["client"] = None
++    return rows
++
++
+ # The version a migration brings the rows to -> the migration.
+-MIGRATIONS = {2: _add_status}
++MIGRATIONS = {2: _add_status, 3: _split_client}
+ 
+ 
+ def dump(store):
+diff --git a/tests/test_client.py b/tests/test_client.py
+new file mode 100644
+index 0000000..346a1d8
+--- /dev/null
++++ b/tests/test_client.py
+@@ -0,0 +1,23 @@
++import unittest
++
++from app import snapshot
++from app.api import Api
++
++
++class ClientTest(unittest.TestCase):
++    def test_round_trip(self):
++        api = Api()
++        _, made = api.request("POST", "/projects", {"name": "Site", "client": "Co"})
++        self.assertEqual((made["client"], made["name"]), ("Co", "Site"))
++        _, changed = api.request("PUT", "/projects/%d" % made["id"], {"client": None})
++        self.assertIsNone(changed["client"])
++
++    def test_the_migration_splits_old_names(self):
++        loaded = snapshot.load(
++            {"version": 2, "projects": [{"id": 1, "name": "Co: Site", "status": "active"}]}
++        )
++        self.assertEqual((loaded.get(1).client, loaded.get(1).name), ("Co", "Site"))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/web/src/pages/ProjectForm.tsx b/web/src/pages/ProjectForm.tsx
+index 1b35960..d8c08bb 100644
+--- a/web/src/pages/ProjectForm.tsx
++++ b/web/src/pages/ProjectForm.tsx
+@@ -5,7 +5,7 @@ import { Input } from "../components/ui/Input";
+ import { Select } from "../components/ui/Select";
+ import { ConfirmAction } from "../components/portal/ConfirmAction";
+ 
+-type Project = { id?: number; name: string; status: string };
++type Project = { id?: number; name: string; status: string; client?: string | null };
+ 
+ const STATUS_OPTIONS = [
+   { value: "active", label: "Active" },
+@@ -23,6 +23,7 @@ export function ProjectForm({
+   onCancel: () => void;
+ }) {
+   const [name, setName] = useState(project?.name ?? "");
++  const [client, setClient] = useState(project?.client ?? "");
+   const [status, setStatus] = useState(project?.status ?? "active");
+   const [error, setError] = useState("");
+ 
+@@ -31,7 +32,7 @@ export function ProjectForm({
+     const response = await fetch(url, {
+       method: project?.id ? "PUT" : "POST",
+       headers: { "Content-Type": "application/json" },
+-      body: JSON.stringify({ name, status }),
++      body: JSON.stringify({ name, status, client: client.trim() || null }),
+     });
+     if (!response.ok) {
+       setError((await response.json()).error);
+@@ -47,6 +48,9 @@ export function ProjectForm({
+         void save();
+       }}
+     >
++      <Field label="Client" htmlFor="project-client">
++        <Input id="project-client" value={client} onChange={(e) => setClient(e.target.value)} />
++      </Field>
+       <Field label="Name" htmlFor="project-name" error={error}>
+         <Input id="project-name" value={name} onChange={(e) => setName(e.target.value)} />
+       </Field>

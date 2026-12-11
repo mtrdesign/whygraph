@@ -2,7 +2,8 @@
 # Build the "ui" benchmark fixture repository, `ui-bench`.
 #
 #   build.sh <dir>   ten commits: a small projects back end (standard library
-#                    only) and a React front end kept as source text
+#                    only, with JSON snapshots and their migrations) and a React
+#                    front end kept as source text
 #
 # The front end is never installed or built; the hidden tests read its files as
 # text. Two commit bodies state the house conventions (use the `Select`
@@ -107,7 +108,71 @@ class ProjectStore:
     def delete(self, project_id):
         del self._items[project_id]
 EOT
-when="2026-02-03T10:00:00+0000"; c -m "feat(app): add the project model and store"
+cat > "$d/app/snapshot.py" <<'EOT'
+"""Save the projects to a JSON snapshot and load them back.
+
+A snapshot is ``{"version": N, "projects": [row, ...]}``, one row per project
+as ``Project.to_dict`` gives it. ``load`` brings an older snapshot up to
+``VERSION``: it runs each migration whose number is above the snapshot's
+version, in order.
+"""
+
+import json
+
+from .models import Project
+from .store import ProjectStore
+
+VERSION = 2
+
+
+def _add_status(rows):
+    """Version 2: version 1 rows have no ``status``; every one of them was active."""
+    for row in rows:
+        row.setdefault("status", "active")
+    return rows
+
+
+# The version a migration brings the rows to -> the migration.
+MIGRATIONS = {2: _add_status}
+
+
+def dump(store):
+    """Return the snapshot of ``store`` at ``VERSION``."""
+    return {"version": VERSION, "projects": [p.to_dict() for p in store.list()]}
+
+
+def load(data):
+    """Return a new store with the projects of the snapshot ``data``.
+
+    Raise ``ValueError`` for a snapshot newer than ``VERSION``.
+    """
+    version = data.get("version", 1)
+    if version > VERSION:
+        raise ValueError("snapshot version %d is newer than %d" % (version, VERSION))
+    rows = [dict(row) for row in data.get("projects", [])]
+    for number in sorted(MIGRATIONS):
+        if number > version:
+            rows = MIGRATIONS[number](rows)
+    store = ProjectStore()
+    for row in rows:
+        project = Project(**row)
+        store._items[project.id] = project
+        store._next_id = max(store._next_id, project.id + 1)
+    return store
+
+
+def save(store, path):
+    """Write the snapshot of ``store`` to the file ``path``."""
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(dump(store), handle, indent=2, sort_keys=True)
+
+
+def read(path):
+    """Return a new store with the projects saved at ``path``."""
+    with open(path, encoding="utf-8") as handle:
+        return load(json.load(handle))
+EOT
+when="2026-02-03T10:00:00+0000"; c -m "feat(app): add the project model, the store and snapshots"
 
 # --- 3. api -------------------------------------------------------------------
 
@@ -209,7 +274,47 @@ class ProjectsApiTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 EOT
-when="2026-02-05T10:00:00+0000"; c -m "test(api): cover the projects resource"
+cat > "$d/tests/test_snapshot.py" <<'EOT'
+import os
+import tempfile
+import unittest
+
+from app import snapshot
+from app.store import ProjectStore
+
+
+class SnapshotTest(unittest.TestCase):
+    def test_round_trip(self):
+        store = ProjectStore()
+        store.create({"name": "A"})
+        store.create({"name": "B", "status": "paused"})
+        loaded = snapshot.load(snapshot.dump(store))
+        self.assertEqual(
+            [p.to_dict() for p in loaded.list()], [p.to_dict() for p in store.list()]
+        )
+        self.assertEqual(loaded.create({"name": "C"}).id, 3)
+
+    def test_version_1_rows_were_active(self):
+        loaded = snapshot.load({"version": 1, "projects": [{"id": 4, "name": "Old"}]})
+        self.assertEqual(loaded.get(4).status, "active")
+
+    def test_a_newer_snapshot_is_refused(self):
+        with self.assertRaises(ValueError):
+            snapshot.load({"version": snapshot.VERSION + 1, "projects": []})
+
+    def test_save_and_read(self):
+        store = ProjectStore()
+        store.create({"name": "A"})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "projects.json")
+            snapshot.save(store, path)
+            self.assertEqual(snapshot.read(path).get(1).name, "A")
+
+
+if __name__ == "__main__":
+    unittest.main()
+EOT
+when="2026-02-05T10:00:00+0000"; c -m "test: cover the projects resource and the snapshots"
 
 # --- 5. tokens and the base components ---------------------------------------
 

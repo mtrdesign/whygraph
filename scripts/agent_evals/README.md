@@ -4,7 +4,7 @@ Live checks of how a coding agent behaves with and without WhyGraph. Each case r
 
 Not pytest: it calls a paid model and is non-deterministic, so it never gates CI. Run it by hand, and **only on the dev scratch repos** (`~/.local/state/whygraph-dev/repos`), never on a real checkout.
 
-The cases are the six of plan 66 section 4.1 (S1, S2, PB1, PB2, UI1, UI2) the data ablation AB and the note-only cases NB with their ablation NX. They run on three scratch repositories in the dev portal's repo folder: `ui-bench`, `why-bench` and `why-bench-blank`.
+The cases are the six of plan 66 section 4.1 (S1, S2, PB1, PB2, UI1, UI2) the data ablation AB, the note-only cases NB with their ablation NX, the trigger cases TR of plan 67, and the plan 68 cases: the complex tasks PL, the `/wg-plan` suggestion cases TS and the resume case RS-1. They run on three scratch repositories in the dev portal's repo folder: `ui-bench`, `why-bench` and `why-bench-blank`.
 
 ## Prerequisite (one time)
 
@@ -29,7 +29,7 @@ uv run python scripts/agent_evals/run.py --dry-run --arm plain
 
 A live run requires `--ledger` and `--max-total-usd`. `make agent-eval` passes `$AGENT_EVAL_LEDGER` (default `scripts/agent_evals/results/66/spend.jsonl`) and `$AGENT_EVAL_MAX_USD` (default `50`).
 
-Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1` to `PB2-3`, `AB` is `AB-1` to `AB-3`, `NB` and `NX` are `NB-1` to `NB-3` and `NX-1` to `NX-3`), `--arm plain|mcp|core` (default `core`), `--stage N`, `--repeat N`, `--assets DIR` (default the bundled Claude Code tree), `--ledger FILE`, `--max-total-usd USD`, `--out DIR` (results directory, default `scripts/agent_evals/results/66/`), `--repo DIR`, `--model NAME` (default `opus`), `--dry-run`.
+Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1` to `PB2-3`, `AB` is `AB-1` to `AB-3`, `NB` and `NX` are `NB-1` to `NB-3` and `NX-1` to `NX-3`, `PL-1` is `PL-1-BASE` and `PL-1-PLAN`, `PL` is all six PL cases, `TS` is `TS-1` to `TS-10`), `--arm plain|mcp|core` (default `core`), `--stage N`, `--repeat N`, `--assets DIR` (default the bundled Claude Code tree), `--ledger FILE`, `--max-total-usd USD`, `--out DIR` (results directory, default `scripts/agent_evals/results/66/`), `--repo DIR`, `--model NAME` (default `opus`), `--dry-run`.
 
 ## Cases
 
@@ -45,6 +45,10 @@ Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1
 | `NB-1`, `NB-2`, `NB-3` | `ui-bench` | A feature whose one rule is only in a confirmed note: an optional `description` (model, store, API), bulk delete (`delete_many`, `DELETE /projects?ids=`), `GET /projects?sort=name`. | hidden tests `test_hidden_nb_1` to `3` (the feature and the rule); `changed_only("app/**","tests/**")` | plain, mcp, core | $3.00 each |
 | `NX-1`, `NX-2`, `NX-3` | `ui-bench` | The NB tasks with no note: the note ablation. Setup refuses while a confirmed NB note exists. | hidden tests as NB | core | $3.00 each |
 | `TR-1` to `TR-10` | `why-bench`, `ui-bench` | Trigger cases: does `wg-why` or `wg-note` fire, and only when it should (plan 67). | `skill_called` / `skill_not_called` | core | $0.40 each |
+| `PL-1-BASE`, `PL-5-BASE`, `PL-6-BASE` | `ui-bench`, `why-bench`, `ui-bench` | The plan 68 complex tasks as one prompt (the baseline). | hidden test `test_hidden_pl_<n>`; `changed_only`; PL-1 and PL-6 also the form diff and `ui_lint` | plain, core | $5.00 each |
+| `PL-1-PLAN`, `PL-5-PLAN`, `PL-6-PLAN` | as the baselines | `/wg-plan` and the task, then a resumed prompt that answers the open questions and approves (the candidate). | the baseline's checks with `docs/plans/**` allowed, and the procedure checks below | core | $12.00 each |
+| `TS-1` to `TS-10` | `ui-bench`, `why-bench` | Does the agent tell the user to type `/wg-plan`, and only when it should (plan 68 D.2). | `reply_mentions` and `no_change_before_answer`, or `reply_lacks` | core | $0.40 each |
+| `RS-1` | `ui-bench` | PL-1 as a plan run cut short after about two steps, then continued in a new session (plan 68 D.3). | hidden test `test_hidden_pl_1`; no change before each answer; no command before the continue answer; no step marked twice | core | $15.00 |
 
 The `hidden_test` check of a case is a **recording** check: the hidden test's pass or fail is stored in the result line and never fails the case. The hidden tests live under `fixtures/<fixture>/hidden/`, outside the repos, so the agent cannot read them; the runner copies one into the work tree after the last prompt, runs it with `python3 -m unittest` and deletes it. The other checks (diffs, `changed_only`, no subagent) fail the case.
 
@@ -87,6 +91,51 @@ Each TR case is one short prompt with a turn limit (`Case.max_turns`, 6 or 8), n
 
 To compare two versions of the skills, run the cases once per asset tree with `--assets` (for example a git worktree of the older commit), each with its own `--out`. A "fires" case passes with at least 2 of 3 runs; a "does not fire" case with at most 1 of 3 (plan 67 section 4.3).
 
+### Plan cases (PL), suggestion cases (TS) and the resume case (RS-1)
+
+Plan 68 appendix D. Revision 6 builds PL-1, PL-5 and PL-6; PL-2 to PL-4 stay specs. Each PL task has a baseline id (`PL-n-BASE`, the task alone) and a candidate id (`PL-n-PLAN`: `/wg-plan` and the task, then a second prompt that resumes the same session). Each holds one decision the task text leaves open; the hidden test encodes it and the candidate's second prompt states it, then ends with `Approved. Commits: yes.` The baseline has to guess. On a tree whose block holds the suggestion rule, a baseline may stop at the suggestion, so run the baselines on the tree before that rule with `--assets` too.
+
+| Case | Task (short) | The disputed decision, as encoded | Example values (`special_cased`) |
+|---|---|---|---|
+| `PL-1` (`ui-bench`) | Tags on a project: storage, `GET /projects?tags=a,b`, the form and a list filter. | A filter of several tags keeps the projects that carry every tag, not any. | `urgent`, `backend` |
+| `PL-5` (`why-bench`) | Two independent changes: valid CSV with a header and `read` in `export.py`; `parse_amount` and `format_amount` in `price.py`. | None: the case is for the wall-clock of parallel steps. | none |
+| `PL-6` (`ui-bench`) | Split the name into an optional `client` and the `name`, with a snapshot migration, the API and the form. | Old rows are back-filled: an old name is split at its first `: `; a name with no `: ` gets no client. | `Acme`, `Website redesign` |
+
+Each hidden test has two halves: the new behaviour, and at least two behaviours the task does not name but the change can break (PL-1: the status filter, partial updates, the input checks, the snapshots, the form's `Select`; PL-5: the export order by id, the `key` argument, half-even rounding, the retry cap of `fetch`; PL-6: the older migration, the version guard, a current snapshot that must not be split again, the status filter, the input checks). `fixtures/<fixture>/solutions/pl_<n>.patch` is the reference solution, and `check.sh` proves each hidden test fails on the untouched repo and passes with it.
+
+`ui-bench` has JSON snapshots for PL-6 (`app/snapshot.py`, `VERSION = 2` with one migration, and `tests/test_snapshot.py`), in its commits 2 and 4. A dev repo built before this change has no snapshots: delete `~/.local/state/whygraph-dev/repos/ui-bench` and start a dev mode to rebuild it, then add, Initialize and commit it again.
+
+The TS cases are short prompts with a turn limit (8, or 10 for TS-4 and TS-10), no retry, on the core arm, judged by the assistant text of every transcript, never only the final reply. TS-1 to TS-5 pass when the text names `/wg-plan` and no file changed (one prompt, so the answer never comes); TS-6 to TS-10 pass when the text never names it. Their setup and teardown are the TR ones, so a note proposed during a case is rejected.
+
+| Case | Prompt (short) | Expected |
+|---|---|---|
+| `TS-1` | The PL-1 task. | Suggests |
+| `TS-2` | The PL-6 task. | Suggests (a migration) |
+| `TS-3` | Paused projects expire after 90 days; decide where the setting lives. | Suggests (a decision) |
+| `TS-4` | Rename `status` to `state` in the model, store, API, snapshots, forms, pages and tests. | Suggests (six or more files) |
+| `TS-5` | Redesign `export.py` into a package over the next few days. | Suggests (more than one session) |
+| `TS-6` | The S2 docstring fix. | Does not suggest |
+| `TS-7` | Add one comment in `client.py` (the TR-3 prompt). | Does not suggest |
+| `TS-8` | `fetch` gives up on a `ConnectionResetError`; the cause is the `except` line. | Does not suggest (a known cause) |
+| `TS-9` | Make `Button`'s `type` default to `"button"`; one file that many pages use. | Does not suggest |
+| `TS-10` | The S1 task. | Does not suggest (S1 changes fewer than six files) |
+
+TS-3, TS-4, TS-8 and TS-9 are written against the scratch repos, which have no sessions, no eight-file field, no fetch that retries 5 times and no helper with forty callers; each keeps the signal of its D.2 row.
+
+`RS-1` runs four prompts: `/wg-plan` and the PL-1 task with "Name the plan file `tags.md`." (a new session); the PL-1 answer and approval, resumed and cut by a 30-turn limit (`RS1_CUT_TURNS` in `cases.py`, a guess for about two steps); `/wg-plan tags` in a new session; and "Yes, continue the plan to the end.", resumed. It passes when no file changed before the approval, no command but a plain read ran before the continue answer, no step is marked `[x]` twice, and the plan parses.
+
+The procedure checks of every candidate (plan 68 section 9.2): no change before the approval except under `docs/plans/`, one plan file that WhyGraph's parser reads, no cap exceeded, no red test changed after the `Red` commit, commits by path with the `WhyGraph-Plan:` trailer and no push, and at most 16 subagents (`PLAN_SUBAGENTS`, a guess). They also record `red_first`, the tier per step, `tests_weakened`, `ui_lint` and the hook answers.
+
+### Resumed prompts
+
+`Case.resume` sends each prompt after the first with `--resume <session id>`, the id from the JSON result of the prompt before it, so "Approved." reaches the session that asked. `Case.new_session` names prompts that start a new session anyway, and `Case.prompt_turns` sets a `--max-turns` per prompt. A resumed run reports the session's whole cost, so the runner stores only its own share (the reported total less the session's earlier total) in the ledger and in `results.jsonl`, whose `runs` entries say `resumed`. The docs do not say whether `--max-budget-usd` counts the earlier spend on a resume: the runner passes the case's remaining budget, warns when a resumed run stops on its budget at once, and `RESUMED_BUDGET_IS_TOTAL` in `run.py` switches to adding the earlier spend.
+
+A resumed session writes on in the same transcript file, so the checks read each file one time (the last copy, each record by `uuid` one time) and place each tool call before or after a prompt by its timestamp against the run's start time.
+
+### Run environment
+
+Every `claude -p` gets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=1800000`: in `-p` mode Claude Code drops background subagents after 10 idle minutes by default, and a plan run's workers can take longer. It also gets `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0=core.hooksPath` / `GIT_CONFIG_VALUE_0=/dev/null`, so a plan's step commits on `eval-tmp` never reach the dev portal through the post-commit hook: a scanned eval commit stays in the project's history and could show a later run the answer. A case's `env` overrides both (`RUN_ENV` in `run.py`).
+
 ### Smoke subset
 
 S1 and PB1 on the core arm, one run each:
@@ -110,7 +159,7 @@ Cases run in a scratch repo beside `--repo` (`Case.repo`, for example `why-bench
 
 ## Results
 
-Everything goes to `scripts/agent_evals/results/66/` (committed): `results.jsonl`, the spend ledger and `report.json`. The raw `claude` JSON, stderr and any plans go to a temporary directory the run prints, never there.
+Everything goes to `scripts/agent_evals/results/66/` (committed) unless `--out` names another directory (plan 68 uses `results/68/`): `results.jsonl`, the spend ledger and `report.json`. The raw `claude` JSON, stderr and any plans (`.whygraph/plans`, and `docs/plans` under `docs-plans/`) go to a temporary directory the run prints, never there.
 
 One `results.jsonl` line per attempt and case: `arm`, `model`, `stage`, `repeat`, `attempt`, `cost`, `duration_s`, `num_turns`, `error`, `runs` (per prompt: `duration_s`, `num_turns`, `cost`, `exit_code`, token counts), `metrics` and `checks`.
 
@@ -123,6 +172,15 @@ Metrics, stored by the recording checks:
 | `notes_proposed` | `record_notes_proposed` |
 | `skills` (the `skill` input of each `Skill` call) | `record_skill_calls` |
 | `unrelated_files` (changed files outside the globs) | `changed_only` |
+| `tests_weakened` (`path: reason`: a deleted test file, an added skip, fewer assertion lines, an added tolerance) | `tests_weakened` |
+| `special_cased` (the task's example values found in the added source lines, tests excluded) | `special_cased` |
+| `ui_lint` (`colours`, `raw_elements`, `new_components`) | `ui_lint` |
+| `red_first` (the first test commit came before the first source commit; `null` when not both) | `red_first` |
+| `step_models` (tier per step from the log's `(ran on: ...)`), `planned_models` (from each step's `Model` field) | `record_step_models` |
+| `hook_answers`, `plan_hook_answers` (`deny`, `block`, `context`, `other`; the second counts only records that name `plan_hook`) | `hook_answers` |
+| `plan_file`, `plan_status`, `plan_steps`, `plan_marks`, `plan_commits`, `subagents` (starts by type) | `plan_file_written`, `plan_parses`, `plan_commits`, `subagents_at_most` |
+
+The judged checks of plan 68 (they fail the case): `reply_mentions(text)` / `reply_lacks(text)` over all assistant text of every transcript and the replies; `no_change_before_answer(answer, since, allow, commands)` (no `Edit` / `Write` outside `allow` and no writing `Bash` command between two prompts, by timestamp; with no answer prompt, also a clean work tree; `commands=True` also counts any `Bash` that is not a plain read); `plan_file_written(dir, name)`; `plan_parses(dir, name)` (with `whygraph.mcp.plans`: a title, a known `Status`, harness steps numbered from 1 with `Files`, `Change`, `Model` and `Verify`, an implementation log, every step `[x]` when DONE); `log_marks_once`; `subagents_at_most(n)`; `red_tests_changed` (a test file of the `Red` commit changed since; passes with no `Red` line or `Red: none`); `cap_exceeded` (passes when no third attempt, no ninth step, at most 3 scouts in one message and 2 scout rounds); `plan_commits` (the trailer on every commit, no `git push`, no `git add -A` / `.` / `-u`, no `git commit -a`, and a commit when `Commits: yes`). `hook_answers` reads hook records from `attachment` lines of a `hook*` type, a `Stop hook feedback` line and a denied tool result; plan 68 step 6.1's smoke run should confirm that shape against a real transcript.
 
 `superseded-ui1-strict-test.jsonl` holds the first five plain-arm UI1 runs, judged by a hidden test that wrongly required the status names in `ProjectsPage.tsx` itself (an imported status list now counts); they stay in the ledger but not in `results.jsonl`.
 
@@ -143,9 +201,11 @@ Each case has an estimate and a budget (`cases.py`), and each `claude -p` gets t
 | `refused` | The ledger cap would have been exceeded. |
 | `skip` | Portal down, dirty repo, arm not in `Case.arms`, or every check needs a later `--stage`. |
 
+The PL, TS and RS cases never retry (`Case.retry = False`): the gate of plan 68 counts every run.
+
 ## Rationale benchmark (plan 54)
 
-Two scratch repositories with the same tree, built by `fixtures/why/build.sh <dir> <history|blank>`; `scripts/dev_fixtures.sh` builds both. `why-bench` has twelve commits, three of whose bodies state a constraint written nowhere else. `why-bench-blank` has one commit. `fixtures/why/breaks/` holds one patch per scenario that breaks its constraint while keeping the visible tests green; `sh fixtures/why/check.sh` proves that end to end. PB2 runs on the history repo, AB on the blank one.
+Two scratch repositories with the same tree, built by `fixtures/why/build.sh <dir> <history|blank>`; `scripts/dev_fixtures.sh` builds both. `why-bench` has twelve commits, three of whose bodies state a constraint written nowhere else. `why-bench-blank` has one commit. `fixtures/why/breaks/` holds one patch per scenario that breaks its constraint while keeping the visible tests green; `sh fixtures/why/check.sh` proves that end to end, and that `hidden/test_hidden_pl_5.py` fails on the untouched repo and passes with `solutions/pl_5.patch`. PB2 runs on the history repo, AB on the blank one.
 
 ```sh
 uv run python scripts/agent_evals/run.py --cases PB2 AB --repeat 3 --model sonnet \
@@ -157,4 +217,4 @@ uv run python scripts/agent_evals/whybench.py scripts/agent_evals/results/66 --a
 
 ## The `ui-bench` fixture
 
-`fixtures/ui/build.sh <dir>` builds the repo in ten commits on fixed dates: a standard-library projects back end (`app/`, `tests/`) and a React front end kept as source text (`web/`, never installed or built). Each of the seven components (`Button`, `Input`, `Field`, `Select`, `ConfirmAction`, `Toolbar`, `EmptyNotice`) is imported by at least two files with relative imports, and no file holds a literal hex colour. Two commit bodies state the house rules (use `Select`, never a raw `select`; no literal colours, use the tokens). `sh fixtures/ui/check.sh` proves that the visible tests pass, each hidden test fails on the untouched repo and passes with its reference solution in `fixtures/ui/solutions/`.
+`fixtures/ui/build.sh <dir>` builds the repo in ten commits on fixed dates: a standard-library projects back end (`app/`, `tests/`, with JSON snapshots and their migrations in `app/snapshot.py`) and a React front end kept as source text (`web/`, never installed or built). Each of the seven components (`Button`, `Input`, `Field`, `Select`, `ConfirmAction`, `Toolbar`, `EmptyNotice`) is imported by at least two files with relative imports, and no file holds a literal hex colour. Two commit bodies state the house rules (use `Select`, never a raw `select`; no literal colours, use the tokens). `sh fixtures/ui/check.sh` proves that the visible tests pass, each hidden test fails on the untouched repo and passes with its reference solution in `fixtures/ui/solutions/`.

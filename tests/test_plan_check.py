@@ -354,3 +354,49 @@ def test_an_old_waves_line_is_ignored() -> None:
     text = _plan().replace("**Commits:** yes\n", "**Commits:** yes\n**Waves:** maybe\n")
     assert "**Waves:** maybe" in text
     assert _errors(text) == []
+
+
+# --- the hooks warning (plan 69) ---------------------------------------------------------
+
+
+def _installed(tmp_path: Path, settings: str | None) -> Path:
+    """A copy of the script where the asset install puts it in a project."""
+    skill = tmp_path / "proj" / ".claude" / "skills" / "wg-plan"
+    skill.mkdir(parents=True)
+    copy = skill / "plan_check.py"
+    copy.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    if settings is not None:
+        (skill.parent.parent / "settings.json").write_text(settings, encoding="utf-8")
+    return copy
+
+
+@pytest.mark.parametrize(
+    ("settings", "warned"),
+    [
+        (None, True),
+        ('{"hooks": {}}', True),
+        (
+            '{"hooks": {"Stop": [{"hooks": [{"command": "python3 -I '
+            '\\"$f\\" stop # .claude/skills/wg-plan/plan_hook.py"}]}]}}',
+            False,
+        ),
+    ],
+)
+def test_an_installed_copy_warns_when_the_settings_have_no_plan_hooks(
+    tmp_path: Path, settings: str | None, warned: bool
+) -> None:
+    result = subprocess.run(
+        [sys.executable, "-I", str(_installed(tmp_path, settings)), str(FIXTURE)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    lines = result.stdout.splitlines()
+    assert (
+        "WARNING: .claude/settings.json has no wg-plan hooks" in result.stdout
+    ) is warned
+    assert "OK" in lines
+
+
+def test_the_packaged_copy_never_warns_about_hooks() -> None:
+    assert pc.hooks_warning(SCRIPT) is None

@@ -11,6 +11,7 @@ Use CodeGraph, not grep, to find code:
 - `codegraph_node` shows one symbol with its callers and callees, or one full file.
 - `codegraph_impact` shows the code that a change affects.
 - Do not use grep to check the CodeGraph results again.
+- Exception: when the session start says that the index is behind HEAD, check new code with grep.
 - Do not run the `codegraph` command. Do not give `projectPath`.
 - If Claude Code shows the tools as deferred, load them with ToolSearch by name first.
 - If the `codegraph_*` tools are missing, ask the user to open the WhyGraph portal and run Update agent files.

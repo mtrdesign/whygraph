@@ -234,11 +234,20 @@ working tree, as the agent in your session does.
 
 ### The hooks { #wg-plan-hooks }
 
-While a `/wg-plan` run is open, three Claude Code hooks from the skill hold its rules. They exist only
-after you type `/wg-plan`, and do nothing when the session has no open plan:
+While a `/wg-plan` run is open, Claude Code hooks hold its rules. **Initialize** and **Update agent
+files** write them to `.claude/settings.json`, beside the [note hooks](../portal/agents.md#claude-code-hooks),
+because Claude Code drops a skill's own hooks on `/resume` and `/clear`. Each one is a short command
+that runs `.claude/skills/wg-plan/plan_hook.py`, does nothing when the session has no open plan, and
+skips itself when the script or `python3` is missing:
 
-- **Approval gate.** Before the plan has its `Approved` line, a change to any file but the plan is
-  refused, and the agent is told to ask you.
+- **Approval gate.** A change to any file but the plan is refused until you approve the plan, and the
+  agent is told to ask you. An `Approved` line that the agent writes is not enough: the hook records
+  your answer itself. That is the "Approve" option of the approval question, which names the plan
+  file, or, without the question dialog (`claude -p`), the next message that you type. So the agent
+  cannot approve a plan in the turn that wrote it.
+- **Test lock.** After the `Red` commit, a change to a file of step 1 (the failing tests) is refused,
+  for worker agents too. If a test is wrong, the agent asks you in a question with the header "Red
+  tests"; your answer "Change the tests" unlocks them until the next `Red` commit.
 - **Stop gate.** When an approved plan still has open steps and the agent has changed a file in this
   session, the end of a turn is refused once, at most 3 times in a run, and never while a worker agent
   does the next step. A continued plan is not refused while the agent waits for your answer. The agent
@@ -248,9 +257,15 @@ after you type `/wg-plan`, and do nothing when the session has no open plan:
 
 The hooks remember the session's plan in `.whygraph/plan-runs/<session id>.json`: the plan that the
 session writes, changes or checks with `plan_check.py`. Reading another open plan does not change it.
-They run no command,
-and never fail a session. The agent writes the `Approved` line itself after your answer, so the gate
-stops an early change, not a wrong approval.
+Your approval goes to `.whygraph/plan-runs/<plan name>.approval`, so a plan that you continue in a new
+session needs no second approval. The hooks run no command, and never fail a session. A typed answer
+counts as your turn, and the agent still reads what it says, so the gate stops an approval without
+you, not a misread one. The hooks do not see an edit through a shell command, so the end of the run
+still checks the tests with `git diff` from the `Red` commit.
+
+When `.claude/settings.json` holds none of these hooks (for example, git tracks the file and you did
+not confirm the change), `plan_check.py` prints a warning, and the agent names it in the approval
+question.
 
 ### Turning a part off { #wg-plan-off }
 
@@ -262,7 +277,7 @@ Each part can be turned off without a change to WhyGraph:
 | The checker | Delete `.claude/skills/wg-plan/plan_check.py` |
 | The failing tests first | Delete step 1 from the proposal and write `Red: none` |
 | An agent | Delete its file in `.claude/agents/`, or set a step's `Model` line to `lead` |
-| The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep: `edit`, `stop`, `ui` |
+| The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep: `edit`, `red`, `stop`, `ui` |
 
 **Update agent files** asks before it puts a deleted file back.
 

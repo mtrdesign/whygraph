@@ -1,4 +1,4 @@
-"""Tests for the ``wg-plan`` hook script (plan 68, sections 5.11 and 6.12).
+"""Tests for the ``wg-plan`` hook script (plan 68, sections 5.11 and 6.12; plan 69).
 
 Each test runs the script as Claude Code does: a child process with the hook
 input as JSON on stdin, in a temporary project.
@@ -100,6 +100,32 @@ def act(project: Path) -> None:
     see(project, project / "src" / "a.py", "Edit", new_string="x = 1")
 
 
+def approve(
+    project: Path,
+    question: str = "Approve the plan docs/plans/p.md (2 steps)?",
+    answer: str = "Approve (Recommended)",
+    header: str = "Approval",
+    where: str = "tool_response",
+) -> str:
+    """Answer the question dialog, as Claude Code reports it to a PostToolUse hook."""
+    questions = [{"question": question, "header": header, "options": []}]
+    payload = {"questions": questions, "answers": {question: answer}}
+    data: dict = {
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": questions},
+    }
+    if where == "tool_response":
+        data["tool_response"] = payload
+    else:
+        data["tool_input"] = payload
+    return run(project, "seen", data)
+
+
+def approval(project: Path, name: str = "p") -> dict | None:
+    path = project / ".whygraph" / "plan-runs" / f"{name}.approval"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
 def pointer(project: Path) -> dict:
     return json.loads((project / ".whygraph" / "plan-runs" / f"{SID}.json").read_text())
 
@@ -154,8 +180,179 @@ def test_the_gate_denies_a_change_before_the_approval(project: Path) -> None:
 def test_the_gate_opens_after_the_approval(project: Path) -> None:
     path = write_plan(project, _plan("PROPOSAL", approved=False))
     see(project, path)
+    assert approve(project) == ""
+    assert approval(project)["by"] == "dialog"
     path.write_text(_plan("APPROVED"), encoding="utf-8")
     assert try_edit(project, "src/a.py") == ""
+
+
+def test_an_approved_line_that_the_agent_wrote_is_not_an_approval(
+    project: Path,
+) -> None:
+    """Plan 69: the gate needs the user's answer, not only the line."""
+    see(project, write_plan(project, _plan()))
+    reason = json.loads(try_edit(project, "src/a.py"))["hookSpecificOutput"][
+        "permissionDecisionReason"
+    ]
+    assert "has not approved the plan docs/plans/p.md" in reason
+    assert "AskUserQuestion" in reason
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "where"),
+    [
+        ("Approve the plan docs/plans/other.md?", "Approve", "tool_response"),
+        ("Approve the plan docs/plans/p.md?", "Change the plan", "tool_response"),
+        ("Approve the plan docs/plans/p.md?", "Approve", "tool_input"),
+    ],
+)
+def test_only_the_users_approve_answer_for_this_plan_counts(
+    project: Path, question: str, answer: str, where: str
+) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    approve(project, question, answer, where=where)
+    assert approval(project) is None
+    path.write_text(_plan(), encoding="utf-8")
+    assert json.loads(try_edit(project, "src/a.py"))
+
+
+@pytest.mark.parametrize(
+    "named", ["docs/plans/p.md", "plans/p.md", "p.md", "the plan p"]
+)
+def test_the_question_can_name_the_plan_four_ways(project: Path, named: str) -> None:
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    approve(project, f"Approve {named}?")
+    assert approval(project)["by"] == "dialog"
+
+
+def test_a_typed_answer_approves_without_the_dialog(project: Path) -> None:
+    """``claude -p`` has no dialog: the user's next message is the answer."""
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    path.write_text(_plan(), encoding="utf-8")
+    assert json.loads(try_edit(project, "src/a.py"))
+    assert run(project, "prompt", {"prompt": "Approved. Commits: yes."}) == ""
+    assert approval(project)["by"] == "message"
+    assert try_edit(project, "src/a.py") == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["/wg-plan docs/plans/p.md", "<task-notification>done</task-notification>", ""],
+)
+def test_a_command_or_a_notice_is_not_an_answer(project: Path, text: str) -> None:
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    run(project, "prompt", {"prompt": text})
+    assert approval(project) is None
+
+
+def test_a_message_before_the_plan_approves_nothing(project: Path) -> None:
+    run(project, "prompt", {"prompt": "/wg-plan add tags"})
+    run(project, "prompt", {"prompt": "go"})
+    see(project, write_plan(project, _plan()))
+    assert approval(project) is None
+    assert json.loads(try_edit(project, "src/a.py"))
+
+
+def test_the_approval_holds_in_a_later_session(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    approve(project)
+    path.write_text(_plan(), encoding="utf-8")
+    other = "0d4b8a2e-9c1f-4e7a-b3d6-5f2a1c8e7b90"
+    run(
+        project,
+        "seen",
+        {
+            "session_id": other,
+            "tool_name": "Edit",
+            "tool_input": {"file_path": str(path)},
+        },
+    )
+    answer = run(
+        project,
+        "edit",
+        {
+            "session_id": other,
+            "tool_name": "Edit",
+            "tool_input": {"file_path": str(project / "src" / "a.py")},
+        },
+    )
+    assert answer == ""
+
+
+def test_a_record_of_another_plan_with_the_same_name_does_not_count(
+    project: Path,
+) -> None:
+    runs = project / ".whygraph" / "plan-runs"
+    runs.mkdir()
+    (runs / "p.approval").write_text(json.dumps({"plan": "old/p.md", "by": "dialog"}))
+    see(project, write_plan(project, _plan()))
+    assert json.loads(try_edit(project, "src/a.py"))
+
+
+# --- the Red-test lock -----------------------------------------------------------------
+
+
+def _red_plan(red: str = "3f1c2aa") -> str:
+    return _plan().replace(
+        "**Base:** abc1234\n", f"**Base:** abc1234\n**Red:** {red}\n"
+    )
+
+
+def _approved_red(project: Path, red: str = "3f1c2aa") -> Path:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    approve(project)
+    path.write_text(_red_plan(red), encoding="utf-8")
+    return path
+
+
+def test_the_red_tests_are_locked_after_the_red_commit(project: Path) -> None:
+    _approved_red(project)
+    reason = json.loads(try_edit(project, "tests/test_a.py"))["hookSpecificOutput"][
+        "permissionDecisionReason"
+    ]
+    assert "tests/test_a.py is a test file of step 1" in reason
+    assert '"Red tests"' in reason
+    assert try_edit(project, "src/a.py") == ""
+    assert try_edit(project, "tests/test_b.py") == ""
+
+
+def test_the_user_can_unlock_the_red_tests(project: Path) -> None:
+    _approved_red(project)
+    approve(project, "Change the tests of step 1?", "Change the tests", "Red tests")
+    assert approval(project)["red_unlocked"] == "3f1c2aa"
+    assert try_edit(project, "tests/test_a.py") == ""
+
+
+def test_an_unlock_under_another_header_does_not_count(project: Path) -> None:
+    _approved_red(project)
+    approve(project, "Change the tests of step 1?", "Change the tests", "Tests")
+    assert json.loads(try_edit(project, "tests/test_a.py"))
+
+
+def test_a_new_red_commit_locks_the_tests_again(project: Path) -> None:
+    path = _approved_red(project)
+    approve(project, "Change the tests?", "Change the tests", "Red tests")
+    path.write_text(_red_plan("9e8d7c6"), encoding="utf-8")
+    assert json.loads(try_edit(project, "tests/test_a.py"))
+
+
+@pytest.mark.parametrize("red", ["none", "not-a-commit"])
+def test_without_a_red_commit_nothing_is_locked(project: Path, red: str) -> None:
+    _approved_red(project, red)
+    assert try_edit(project, "tests/test_a.py") == ""
+
+
+def test_a_files_line_with_line_numbers_is_locked_too(project: Path) -> None:
+    path = _approved_red(project)
+    text = _red_plan().replace(
+        "**Files:** tests/test_a.py", "**Files:** `tests/test_a.py:12`"
+    )
+    path.write_text(text, encoding="utf-8")
+    assert json.loads(try_edit(project, "tests/test_a.py"))
 
 
 def test_other_tools_are_never_gated(project: Path) -> None:
@@ -283,7 +480,12 @@ def test_the_ui_check_names_a_new_component_file(project: Path) -> None:
 
 @pytest.mark.parametrize(
     ("value", "edit_on", "stop_on"),
-    [("off", False, False), ("stop", False, True), ("edit,ui", True, False)],
+    [
+        ("off", False, False),
+        ("stop", False, True),
+        ("edit,ui", True, False),
+        ("red,stop", False, True),
+    ],
 )
 def test_the_switch(project: Path, value: str, edit_on: bool, stop_on: bool) -> None:
     env = {"WHYGRAPH_PLAN_HOOKS": value}

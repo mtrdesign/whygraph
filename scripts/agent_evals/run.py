@@ -25,8 +25,10 @@ The two limits below are enforced here rather than left to the operator:
 ``--arm`` says what the agent is given on top of the repository:
 
 * ``core`` (default): the bundled ``--assets`` tree over ``.claude/`` (the work
-  tree's own ``.claude/skills/`` and ``.claude/agents/`` are deleted first) and
-  the repo's ``.mcp.json``.
+  tree's own ``.claude/skills/`` and ``.claude/agents/`` are deleted first),
+  the hooks of this checkout's ``apply_claude_hooks`` in
+  ``.claude/settings.json`` (the ``wg-plan`` gates live there since plan 69)
+  and the repo's ``.mcp.json``.
 * ``mcp``: as ``core``, but only ``CLAUDE.md`` is copied: the MCP tools, no
   skills. For the cases that isolate the tools (S1, PB1).
 * ``plain``: ``.claude/``, ``.cursor/`` and ``.mcp.json`` are deleted and an
@@ -86,6 +88,8 @@ from typing import Any
 
 from cases import ARMS, CASES, GIT_IDENTITY, Case, Workspace, validate
 from checks import SETUP_REF, Context, RunResult, load_transcripts
+
+from whygraph.agents import apply_claude_hooks
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ASSETS = ROOT / "src" / "whygraph" / "assets" / "claude-code"
@@ -453,7 +457,9 @@ def _install_arm(repo: Path, assets: Path, arm: str) -> None:
     ``core`` and ``mcp`` delete the work tree's ``.claude/skills/`` and
     ``.claude/agents/`` first, so a stale committed copy never leaks in; ``core``
     then copies the whole ``assets`` tree over ``.claude/``, ``mcp`` only its
-    ``CLAUDE.md``. ``plain`` deletes ``.claude/``, ``.cursor/`` and
+    ``CLAUDE.md``. Both merge this checkout's hooks into
+    ``.claude/settings.json``; without the skill's script the plan hooks do
+    nothing. ``plain`` deletes ``.claude/``, ``.cursor/`` and
     ``.mcp.json``.
     """
     if arm == "plain":
@@ -473,6 +479,13 @@ def _install_arm(repo: Path, assets: Path, arm: str) -> None:
                 repo / ".claude",
                 dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns("__pycache__"),
+            )
+        # The hooks of this checkout, not of the portal that initialized the
+        # repo: the plan hooks moved into the settings in plan 69.
+        hooks = apply_claude_hooks(repo, confirm_tracked=[".claude/settings.json"])
+        if hooks.status not in ("write", "overwrite", "skip"):
+            print(
+                f"warning: .claude/settings.json hooks: {hooks.status} {hooks.reason}"
             )
         message = "eval: agent assets"
     # The tree was clean when the case started, so everything staged is the arm.

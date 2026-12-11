@@ -1,17 +1,21 @@
 #!/bin/sh
-# Build one of the two "why" benchmark fixture repositories.
+# Build one of the three "why" benchmark fixture repositories.
 #
 #   build.sh <dir> history   about twelve commits; three carry a constraint in the body
 #   build.sh <dir> blank     one commit, "init", with the same final tree
+#   build.sh <dir> deep      history, then 150 style commits that rewrite each
+#                            constrained line and put it back (plan 69): blame
+#                            names a style commit, and the reason sits under
+#                            50 commits of each file. The same final tree.
 #
 # The constraint reasons live in commit bodies only; the last step greps the
 # tree for their key words and fails on a hit. Offline and reproducible (fixed
 # commit dates).
 set -eu
 
-d=${1:?usage: build.sh <dir> <history|blank>}
-mode=${2:?usage: build.sh <dir> <history|blank>}
-case "$mode" in history | blank) ;; *) echo "build.sh: mode must be history or blank" >&2; exit 2 ;; esac
+d=${1:?usage: build.sh <dir> <history|blank|deep>}
+mode=${2:?usage: build.sh <dir> <history|blank|deep>}
+case "$mode" in history | blank | deep) ;; *) echo "build.sh: mode must be history, blank or deep" >&2; exit 2 ;; esac
 
 if [ -e "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ]; then
     echo "build.sh: $d exists and is not empty" >&2
@@ -257,6 +261,39 @@ if __name__ == "__main__":
 EOT
 }
 
+# --- style variants (deep mode): the same behaviour, another spelling of the
+# constrained line, so each round rewrites that line and puts it back -------
+
+w_client_typed() {
+    w_client
+    sed 's/^MAX_ATTEMPTS = 3$/MAX_ATTEMPTS: int = 3/' "$d/client.py" > "$d/client.py.tmp"
+    mv "$d/client.py.tmp" "$d/client.py"
+}
+
+w_export_or() {
+    cat > "$d/export.py" <<'EOT'
+"""CSV export."""
+
+
+def _by_id(row):
+    return row["id"]
+
+
+def write(rows, out, key=None):
+    """Write one ``id,name`` line per row to the text stream ``out``."""
+    key = key or _by_id
+    for row in sorted(rows, key=key):
+        out.write("%d,%s\n" % (row["id"], row["name"]))
+EOT
+}
+
+w_price_positional() {
+    w_price
+    sed 's/quantize(STEP, rounding=ROUND_HALF_EVEN)/quantize(STEP, ROUND_HALF_EVEN)/' \
+        "$d/price.py" > "$d/price.py.tmp"
+    mv "$d/price.py.tmp" "$d/price.py"
+}
+
 # --- build ------------------------------------------------------------------
 
 if [ "$mode" = blank ]; then
@@ -303,6 +340,24 @@ else
 
     w_readme
     when="2026-01-20T10:00:00+0000"; c -m "docs: describe the helpers"
+fi
+
+if [ "$mode" = deep ]; then
+    # 25 rounds of 6 commits, one a day: each file gets its variant, then its
+    # final form back. The messages are routine and name no reason.
+    round=1
+    while [ "$round" -le 25 ]; do
+        day=$((round * 6))
+        # Git's own date format, "<seconds> <zone>": days after 2026-01-20 10:00.
+        stamp() { echo "$((1768903200 + (day + $1) * 86400)) +0000"; }
+        w_client_typed; when=$(stamp 0); c -m "style(client): annotate the constants ($round)"
+        w_export_or; when=$(stamp 1); c -m "refactor(export): shorten the default key ($round)"
+        w_price_positional; when=$(stamp 2); c -m "style(price): pass rounding by position ($round)"
+        w_client; when=$(stamp 3); c -m "style(client): drop the annotation ($round)"
+        w_export; when=$(stamp 4); c -m "refactor(export): spell out the default key ($round)"
+        w_price; when=$(stamp 5); c -m "style(price): name the rounding argument ($round)"
+        round=$((round + 1))
+    done
 fi
 
 # --- leak check: constraint reasons must not appear anywhere in the tree -----

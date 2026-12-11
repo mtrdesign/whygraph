@@ -2812,7 +2812,13 @@ def test_remove_deletes_the_agent_helper_before_sync_hooks(
     init_project(ready, "demo", agents=["claude"])
     assert agent_hook_helper_path(root).is_file() and helper_path(root).is_file()
     settings = json.loads((root / ".claude" / "settings.json").read_text())
-    assert set(settings["hooks"]) == {"SessionStart", "PostToolUse"}
+    assert set(settings["hooks"]) == {
+        "SessionStart",
+        "PostToolUse",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop",
+    }
 
     calls: list[str] = []
     real_remove = portal_routes.remove_agent_hook_helper

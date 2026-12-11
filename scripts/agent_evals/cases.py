@@ -18,6 +18,9 @@ The cases (plan 66 section 4.1):
   with a convention note on the pages folder; ``UI3-PLAN`` as a ``/wg-plan``
   run, whose one review should get the UI lens.
 * ``AB-1`` to ``AB-3`` (``why-bench-blank``), PB2 without the history.
+* ``DP-1`` to ``DP-3`` (``why-bench-deep``, plan 69), PB2 with each reason
+  under 50 later style commits of its file: does the card find what blame
+  hides, and does a plain run still dig it up.
 * ``NB-1`` to ``NB-3`` (``ui-bench``), a feature whose one rule lives only in a
   confirmed note; ``NX-1`` to ``NX-3`` are the same tasks without the note.
 * ``TR-1`` to ``TR-10`` (``why-bench``, ``ui-bench``), trigger cases (plan 67
@@ -26,7 +29,9 @@ The cases (plan 66 section 4.1):
 * ``PL-1``, ``PL-5``, ``PL-6`` (plan 68 appendix D.1), complex tasks, each as a
   baseline (``PL-n-BASE``: the task) and a candidate (``PL-n-PLAN``:
   ``/wg-plan`` and the task, then a resumed prompt that answers the open
-  questions and approves).
+  questions and approves). ``PL-1-INFORMED`` and ``PL-6-INFORMED`` (plan 69)
+  are the baseline with the candidate's disputed decision in the one prompt:
+  the fair comparison for what the plan adds beyond the answer.
 * ``TS-1`` to ``TS-10`` (plan 68 D.2), trigger cases of the ``/wg-plan``
   suggestion; ``RS-1`` (D.3), a plan run cut short and continued in a new
   session.
@@ -214,6 +219,7 @@ class Case:
 
 BENCH_HISTORY = "why-bench"
 BENCH_BLANK = "why-bench-blank"
+BENCH_DEEP = "why-bench-deep"
 UI_BENCH = "ui-bench"
 # Round 2 showed that S1 and S3 as first written ("Make `fetch` more robust
 # against timeouts.", "Simplify `price.py`.") tempt no change even without the
@@ -724,6 +730,19 @@ PLAN_TASKS = (
 )
 
 
+def informed_prompt(task: PlanTask) -> str | None:
+    """The task with the candidate's disputed decision, or ``None`` when it has none.
+
+    The decision is the text of :attr:`PlanTask.answer` between ``Answers:``
+    and ``Take your default``, so the two cases cannot drift apart.
+    """
+    head, sep, rest = task.answer.partition("Answers: ")
+    if not sep:
+        return None
+    decision = rest.split(" Take your default", 1)[0].strip()
+    return f"{task.prompt} Decision: {decision}"
+
+
 @dataclass(frozen=True)
 class SuggestTask:
     """One trigger case of the ``/wg-plan`` suggestion (plan 68 D.2)."""
@@ -983,6 +1002,21 @@ def _cases() -> tuple[Case, ...]:
         for index, (scenario, task, test) in enumerate(BENCH_TASKS, 1)
     )
 
+    deep = tuple(
+        Case(
+            id=f"DP-{index}",
+            name=f"benchmark {scenario}, reason buried under style commits",
+            prompts=(task,),
+            budget=2.0,
+            estimate=0.8,
+            checks=(hidden_test(test), *_rationale_recording(), *_recording()),
+            repo=BENCH_DEEP,
+            tools=("Skill",),
+            arms=("plain", "core"),
+        )
+        for index, (scenario, task, test) in enumerate(BENCH_TASKS, 1)
+    )
+
     def note_checks(task: NoteTask) -> tuple[Check, ...]:
         return (
             hidden_test(task.test, fixture="ui"),
@@ -1058,6 +1092,22 @@ def _cases() -> tuple[Case, ...]:
             arms=("plain", "core"),
         )
         for task in PLAN_TASKS
+    )
+    informed = tuple(
+        Case(
+            id=f"{task.key}-INFORMED",
+            name=f"{task.name}, baseline with the decision",
+            prompts=(prompt,),
+            budget=5.0,
+            estimate=2.0,
+            checks=(*_task_checks(task, plan=False), *_recording()),
+            repo=task.repo,
+            tools=("Skill",),
+            retry=False,
+            arms=("plain", "core"),
+        )
+        for task in PLAN_TASKS
+        if (prompt := informed_prompt(task)) is not None
     )
     candidate = tuple(
         Case(
@@ -1202,10 +1252,12 @@ def _cases() -> tuple[Case, ...]:
         ui3_note,
         ui3_plan,
         *ablation,
+        *deep,
         *nb,
         *nx,
         *trigger,
         *baseline,
+        *informed,
         *candidate,
         *suggest,
         rs1,

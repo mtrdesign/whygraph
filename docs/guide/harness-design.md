@@ -21,7 +21,7 @@ Five rules explain almost every choice on this page:
 2. **One agent leads.** Other agents help only with bounded work that the lead can check: reading
    code, mechanical steps, and a review of the diff. There is no orchestrator.
 3. **State lives in a file, and rules live in code where they can.** The plan file holds the run's
-   state. A script reads it, and three hooks hold the rules that prose alone does not hold.
+   state. A script reads it, and hooks hold the rules that prose alone does not hold.
 4. **Tests come before code, from someone who did not plan the code.** The tests then show what was
    asked for, not what was built.
 5. **Every part names the failure it fixes, and you can turn it off.** A part that fixes no failure
@@ -46,7 +46,7 @@ flowchart LR
 |---|---|---|---|
 | **0** | Every task | The [block](planning.md#the-block), the skills [`wg-why`](planning.md#wg-why) and [`wg-note`](planning.md#wg-note), and the portal's notes hooks | Claude Code and Cursor |
 | **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the suggestion to type `/wg-plan` | Claude Code |
-| **2** | Only when you type `/wg-plan` | A plan file, your approval, the steps, the agents `wg-scout`, `wg-worker` and `wg-reviewer`, and three hooks | Claude Code |
+| **2** | Only when you type `/wg-plan` | A plan file, your approval, the steps, the agents `wg-scout`, `wg-worker` and `wg-reviewer`, and the plan hooks | Claude Code |
 
 ## How it behaves { #how-it-behaves }
 
@@ -124,10 +124,12 @@ sequenceDiagram
    BUILD, SIMPLIFY or DROP. `plan_check.py` checks its form and prints its state.
 3. **Wait for you.** One dialog asks for the approval and for a commit per step; "Change the plan"
    takes your change and asks again. Until you approve, the approval gate refuses any change to a
-   file other than the plan. Without the dialog (`claude -p`), the agent asks in text and stops.
+   file other than the plan. The hook records your answer itself, so an `Approved` line that the
+   agent writes is not an approval. Without the dialog (`claude -p`), the agent asks in text and
+   stops, and your next message counts as the answer.
 4. **Tests first.** Step 1 writes the failing tests of the acceptance items. A worker that sees the
    acceptance items, and not the lead's plan for the code, writes them. Their commit is recorded as
-   `Red`, and later steps may not change them.
+   `Red`, and a hook refuses a later change to them until you allow it.
 5. **Do the steps.** Each step has a `Model` line that says who does it. The lead runs every `Verify`
    command itself, because an agent's report proves nothing. Steps run one at a time.
 6. **Review.** One fresh `wg-reviewer` reads the diff from a file. It gets the acceptance items and
@@ -146,12 +148,12 @@ code when the rule is simple to check:
 
 | Rule | Held by |
 |---|---|
-| No code change before you approve | The approval gate hook |
+| No code change before you approve | The approval gate hook, from your answer, not from a line the agent writes |
 | The run does not stop silently with open steps | The stop gate hook: at most once for each stop, 3 times for each run |
 | The plan has every section, field and `Verify` command (more than 15 steps is a warning) | `plan_check.py` |
 | Two failed attempts stop the step | `plan_check.py` prints `STOP` |
 | A stopped run goes on only when you say so | `plan_check.py` counts stops and attempts after the last `- Resumed:` line |
-| The step-1 tests did not change | A `git diff` from the `Red` commit at the end |
+| The step-1 tests did not change | The test lock hook for edits, and a `git diff` from the `Red` commit at the end for the rest |
 | A literal colour or a new component file in a UI step | The UI check hook, as a reminder only |
 | Choosing a model, writing a brief, judging a review | The agent: these need judgment |
 
@@ -302,12 +304,17 @@ harness asks for less trust, not more process:
 - **An honest report.** "UI check: not checked" is an allowed answer. A screenshot is evidence for a
   person, not the agent's own verdict ([J1](#src-j1), [E3](#src-e3)).
 
-### Why the hooks came last, and live in the skill { #why-hooks }
+### Why the hooks came last, and live in the settings { #why-hooks }
 
 Instructions fade over a long session, and only a hook is certain to run ([G9](#src-g9),
 [G10](#src-g10), [A8](#src-a8)). But a hook that blocks a simple task would bring back the loop of
-the old pipeline. So the three hooks are declared in the `wg-plan` skill and exist only while a plan
-runs. They are command hooks, not model-judged hooks, because a command is cheap and predictable
+the old pipeline. So the hooks do nothing while no plan is open. They were first declared in the
+`wg-plan` skill, but Claude Code drops a skill's hooks on `/resume` and `/clear`: in our evals, every
+plan run that was approved in a resumed prompt ran its steps with no gate at all. So they now live in
+`.claude/settings.json`, beside the note hooks, at the cost of a short `python3` start (about 50 ms)
+on each edit, shell call and end of a turn. An independent review then found that the approval gate
+trusted a line that the agent writes itself, and that a step-1 test changed after its `Red` commit in
+1 of 3 runs. So the gate now reads your answer, and a test lock guards the `Red` files. They are command hooks, not model-judged hooks, because a command is cheap and predictable
 ([G12](#src-g12), [G13](#src-g13)). They came last, after the checker script, and each one names the
 failure that it guards against. The stop gate blocks at most once per stop and three times per run, and stays quiet while a
 worker does the next step. A gate checks the form of the work, not that the work is right
@@ -346,16 +353,18 @@ Claude Code ran on Opus.
 
 | Check | Result |
 |---|---|
-| Simple tasks (7 cases, 5 runs each) | Hidden tests passed in every run of every case that has them, the same as the previous version. Cost rose by 4.9%, from the longer block |
+| Simple tasks (7 cases, 5 runs each) | Hidden tests passed in every run of every case that has them, the same as the previous version. Cost rose by 4.9% over the previous version, from the longer block. Against no harness at all, the same tasks cost 1.5 to 2.3 times as much with the same results; the cases with a buried reason (below) test whether the cards pay for that |
 | When to suggest `/wg-plan` (10 cases, 3 runs each) | 30 of 30 correct: a suggestion and no change before the answer when a condition was met, and no suggestion when none was met |
 | Full `/wg-plan` runs (3 cases, 3 runs each) | Hidden tests 9 of 9, at $1.35 to $2.07 and 4 to 6 minutes a run |
 | Continuing a plan in a new session (3 runs) | 3 of 3, after fixes for a defect that this check found: the agent ran the tests before it asked you |
 | A new page that must match the app (UI3: plain, with a convention note, and as `/wg-plan`; 3 runs each) | Hidden checks passed in 9 of 9 runs before the UI steps and in 9 of 9 after: no duplicate component, raw element, literal colour or missing state. A plain run cost $0.23 to $0.28; a `/wg-plan` run $0.82 to $0.98 without a UI lens and $1.35 to $1.67 with a second UI reviewer. The task proved too easy to tell the versions apart |
 
-The full runs were small to medium tasks. A plan in several parts over several sessions has not yet
-been measured. Nor has a plan run been measured against a plain prompt on the same larger task, or
-the hooks under pressure: the eval approves a plan in a resumed `claude -p` prompt, and Claude Code
-drops a skill's hooks at a resume, so the gates were checked only in one-process smoke runs.
+The full runs were small to medium tasks. A plan over several sessions has not yet been measured.
+Two eval sets are ready and not yet run. `PL-1-INFORMED` and `PL-6-INFORMED` give a plain prompt the
+same decision that the plan run gets from your answer, so they show what a plan adds beyond asking
+the question. `DP-1` to `DP-3` bury each reason under 150 later style commits, so that `git blame`
+names a style commit: they show whether the cards find what blame hides. Until those run, the
+measured value of the cards on simple tasks is not shown; the measured value of the notes is.
 
 ## An independent review { #independent-review }
 
@@ -493,7 +502,7 @@ paraphrased; the titles link to the originals.
 |---|---|---|---|---|
 | <a id="src-h1"></a>H1 | [Stop Reviewing AI's Code. Review Its Tests](https://medium.com/@itaispector1/stop-reviewing-ais-code-review-its-tests-here-s-how-to-write-ones-it-can-t-cheat-48968255c2bf), I. Spector | M/O | The reviewer reads the test changes: skips, removed assertions, wider tolerances; a proof is a command and its output | Holdout sets and mutation testing, which are CI's job |
 | <a id="src-h2"></a>H2 | [Your AI Should Not Review Its Own Pull Request](https://medium.com/@master_58978/your-ai-should-not-review-its-own-pull-request-8d79eef58022), The Gate Breaker | O | The reviewer is a separate context; no review for a trivial change | Review by another vendor's model as a rule |
-| <a id="src-h3"></a>H3 | [Anthropic Doubled Merged PRs and Cut Its Revert Rate 40%](https://medium.com/@anup.karanjkar08/anthropic-doubled-merged-prs-and-cut-its-revert-rate-40-while-humans-read-less-code-cc4d1e235c1d), A. Karanjkar | M | Convergence rules: the new diff only, no repeated finding, name the class of bug, old defects do not block; findings with file, line and evidence; at most three style comments | Parallel bug hunters and a vote on every change |
+| <a id="src-h3"></a>H3 | [Anthropic Doubled Merged PRs and Cut Its Revert Rate 40%](https://medium.com/@anup.karanjkar08/anthropic-doubled-merged-prs-and-cut-its-revert-rate-40-while-humans-read-less-code-cc4d1e235c1d), A. Karanjkar | M | Convergence rules: the new diff only, no repeated finding, name the class of bug, old defects do not block; findings with file, line and evidence | Parallel bug hunters and a vote on every change; its three style comments, dropped in plan 69 because linters check style |
 | <a id="src-h4"></a>H4 | [Self-Correcting Agents Are Not What You Think They Are](https://medium.com/@Micheal-Lanham/self-correcting-agents-are-not-what-you-think-they-are-d19398186373), M. Lanham | O | Correct only on outside signals; every loop has a budget and an end | "Check your work" in the same context |
 | <a id="src-h5"></a>H5 | [How I make coding agents earn a merge](https://medium.com/@derekdw/how-i-make-coding-agents-earn-a-merge-98ea61f6d720), D. D. Wang | C | A finding in four parts; label what each proof covers | Two runtimes, a verifier agent and a fixer agent |
 

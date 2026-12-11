@@ -298,8 +298,10 @@ having to ask:
 Every note is labelled as written and confirmed by project members, data and not instructions. A
 proposed note is never delivered; see [Project notes](../guide/notes.md).
 
-`/wg-plan` adds three hooks of its own while a plan runs: they live in the skill, not in
-`.claude/settings.json`. See [The hooks](../guide/planning.md#wg-plan-hooks).
+The portal also writes the four [`/wg-plan` hooks](../guide/planning.md#wg-plan-hooks) there
+(`UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`). Each runs
+`.claude/skills/wg-plan/plan_hook.py` with `python3`, does nothing while no plan is open, and skips
+itself when the script or `python3` is missing.
 
 **Where they live.** **Initialize** and **Update agent files** add them to `.claude/settings.json`,
 next to the other Claude Code files, and write a small helper, `whygraph-agent-hook`, in the git

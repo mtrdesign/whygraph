@@ -427,22 +427,23 @@ def test_agent_frontmatter_names_its_tools_and_a_turn_limit(rel: str) -> None:
     assert not any(tool.endswith("*") for tool in tools), "tools by name only"
     if name in READ_ONLY_AGENTS:
         assert not tools & WRITE_TOOLS
-        assert front["readonly"] == "true"
+        # Plan 69: ``readonly`` is no Claude Code field; the tool list does it.
+        assert "readonly" not in front
         assert front["omitClaudeMd"] == "true"
 
 
-def test_wg_plan_registers_its_three_hooks() -> None:
-    """Plan 68 section 5.11: the hooks live in the skill, one script, three modes."""
-    front = _read("claude-code/skills/wg-plan/SKILL.md").split("---")[1]
-    commands = [
-        line.split("command:", 1)[1].strip().strip("'")
-        for line in front.splitlines()
-        if line.strip().startswith("command:")
-    ]
-    script = 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py"'
-    assert commands == [f"{script} edit", f"{script} seen", f"{script} stop"]
-    for event in ("PreToolUse:", "PostToolUse:", "Stop:"):
-        assert f"  {event}" in front.splitlines()
+def test_wg_plan_keeps_no_hooks_in_its_frontmatter() -> None:
+    """Plan 69: Claude Code drops a skill's hooks on ``/resume`` and ``/clear``.
+
+    The gates live in ``.claude/settings.json`` (``agents.apply_claude_hooks``),
+    and the skill names them there.
+    """
+    text = _read("claude-code/skills/wg-plan/SKILL.md")
+    front = text.split("---")[1]
+    assert "hooks:" not in front
+    assert "The hooks in `.claude/settings.json` guard the plan." in text
+    assert "An `Approved` line alone is not an approval." in text
+    assert 'Give the question the header "Red tests".' in text
 
 
 def test_wg_plan_is_started_by_the_user_only() -> None:

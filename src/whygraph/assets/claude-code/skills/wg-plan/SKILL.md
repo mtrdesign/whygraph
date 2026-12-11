@@ -4,21 +4,6 @@ description: This skill writes a plan file for a complex change. It gets the app
 argument-hint: "[task | plan file name]"
 disable-model-invocation: true
 allowed-tools: mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_impact
-hooks:
-  PreToolUse:
-    - matcher: "Edit|Write|NotebookEdit"
-      hooks:
-        - type: command
-          command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py" edit'
-  PostToolUse:
-    - matcher: "Edit|Write|Bash"
-      hooks:
-        - type: command
-          command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py" seen'
-  Stop:
-    - hooks:
-        - type: command
-          command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py" stop'
 ---
 
 # wg-plan
@@ -43,8 +28,12 @@ Read [plan-format.md](plan-format.md) before you write a plan.
 
 ## Hooks
 
+The hooks in `.claude/settings.json` guard the plan.
+
+- A hook refuses a change before the user approves the plan. An `Approved` line alone is not an approval.
+- The user approves with the "Approve" option of the approval question, or with a reply in text.
+- A hook refuses a change to the tests of step 1 after the `Red` commit.
 - If the user declines the plan, change `Status` to STOPPED. Write the reason in the log.
-- A hook can refuse a change before the approval. Then ask the user to approve the plan.
 - A hook can refuse the end of a turn. Then do the next step, or ask the user one question.
 - To stop the run, write `- Stopped:` and the reason in the log.
 
@@ -59,6 +48,7 @@ python3 "${CLAUDE_SKILL_DIR}/plan_check.py" <plan file>
 - Run the command after you write the plan, after each failed attempt and when you continue a plan.
 - Correct each error that the command prints. Then run the command again.
 - A `WARNING` line does not block the plan. Tell the user about it in the approval question.
+- A warning can say that the project has no hooks. Then no hook guards the plan.
 - If the command prints `STOP`, stop the run and ask the user.
 - If the command does not run, check the plan yourself.
 
@@ -108,6 +98,7 @@ Use the `AskUserQuestion` tool for each decision, for the approval and for the c
 - Write each answer as a row of "Resolved decisions". Change the plan to agree with the answer.
 - A decision without an answer stays under "Open questions" with your default.
 - In the approval question, name the plan file and the number of steps.
+- The hook finds the plan by the file name in the approval question.
 - Give the approval question the options "Approve" and "Change the plan".
 - If the user selects "Change the plan", change it. Check it again and ask again.
 - If the plan has more than 15 steps, add the option "Move steps to Follow-ups".
@@ -162,14 +153,15 @@ Do not change code before the user approves the plan. These answers apply:
 6. End the commit message with `WhyGraph-Plan:` and the file name without `.md`.
 7. Write the commit of step 1 in the `Red` line, unless the `Red` line is none.
 8. Do not change the tests of the first step in a later step.
-9. If one of these tests is wrong, stop and ask the user.
-10. Write a completed step as `- [x] Step <n>: <result> (ran on: <tier>)`.
-11. Write a failed attempt as `- Step <n>: attempt <k> failed: <reason>`.
-12. For a UI step, read the props of each component before you use the component.
-13. Do not invent a component. Ask the user about each component under `Missing`.
-14. If a step shows that the plan is wrong, stop the run and tell the user.
-15. Do not change a `Files`, `Change`, `Verify` or `Check` line without the approval of the user.
-16. If the user corrects the plan with a rule, offer the `wg-note` skill.
+9. If one of these tests is wrong, stop and ask the user. Give the question the header "Red tests".
+10. Give it the option "Change the tests". Only this answer lets you change the tests.
+11. Write a completed step as `- [x] Step <n>: <result> (ran on: <tier>)`.
+12. Write a failed attempt as `- Step <n>: attempt <k> failed: <reason>`.
+13. For a UI step, read the props of each component before you use the component.
+14. Do not invent a component. Ask the user about each component under `Missing`.
+15. If a step shows that the plan is wrong, stop the run and tell the user.
+16. Do not change a `Files`, `Change`, `Verify` or `Check` line without the approval of the user.
+17. If the user corrects the plan with a rule, offer the `wg-note` skill.
 
 ## Review
 

@@ -7,6 +7,7 @@
 #   <repos>/demo       a tiny three-commit Python repo (fast scans)
 #   <repos>/why-bench        a twelve-commit repo with constraints in commit bodies
 #   <repos>/why-bench-blank  the same final tree as one `init` commit
+#   <repos>/why-bench-deep   why-bench plus 150 style commits over the constrained lines
 #   <repos>/ui-bench         an eleven-commit projects tracker (Python back end, React sources)
 #
 # Delete a repo to get a fresh copy on the next run; one that is no longer a
@@ -53,6 +54,12 @@ if ! healthy "$repos/why-bench-blank"; then
     echo "dev fixtures: creating $repos/why-bench-blank"
     rm -rf "$repos/why-bench-blank"
     sh "$checkout/scripts/agent_evals/fixtures/why/build.sh" "$repos/why-bench-blank" blank
+fi
+
+if ! healthy "$repos/why-bench-deep"; then
+    echo "dev fixtures: creating $repos/why-bench-deep"
+    rm -rf "$repos/why-bench-deep"
+    sh "$checkout/scripts/agent_evals/fixtures/why/build.sh" "$repos/why-bench-deep" deep
 fi
 
 if ! healthy "$repos/ui-bench"; then

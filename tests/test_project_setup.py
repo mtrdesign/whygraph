@@ -1471,7 +1471,13 @@ def test_claude_hooks_install_the_settings_entries_and_the_helper(repo: Path) ->
     assert by_file[".claude/settings.json"].agent == "claude-settings"
     assert result.configured_agents == ("claude",)
     settings = json.loads((repo / ".claude" / "settings.json").read_text())
-    assert set(settings["hooks"]) == {"SessionStart", "PostToolUse"}
+    assert set(settings["hooks"]) == {
+        "SessionStart",
+        "PostToolUse",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop",
+    }
     assert agent_hook_helper_path(repo).read_text() == AGENT_HOOK_HELPER
 
 

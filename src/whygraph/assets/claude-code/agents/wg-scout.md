@@ -5,7 +5,6 @@ model: haiku
 effort: low
 maxTurns: 12
 tools: Read, Glob, Grep, mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_explore, mcp__codegraph__codegraph_impact
-readonly: true
 omitClaudeMd: true
 ---
 

@@ -939,7 +939,13 @@ def test_h9_initialize_of_a_linked_project_installs_the_claude_hooks(
 
     root = linked_project(portal, fake, env, agents=["claude"])
     settings = json.loads((root / ".claude" / "settings.json").read_text())
-    assert set(settings["hooks"]) == {"SessionStart", "PostToolUse"}
+    assert set(settings["hooks"]) == {
+        "SessionStart",
+        "PostToolUse",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop",
+    }
     assert agent_hook_helper_path(root).is_file()
 
 

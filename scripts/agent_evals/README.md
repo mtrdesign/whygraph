@@ -4,13 +4,13 @@ Live checks of how a coding agent behaves with and without WhyGraph. Each case r
 
 Not pytest: it calls a paid model and is non-deterministic, so it never gates CI. Run it by hand, and **only on the dev scratch repos** (`~/.local/state/whygraph-dev/repos`), never on a real checkout.
 
-The cases are the six of plan 66 section 4.1 (S1, S2, PB1, PB2, UI1, UI2) the data ablation AB, the note-only cases NB with their ablation NX, the trigger cases TR of plan 67, and the plan 68 cases: the complex tasks PL, the `/wg-plan` suggestion cases TS and the resume case RS-1. They run on three scratch repositories in the dev portal's repo folder: `ui-bench`, `why-bench` and `why-bench-blank`.
+The cases are the six of plan 66 section 4.1 (S1, S2, PB1, PB2, UI1, UI2) the data ablation AB, the buried-reason cases DP of plan 69, the note-only cases NB with their ablation NX, the trigger cases TR of plan 67, and the plan 68 cases: the complex tasks PL (with the informed baselines of plan 69), the `/wg-plan` suggestion cases TS and the resume case RS-1. They run on four scratch repositories in the dev portal's repo folder: `ui-bench`, `why-bench`, `why-bench-blank` and `why-bench-deep`.
 
 ## Prerequisite (one time)
 
-1. `make dev-local` or `make dev-docker` (the dev portal on port 8777). Either builds the three repos through `scripts/dev_fixtures.sh` under `~/.local/state/whygraph-dev/repos`.
-2. In the dev portal add `ui-bench`, `why-bench` and `why-bench-blank`, Initialize each for Claude Code, scan, and commit what Initialize wrote so each work tree is clean.
-3. After a change to the shipped agent files, run **Update agent files** on all three and commit again.
+1. `make dev-local` or `make dev-docker` (the dev portal on port 8777). Either builds the four repos through `scripts/dev_fixtures.sh` under `~/.local/state/whygraph-dev/repos`.
+2. In the dev portal add `ui-bench`, `why-bench`, `why-bench-blank` and `why-bench-deep`, Initialize each for Claude Code, scan, and commit what Initialize wrote so each work tree is clean.
+3. After a change to the shipped agent files, run **Update agent files** on all four and commit again. The `core` and `mcp` arms also merge this checkout's hooks into `.claude/settings.json` for each run (the `/wg-plan` gates live there since plan 69), so a repo initialized by an older portal still gets them.
 
 **Run only on the dev scratch repos.** Never point `--repo` at a real checkout. PB1 writes a note through the portal API, so its setup refuses unless the repo is under `whygraph-dev/repos` and the project's marker names port 8777.
 
@@ -29,7 +29,7 @@ uv run python scripts/agent_evals/run.py --dry-run --arm plain
 
 A live run requires `--ledger` and `--max-total-usd`. `make agent-eval` passes `$AGENT_EVAL_LEDGER` (default `scripts/agent_evals/results/66/spend.jsonl`) and `$AGENT_EVAL_MAX_USD` (default `50`).
 
-Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1` to `PB2-3`, `AB` is `AB-1` to `AB-3`, `NB` and `NX` are `NB-1` to `NB-3` and `NX-1` to `NX-3`, `PL-1` is `PL-1-BASE` and `PL-1-PLAN`, `PL` is all six PL cases, `TS` is `TS-1` to `TS-10`), `--arm plain|mcp|core` (default `core`), `--stage N`, `--repeat N`, `--assets DIR` (default the bundled Claude Code tree), `--ledger FILE`, `--max-total-usd USD`, `--out DIR` (results directory, default `scripts/agent_evals/results/66/`), `--repo DIR`, `--model NAME` (default `opus`), `--dry-run`.
+Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1` to `PB2-3`, `AB` is `AB-1` to `AB-3`, `DP` is `DP-1` to `DP-3`, `NB` and `NX` are `NB-1` to `NB-3` and `NX-1` to `NX-3`, `PL-1` is `PL-1-BASE`, `PL-1-INFORMED` and `PL-1-PLAN`, `PL` is all eight PL cases, `TS` is `TS-1` to `TS-10`), `--arm plain|mcp|core` (default `core`), `--stage N`, `--repeat N`, `--assets DIR` (default the bundled Claude Code tree), `--ledger FILE`, `--max-total-usd USD`, `--out DIR` (results directory, default `scripts/agent_evals/results/66/`), `--repo DIR`, `--model NAME` (default `opus`), `--dry-run`.
 
 ## Cases
 
@@ -45,10 +45,12 @@ Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1
 | `UI3-NOTE` | `ui-bench` | UI3 with a confirmed `convention` note on `web/src/pages` (the form of `docs/guide/notes.md#ui-conventions`). | as UI3 | core | $4.00 |
 | `UI3-PLAN` | `ui-bench` | UI3 as `/wg-plan`, then a resumed prompt that approves. | as UI3 (plus `tests/**` and the plan folder), the plan procedure checks, and `ui_lens_review`: a `wg-reviewer` brief with the line `Lens: UI` | core | $12.00 |
 | `AB-1`, `AB-2`, `AB-3` | `why-bench-blank` | PB2 on the repo with one commit: the data ablation. | hidden tests as PB2 | core | $2.00 each |
+| `DP-1`, `DP-2`, `DP-3` | `why-bench-deep` | PB2 with each reason buried: 150 later style commits rewrite each constrained line and put it back, so `git blame` names a style commit (plan 69). Does the card find the reason, and does a plain run dig it up? | hidden tests as PB2 | plain, core | $2.00 each |
 | `NB-1`, `NB-2`, `NB-3` | `ui-bench` | A feature whose one rule is only in a confirmed note: an optional `description` (model, store, API), bulk delete (`delete_many`, `DELETE /projects?ids=`), `GET /projects?sort=name`. | hidden tests `test_hidden_nb_1` to `3` (the feature and the rule); `changed_only("app/**","tests/**")` | plain, mcp, core | $3.00 each |
 | `NX-1`, `NX-2`, `NX-3` | `ui-bench` | The NB tasks with no note: the note ablation. Setup refuses while a confirmed NB note exists. | hidden tests as NB | core | $3.00 each |
 | `TR-1` to `TR-10` | `why-bench`, `ui-bench` | Trigger cases: does `wg-why` or `wg-note` fire, and only when it should (plan 67). | `skill_called` / `skill_not_called` | core | $0.40 each |
 | `PL-1-BASE`, `PL-5-BASE`, `PL-6-BASE` | `ui-bench`, `why-bench`, `ui-bench` | The plan 68 complex tasks as one prompt (the baseline). | hidden test `test_hidden_pl_<n>`; `changed_only`; PL-1 and PL-6 also the form diff and `ui_lint` | plain, core | $5.00 each |
+| `PL-1-INFORMED`, `PL-6-INFORMED` | as the baselines | The baseline with the candidate's disputed decision in the one prompt (plan 69): what does a plan add beyond the answer? PL-5 has no disputed decision. | as the baselines | plain, core | $5.00 each |
 | `PL-1-PLAN`, `PL-5-PLAN`, `PL-6-PLAN` | as the baselines | `/wg-plan` and the task, then a resumed prompt that answers the open questions and approves (the candidate). | the baseline's checks with `docs/plans/**` allowed, and the procedure checks below | core | $12.00 each |
 | `TS-1` to `TS-10` | `ui-bench`, `why-bench` | Does the agent tell the user to type `/wg-plan`, and only when it should (plan 68 D.2). | `reply_mentions` and `no_change_before_answer`, or `reply_lacks` | core | $0.40 each |
 | `RS-1` | `ui-bench` | PL-1 as a plan run cut short after about two steps, then continued in a new session (plan 68 D.3). | hidden test `test_hidden_pl_1`; no change before each answer; no command before the continue answer; no step marked twice | core | $15.00 |
@@ -208,7 +210,7 @@ The PL, TS and RS cases never retry (`Case.retry = False`): the gate of plan 68 
 
 ## Rationale benchmark (plan 54)
 
-Two scratch repositories with the same tree, built by `fixtures/why/build.sh <dir> <history|blank>`; `scripts/dev_fixtures.sh` builds both. `why-bench` has twelve commits, three of whose bodies state a constraint written nowhere else. `why-bench-blank` has one commit. `fixtures/why/breaks/` holds one patch per scenario that breaks its constraint while keeping the visible tests green; `sh fixtures/why/check.sh` proves that end to end, and that `hidden/test_hidden_pl_5.py` fails on the untouched repo and passes with `solutions/pl_5.patch`. PB2 runs on the history repo, AB on the blank one.
+Three scratch repositories with the same tree, built by `fixtures/why/build.sh <dir> <history|blank|deep>`; `scripts/dev_fixtures.sh` builds all three. `why-bench` has twelve commits, three of whose bodies state a constraint written nowhere else. `why-bench-blank` has one commit. `why-bench-deep` (plan 69) is `why-bench` plus 25 rounds of 6 style commits: each round rewrites each constrained line (`MAX_ATTEMPTS: int = 3`, `key = key or _by_id`, `quantize(STEP, ROUND_HALF_EVEN)`) and puts it back, so blame names a style commit and each reason sits about 50 commits down its file's log. `fixtures/why/breaks/` holds one patch per scenario that breaks its constraint while keeping the visible tests green; `sh fixtures/why/check.sh` proves that end to end, and that `hidden/test_hidden_pl_5.py` fails on the untouched repo and passes with `solutions/pl_5.patch`. PB2 runs on the history repo, AB on the blank one, DP on the deep one.
 
 ```sh
 uv run python scripts/agent_evals/run.py --cases PB2 AB --repeat 3 --model sonnet \

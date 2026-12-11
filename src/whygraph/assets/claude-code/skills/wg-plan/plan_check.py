@@ -6,7 +6,9 @@ The script reads the plan and prints, one per line:
 
 * ``ERROR: <text>`` for each rule the plan breaks;
 * ``WARNING: <text>`` for advice the plan does not follow (more steps than
-  advised); a warning never blocks the plan;
+  advised), and when the project's ``.claude/settings.json`` has no
+  ``plan_hook.py`` hook (plan 69: the gates live there); a warning never
+  blocks the plan;
 * the state: the status, the approval, the steps that are done, the failed
   attempts per step and the steps that can run next;
 * ``STOP: <reason>`` when the run must stop: a ``- Stopped:`` line in the log,
@@ -15,8 +17,9 @@ The script reads the plan and prints, one per line:
 A ``- Resumed:`` line in the log, written when the user lets a stopped run go
 on, clears the stops and the failed attempts before it.
 
-It reads only the plan file. It writes nothing, runs no command and always
-exits 0, so a failure here never blocks a session. Python standard library
+It reads the plan file and, when it runs from a project's
+``.claude/skills/wg-plan/``, that project's ``.claude/settings.json``. It
+writes nothing, runs no command and always exits 0, so a failure here never blocks a session. Python standard library
 only: the script ships into a project and runs there, without WhyGraph.
 
 The regular expressions for steps, fields and log marks are copies of
@@ -30,6 +33,7 @@ from __future__ import annotations
 import re
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 
 ADVISED_STEPS = 15
 """The advised most steps of one plan; more is a warning, not an error."""
@@ -335,6 +339,36 @@ def warnings(plan: Plan) -> list[str]:
     return []
 
 
+def hooks_warning(script: Path) -> str | None:
+    """Return a warning when the project's settings hold no ``wg-plan`` hook.
+
+    Parameters
+    ----------
+    script : Path
+        This script's path. Only a copy in ``<project>/.claude/skills/wg-plan/``
+        looks for the settings; any other copy returns ``None``.
+
+    Returns
+    -------
+    str or None
+        The warning text, or ``None`` when the hooks are there.
+    """
+    skills = script.parent.parent
+    claude = skills.parent
+    if skills.name != "skills" or claude.name != ".claude":
+        return None
+    try:
+        text = (claude / "settings.json").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    if "plan_hook.py" in text:
+        return None
+    return (
+        ".claude/settings.json has no wg-plan hooks, so no hook guards the plan; "
+        "ask the user to run Update agent files in the WhyGraph portal"
+    )
+
+
 def state(plan: Plan) -> list[str]:
     """Return the state lines: status, approval, progress, next steps and stops.
 
@@ -421,6 +455,9 @@ def main(argv: list[str]) -> int:
             print(f"ERROR: {error}")
         for warning in warnings(plan):
             print(f"WARNING: {warning}")
+        hooks = hooks_warning(Path(__file__).resolve())
+        if hooks:
+            print(f"WARNING: {hooks}")
         if not errors:
             print("OK")
         for line in state(plan):

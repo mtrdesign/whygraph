@@ -13,8 +13,9 @@ Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, an
   step is one commit. Small agents do the reading (`wg-scout`, Haiku), the tests and the mechanical
   steps (`wg-worker`, Sonnet) and the review (`wg-reviewer`, which reads the diff from a file).
   The agent asks each decision, and for your approval, in Claude Code's question dialog, with its
-  default first. Three hooks, active only during a plan run, refuse a change before the approval and
-  an early end of a turn. A stopped run goes on when you say so, with a `- Resumed:` line in its log. Every part can be
+  default first. Hooks in `.claude/settings.json`, silent while no plan is open, refuse a change
+  before you approve (from your answer, never from a line that the agent writes), a change to the
+  failing tests of step 1 after their commit, and an early end of a turn; they survive `/resume`. A stopped run goes on when you say so, with a `- Resumed:` line in its log. Every part can be
   turned off; see
   [Planning a complex change](../guide/planning.md#wg-plan). Run **Update agent files** once in each
   project.

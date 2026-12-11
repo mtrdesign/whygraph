@@ -1,12 +1,41 @@
 # Unreleased
 
-The UI inventory is removed, to keep the agent harness simple, and the hook helpers close a letter-case gap.
+Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
 
 ## Changes
 
+- **`/wg-plan` for a complex change (Claude Code).** Type `/wg-plan` with a task, and the agent writes
+  one plan file (about 15 steps at most, as advice), checks it with a small script, and waits for your approval before it
+  changes code. Step 1 is the failing tests; each step has a `Verify` command; with your consent each
+  step is one commit. Small agents do the reading (`wg-scout`, Haiku), the tests and the mechanical
+  steps (`wg-worker`, Sonnet) and the review (`wg-reviewer`, which reads the diff from a file).
+  The agent asks each decision, and for your approval, in Claude Code's question dialog, with its
+  default first. Hooks in `.claude/settings.json`, silent while no plan is open, refuse a change
+  before you approve (from your answer, never from a line that the agent writes), a change to the
+  failing tests of step 1 after their commit, and an early end of a turn; they survive `/resume`. A stopped run goes on when you say so, with a `- Resumed:` line in its log. Every part can be
+  turned off; see
+  [Planning a complex change](../guide/planning.md#wg-plan). Run **Update agent files** once in each
+  project.
+- **Defect lines and two paths for a large change in the block (Claude Code).** Before the agent corrects a
+  defect it writes the behaviour now, the correct behaviour, what must not change and the failing test,
+  and writes that test first. For a change that needs a disputed decision, 6 or more files, a sensitive
+  area, a break of a public API or more than one session, it offers `/wg-plan` or a few questions about
+  the disputed decisions, once, and waits for your answer. With the questions it does the task without
+  a plan, at about a third of the cost of a plan run in our evals.
+- **UI steps for a new UI file.** `wg-why` now also runs before the agent writes a new UI file, which
+  has no card. It tells the agent to obey your convention notes, read one existing page of the same
+  kind and match its header, layout, states and controls, reuse shared components and tokens, and
+  name the page it followed. See [UI conventions as notes](../guide/notes.md#ui-conventions).
+- **A UI lens in `/wg-plan` reviews (Claude Code).** When the diff of a plan run changes a UI file, the
+  reviewer's brief adds UI checks: a duplicate component, a raw element, a literal value, a page that
+  differs from the one it copies, a missing state. See
+  [The UI lens](../guide/planning.md#wg-plan-ui-lens).
+- **The plans folder at session start.** When `[plans].dir` is not `docs/plans`, the session-start hook
+  names it, so that `/wg-plan` writes there.
+- **`.claude/worktrees/` in `.gitignore`.** Initialize and **Update agent files** add it.
 - **Better `wg-why` and `wg-note` skills.** `wg-why` now sends the card calls for all targets in one
   message, so they run in parallel, and in Claude Code it can search for a shared UI component without
   a permission prompt. It no longer runs for a spelling error, a comment, a format change or a new

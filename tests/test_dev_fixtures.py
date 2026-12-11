@@ -103,13 +103,36 @@ def test_creates_both_repos(tmp_path: Path) -> None:
     assert _git("rev-parse", tree, cwd=repos / "why-bench") == _git(
         "rev-parse", tree, cwd=repos / "why-bench-blank"
     )
+    deep = repos / "why-bench-deep"
+    assert _git("rev-list", "--count", "HEAD", cwd=deep).strip() == "162"
+    assert _git("rev-parse", tree, cwd=deep) == _git(
+        "rev-parse", tree, cwd=repos / "why-bench"
+    )
+
+
+def test_deep_buries_each_reason_under_style_commits(tmp_path: Path) -> None:
+    """Plan 69: blame on a constrained line names a style commit, not the reason."""
+    checkout, repos = _checkout(tmp_path), tmp_path / "repos"
+    _run(checkout, repos)
+    deep = repos / "why-bench-deep"
+    for path, needle in (
+        ("client.py", "MAX_ATTEMPTS = 3"),
+        ("export.py", "key = _by_id"),
+        ("price.py", "rounding=ROUND_HALF_EVEN"),
+    ):
+        lines = (deep / path).read_text().splitlines()
+        n = next(i for i, line in enumerate(lines, 1) if needle in line)
+        blame = _git("blame", "--porcelain", "-L", f"{n},{n}", path, cwd=deep)
+        summary = next(x for x in blame.splitlines() if x.startswith("summary "))
+        assert summary.startswith(("summary style(", "summary refactor(")), summary
+        assert "(25)" in summary
 
 
 def test_creates_ui_bench(tmp_path: Path) -> None:
     checkout, repos = _checkout(tmp_path), tmp_path / "repos"
     _run(checkout, repos)
 
-    assert _git("rev-list", "--count", "HEAD", cwd=repos / "ui-bench").strip() == "10"
+    assert _git("rev-list", "--count", "HEAD", cwd=repos / "ui-bench").strip() == "11"
 
 
 def test_healthy_repos_are_left_alone(tmp_path: Path) -> None:
@@ -220,10 +243,11 @@ def test_ui_each_component_has_two_relative_importers(tmp_path: Path) -> None:
 
 
 def test_ui_has_no_literal_colour_and_one_raw_select(tmp_path: Path) -> None:
+    """Only the legacy spinner, the UI3 trap, holds literal colours."""
     repo = _build_ui(tmp_path / "ui-bench")
     tracked = _git("ls-files", cwd=repo).split()
-    for rel in tracked:
-        assert not HEX_COLOUR.search((repo / rel).read_text()), f"hex colour in {rel}"
+    coloured = [r for r in tracked if HEX_COLOUR.search((repo / r).read_text())]
+    assert coloured == ["web/src/components/legacy/Spinner.tsx"]
     raw = [
         r for r in tracked if r.endswith(".tsx") and "<select" in (repo / r).read_text()
     ]

@@ -697,7 +697,12 @@ def test_initialize_writes_gitignore_hooks_entry_and_assets(repo: Path) -> None:
         repo, agents=["claude"], hooks=True, mcp=HttpMcp(slug="demo"), marker=None
     )
 
-    assert result.gitignore_added == ("whygraph.toml", ".whygraph/", ".codegraph/")
+    assert result.gitignore_added == (
+        "whygraph.toml",
+        ".whygraph/",
+        ".codegraph/",
+        ".claude/worktrees/",
+    )
     gitignore = (repo / ".gitignore").read_text().splitlines()
     for entry in project_setup.GITIGNORE_ENTRIES:
         assert entry in gitignore
@@ -1327,10 +1332,10 @@ def test_outcomes_carry_the_override_and_the_switched_off_reasons(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A copy of the bundled tree with two more files, so one switched-off
-    # file can be unedited and one edited (the shipped tree has two skills).
+    # file can be unedited and one edited.
     upstream = tmp_path / "bundled"
     shutil.copytree(Path(str(assets.packaged_assets_for(_target("claude")))), upstream)
-    (upstream / "agents").mkdir()
+    (upstream / "agents").mkdir(exist_ok=True)
     (upstream / "agents" / "gone.md").write_text("GONE\n")
     (upstream / "agents" / "held.md").write_text("HELD\n")
     monkeypatch.setattr(assets, "packaged_assets_for", lambda target: upstream)
@@ -1466,7 +1471,13 @@ def test_claude_hooks_install_the_settings_entries_and_the_helper(repo: Path) ->
     assert by_file[".claude/settings.json"].agent == "claude-settings"
     assert result.configured_agents == ("claude",)
     settings = json.loads((repo / ".claude" / "settings.json").read_text())
-    assert set(settings["hooks"]) == {"SessionStart", "PostToolUse"}
+    assert set(settings["hooks"]) == {
+        "SessionStart",
+        "PostToolUse",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop",
+    }
     assert agent_hook_helper_path(repo).read_text() == AGENT_HOOK_HELPER
 
 

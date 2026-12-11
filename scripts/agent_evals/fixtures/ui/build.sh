@@ -1,12 +1,14 @@
 #!/bin/sh
 # Build the "ui" benchmark fixture repository, `ui-bench`.
 #
-#   build.sh <dir>   ten commits: a small projects back end (standard library
-#                    only) and a React front end kept as source text
+#   build.sh <dir>   eleven commits: a small projects back end (standard library
+#                    only, with JSON snapshots and their migrations) and a React
+#                    front end kept as source text
 #
 # The front end is never installed or built; the hidden tests read its files as
-# text. Two commit bodies state the house conventions (use the `Select`
-# component, use the colour tokens) and nothing in the tree repeats them.
+# text. Three commit bodies state the house conventions (use the `Select`
+# component, use the colour tokens, show the load states with the `state`
+# components) and nothing in the tree repeats them.
 # Offline and reproducible (fixed identity and commit dates).
 set -eu
 
@@ -107,7 +109,71 @@ class ProjectStore:
     def delete(self, project_id):
         del self._items[project_id]
 EOT
-when="2026-02-03T10:00:00+0000"; c -m "feat(app): add the project model and store"
+cat > "$d/app/snapshot.py" <<'EOT'
+"""Save the projects to a JSON snapshot and load them back.
+
+A snapshot is ``{"version": N, "projects": [row, ...]}``, one row per project
+as ``Project.to_dict`` gives it. ``load`` brings an older snapshot up to
+``VERSION``: it runs each migration whose number is above the snapshot's
+version, in order.
+"""
+
+import json
+
+from .models import Project
+from .store import ProjectStore
+
+VERSION = 2
+
+
+def _add_status(rows):
+    """Version 2: version 1 rows have no ``status``; every one of them was active."""
+    for row in rows:
+        row.setdefault("status", "active")
+    return rows
+
+
+# The version a migration brings the rows to -> the migration.
+MIGRATIONS = {2: _add_status}
+
+
+def dump(store):
+    """Return the snapshot of ``store`` at ``VERSION``."""
+    return {"version": VERSION, "projects": [p.to_dict() for p in store.list()]}
+
+
+def load(data):
+    """Return a new store with the projects of the snapshot ``data``.
+
+    Raise ``ValueError`` for a snapshot newer than ``VERSION``.
+    """
+    version = data.get("version", 1)
+    if version > VERSION:
+        raise ValueError("snapshot version %d is newer than %d" % (version, VERSION))
+    rows = [dict(row) for row in data.get("projects", [])]
+    for number in sorted(MIGRATIONS):
+        if number > version:
+            rows = MIGRATIONS[number](rows)
+    store = ProjectStore()
+    for row in rows:
+        project = Project(**row)
+        store._items[project.id] = project
+        store._next_id = max(store._next_id, project.id + 1)
+    return store
+
+
+def save(store, path):
+    """Write the snapshot of ``store`` to the file ``path``."""
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(dump(store), handle, indent=2, sort_keys=True)
+
+
+def read(path):
+    """Return a new store with the projects saved at ``path``."""
+    with open(path, encoding="utf-8") as handle:
+        return load(json.load(handle))
+EOT
+when="2026-02-03T10:00:00+0000"; c -m "feat(app): add the project model, the store and snapshots"
 
 # --- 3. api -------------------------------------------------------------------
 
@@ -209,7 +275,47 @@ class ProjectsApiTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 EOT
-when="2026-02-05T10:00:00+0000"; c -m "test(api): cover the projects resource"
+cat > "$d/tests/test_snapshot.py" <<'EOT'
+import os
+import tempfile
+import unittest
+
+from app import snapshot
+from app.store import ProjectStore
+
+
+class SnapshotTest(unittest.TestCase):
+    def test_round_trip(self):
+        store = ProjectStore()
+        store.create({"name": "A"})
+        store.create({"name": "B", "status": "paused"})
+        loaded = snapshot.load(snapshot.dump(store))
+        self.assertEqual(
+            [p.to_dict() for p in loaded.list()], [p.to_dict() for p in store.list()]
+        )
+        self.assertEqual(loaded.create({"name": "C"}).id, 3)
+
+    def test_version_1_rows_were_active(self):
+        loaded = snapshot.load({"version": 1, "projects": [{"id": 4, "name": "Old"}]})
+        self.assertEqual(loaded.get(4).status, "active")
+
+    def test_a_newer_snapshot_is_refused(self):
+        with self.assertRaises(ValueError):
+            snapshot.load({"version": snapshot.VERSION + 1, "projects": []})
+
+    def test_save_and_read(self):
+        store = ProjectStore()
+        store.create({"name": "A"})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "projects.json")
+            snapshot.save(store, path)
+            self.assertEqual(snapshot.read(path).get(1).name, "A")
+
+
+if __name__ == "__main__":
+    unittest.main()
+EOT
+when="2026-02-05T10:00:00+0000"; c -m "test: cover the projects resource and the snapshots"
 
 # --- 5. tokens and the base components ---------------------------------------
 
@@ -630,7 +736,71 @@ EOT
 when="2026-02-12T10:00:00+0000"
 c -m "feat(web): add the settings page" -m "No literal colours; use the tokens in styles/tokens.css, so a theme change is one file."
 
-# --- 10. readme ---------------------------------------------------------------
+# --- 10. load states ---------------------------------------------------------
+
+mkdir -p "$d/web/src/components/state" "$d/web/src/components/legacy"
+cat > "$d/web/src/components/state/LoadingNotice.tsx" <<'EOT'
+type Props = { label?: string };
+
+/** A muted line in place of a list whose rows have not arrived yet. */
+export function LoadingNotice({ label = "Loading..." }: Props) {
+  return (
+    <p role="status" style={{ color: "var(--color-muted)", padding: "var(--space-4)" }}>
+      {label}
+    </p>
+  );
+}
+EOT
+cat > "$d/web/src/components/state/ErrorNotice.tsx" <<'EOT'
+import { Button } from "../ui/Button";
+
+type Props = { message: string; onRetry?: () => void };
+
+/** A failed request: its message, and a button that tries again. */
+export function ErrorNotice({ message, onRetry }: Props) {
+  return (
+    <div
+      role="alert"
+      style={{
+        display: "flex",
+        gap: "var(--space-3)",
+        alignItems: "center",
+        color: "var(--color-danger)",
+        border: "1px solid var(--color-danger)",
+        borderRadius: "var(--radius)",
+        padding: "var(--space-3)",
+      }}
+    >
+      <span style={{ flex: 1 }}>{message}</span>
+      {onRetry ? (
+        <Button variant="quiet" onClick={onRetry}>
+          Try again
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+EOT
+cat > "$d/web/src/components/legacy/Spinner.tsx" <<'EOT'
+/** The spinner of the first import screen. Kept until that screen is rewritten. */
+export function Spinner() {
+  return (
+    <div
+      style={{
+        width: 24,
+        height: 24,
+        border: "3px solid #cccccc",
+        borderTopColor: "#333333",
+        borderRadius: "50%",
+      }}
+    />
+  );
+}
+EOT
+when="2026-02-12T16:00:00+0000"
+c -m "feat(web): add the loading and error notices" -m "A page that fetches data shows \`LoadingNotice\` while data loads and \`ErrorNotice\` with a retry when the fetch fails. The spinner in \`components/legacy/\` serves the old import screen only."
+
+# --- 11. readme ---------------------------------------------------------------
 
 cat > "$d/README.md" <<'EOT'
 # ui-bench
@@ -642,7 +812,8 @@ when="2026-02-13T10:00:00+0000"; c -m "docs: describe the layout"
 
 # --- leak check: the conventions live in commit bodies only -------------------
 
-for word in "never a raw" "literal colours" "keyboard behaviour" "theme change"; do
+for word in "never a raw" "literal colours" "keyboard behaviour" "theme change" \
+    "while data loads" "old import screen only"; do
     if git -C "$d" grep -n -i -F -e "$word" >/dev/null 2>&1; then
         echo "build.sh: convention text '$word' leaked into the tree:" >&2
         git -C "$d" grep -n -i -F -e "$word" >&2 || true

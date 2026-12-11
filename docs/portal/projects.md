@@ -52,11 +52,12 @@ The second step previews, then does, what makes the project ready (the portal ca
 *initializing* the project). **Nothing is written until you confirm**, and the preview lists every
 file:
 
-- `.gitignore` gains `whygraph.toml`, `.whygraph/` and `.codegraph/`.
+- `.gitignore` gains `whygraph.toml`, `.whygraph/`, `.codegraph/` and `.claude/worktrees/`.
 - The [auto-rescan git hooks](../guide/scanning.md#keep-it-fresh) are installed (local projects).
 - For each agent you select, two HTTP MCP entries (`whygraph` and `codegraph`) are written to that
   agent's config file, and the
-  agent's bundled assets (an always-on block and two skills) are copied in: `.mcp.json` and `.claude/`
+  agent's bundled assets (an always-on block and two skills, plus `/wg-plan` and three agents for
+  Claude Code) are copied in: `.mcp.json` and `.claude/`
   for Claude Code, and `.cursor/mcp.json` and `.cursor/` for Cursor. VS Code and Codex are no longer
   offered; wiring that WhyGraph wrote for them is removed. Each card names the port the
   entry uses - the portal's own. See [Connecting agents](agents.md).

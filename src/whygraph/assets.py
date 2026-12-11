@@ -871,10 +871,16 @@ def _copy_tree(
 
 
 def _bundled_paths(src: Traversable | Path, prefix: str = "") -> set[str]:
-    """Every file in a bundled tree, as ``/``-separated relative paths."""
+    """Every file in a bundled tree, as ``/``-separated relative paths.
+
+    A Python bytecode cache (``__pycache__``, ``*.pyc``) is never a bundled
+    file: a checkout that ran a shipped script holds one (plan 68).
+    """
     out: set[str] = set()
     for entry in src.iterdir():
         rel = f"{prefix}{entry.name}"
+        if entry.name == "__pycache__" or entry.name.endswith(".pyc"):
+            continue
         if entry.is_dir():
             out |= _bundled_paths(entry, f"{rel}/")
         elif entry.is_file():

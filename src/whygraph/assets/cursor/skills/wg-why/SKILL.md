@@ -1,6 +1,6 @@
 ---
 name: wg-why
-description: This skill reads the WhyGraph card and the notes for existing code - purpose, constraints and risks. Use it before you change, refactor, rename or remove an existing function, class or file. Use it when the user asks "why is this here" or "what breaks if I change this". Do not use it for a spelling error, a comment, a format change or a new file.
+description: This skill reads the WhyGraph card and the notes for existing code - purpose, constraints and risks. Use it before you change, refactor, rename or remove an existing function, class or file. Use it before you write a new UI file. Use it when the user asks "why is this here" or "what breaks if I change this". Do not use it for a spelling error, a comment or a format change, or for a new file that is not a UI file.
 ---
 
 # wg-why
@@ -34,16 +34,21 @@ Agents sometimes find a reason to skip step 8. These answers apply:
 ## UI files
 
 Do these steps when a target is a `.tsx`, `.jsx`, `.vue`, `.svelte` or stylesheet file.
+A new UI file has no card. For a new UI file, do only these steps.
 
-1. Before you write a new component, search the code for a shared component that does the same thing.
-2. Use an existing shared component when one fits the task.
-3. Do not write a raw HTML element when a shared component fits.
-4. Use the style tokens of the app. Do not write a literal colour or a new size value.
-5. If no shared component fits, ask the user before you make a new shared component.
-6. Before you change files for a new screen or a new journey stage, add three lines to your plan:
+1. Obey each convention note and each UI rule of the project instructions.
+2. Before you write a new page, read one existing page of the same kind.
+3. Use the same header, layout, states and controls as that page.
+4. Before you write a new component, search the code for a shared component that does the same thing.
+5. Use an existing shared component when one fits the task.
+6. Do not write a raw HTML element when a shared component fits.
+7. Use the style tokens of the app. Do not write a literal colour or a new size value.
+8. If no shared component fits, ask the user before you make a new shared component.
+9. Before you change files for a new screen or a new journey stage, add three lines to your plan:
    - How the user opens the screen, and how the user leaves it.
    - The states: loading, empty and error.
    - The components that you will use again.
+10. In the report, name the existing page that you followed.
 
 ## Example
 

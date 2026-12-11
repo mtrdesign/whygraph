@@ -40,19 +40,36 @@ POST_TOOL = (
     'h="$d/whygraph/whygraph-agent-hook" && [ -x "$h" ] && "$h" post-tool; exit 0'
 )
 
+
+def _plan_hook(mode: str) -> str:
+    """The plan 69 command of one ``plan_hook.py`` mode, written out by hand."""
+    return (
+        '[ -n "$CLAUDE_PROJECT_DIR" ] && '
+        'f="$CLAUDE_PROJECT_DIR/.claude/skills/wg-plan/plan_hook.py" && [ -f "$f" ] && '
+        "command -v python3 >/dev/null 2>&1 && "
+        f'python3 -I "$f" {mode}; exit 0'
+    )
+
+
+def _group(command: str, matcher: str | None = None) -> dict:
+    group: dict = {} if matcher is None else {"matcher": matcher}
+    group["hooks"] = [{"type": "command", "timeout": 3, "command": command}]
+    return group
+
+
 OURS = {
     "hooks": {
-        "SessionStart": [
-            {"hooks": [{"type": "command", "timeout": 3, "command": SESSION_START}]}
-        ],
+        "SessionStart": [_group(SESSION_START)],
         "PostToolUse": [
-            {
-                "matcher": "Read|Edit|Write",
-                "hooks": [{"type": "command", "timeout": 3, "command": POST_TOOL}],
-            }
+            _group(POST_TOOL, "Read|Edit|Write"),
+            _group(_plan_hook("seen"), "Edit|Write|MultiEdit|Bash|AskUserQuestion"),
         ],
+        "UserPromptSubmit": [_group(_plan_hook("prompt"))],
+        "PreToolUse": [_group(_plan_hook("edit"), "Edit|Write|NotebookEdit|MultiEdit")],
+        "Stop": [_group(_plan_hook("stop"))],
     }
 }
+"""The note hooks (plan 40) and the ``wg-plan`` hooks (plan 69)."""
 
 REL = ".claude/settings.json"
 
@@ -132,7 +149,10 @@ def test_merge_keeps_foreign_hooks_and_keys(repo: Path) -> None:
     data = _read(repo)
     assert out.status == "overwrite" and out.foreign_hooks is None
     assert data["permissions"] == existing["permissions"]
-    assert data["hooks"]["Stop"] == existing["hooks"]["Stop"]
+    assert data["hooks"]["Stop"] == [
+        *existing["hooks"]["Stop"],
+        *OURS["hooks"]["Stop"],
+    ]
     assert data["hooks"]["SessionStart"] == [
         foreign_start,
         *OURS["hooks"]["SessionStart"],
@@ -163,8 +183,8 @@ def test_our_hook_inside_a_shared_group_counts_as_ours(repo: Path) -> None:
         repo,
         {
             "hooks": {
-                "SessionStart": OURS["hooks"]["SessionStart"],
-                "PostToolUse": [group],
+                **OURS["hooks"],
+                "PostToolUse": [group, OURS["hooks"]["PostToolUse"][1]],
             }
         },
     )
@@ -550,3 +570,32 @@ def test_a_non_executable_helper_is_not_run(repo: Path) -> None:
     result = _run(POST_TOOL, repo, repo)
 
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+# ---- the wg-plan hook commands (plan 69) -----------------------------------------
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("mode", ["prompt", "edit", "seen", "stop"])
+def test_a_plan_hook_command_is_silent_without_the_script(
+    repo: Path, shell: str, mode: str
+) -> None:
+    for project_dir in (repo, None, ""):
+        result = _run(_plan_hook(mode), repo, project_dir, shell)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_plan_hook_command_runs_the_projects_script(
+    repo: Path, tmp_path: Path, shell: str
+) -> None:
+    """The script comes from ``$CLAUDE_PROJECT_DIR``, never the current directory."""
+    script = repo / ".claude" / "skills" / "wg-plan" / "plan_hook.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("import sys\nprint('ran:' + sys.argv[1])\nsys.exit(3)\n")
+    crafted, mark = _crafted(tmp_path)
+
+    for cwd in (repo, crafted):
+        result = _run(_plan_hook("edit"), cwd, repo, shell)
+        assert (result.returncode, result.stdout) == (0, "ran:edit\n")
+    assert not mark.exists()

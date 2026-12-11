@@ -101,9 +101,10 @@ def test_no_agent_writes_no_agent_config(tmp_path: Path) -> None:
 def test_gitignore_entries_are_added(tmp_path: Path) -> None:
     """Initialize keeps the user config + generated caches out of git."""
     result = _init(tmp_path)
-    assert set(result.gitignore_added) == {"whygraph.toml", ".whygraph/", ".codegraph/"}
+    expected = ("whygraph.toml", ".whygraph/", ".codegraph/", ".claude/worktrees/")
+    assert set(result.gitignore_added) == set(expected)
     lines = (tmp_path / ".gitignore").read_text(encoding="utf-8").splitlines()
-    for entry in ("whygraph.toml", ".whygraph/", ".codegraph/"):
+    for entry in expected:
         assert entry in lines
     # The committable example stays trackable.
     assert "whygraph.example.toml" not in lines
@@ -137,7 +138,7 @@ def test_claude_writes_mcp_json_and_installs_assets(tmp_path: Path) -> None:
     # Bundled assets land in .claude/.
     assert (tmp_path / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
     assert (tmp_path / ".claude" / "skills" / "wg-note" / "SKILL.md").is_file()
-    assert not (tmp_path / ".claude" / "agents").exists()
+    assert (tmp_path / ".claude" / "agents" / "wg-scout.md").is_file()
     # CodeGraph guidance is merged into .claude/CLAUDE.md (forcing block).
     claude_md = (tmp_path / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
     assert "<!-- BEGIN whygraph -->" in claude_md

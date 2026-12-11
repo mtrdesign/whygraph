@@ -22,7 +22,14 @@ from whygraph import agents, assets
 
 _CLAUDE_TREE = (
     "CLAUDE.md",
+    "agents/wg-reviewer.md",
+    "agents/wg-scout.md",
+    "agents/wg-worker.md",
     "skills/wg-note/SKILL.md",
+    "skills/wg-plan/SKILL.md",
+    "skills/wg-plan/plan-format.md",
+    "skills/wg-plan/plan_check.py",
+    "skills/wg-plan/plan_hook.py",
     "skills/wg-why/SKILL.md",
 )
 _CURSOR_TREE = (
@@ -48,7 +55,7 @@ def _tree_files(root) -> set[str]:
 
 
 def test_packaged_claude_assets_present() -> None:
-    """The Claude Code tree ships exactly the block and the two skills (plan 66 §3).
+    """The Claude Code tree ships exactly the block and its skills (plans 66, 68).
 
     Guards against a packaging regression: if hatch stopped shipping
     ``src/whygraph/assets/claude-code/`` for any reason, this test
@@ -59,7 +66,7 @@ def test_packaged_claude_assets_present() -> None:
 
 
 def test_packaged_cursor_assets_present() -> None:
-    """The Cursor tree ships exactly the always-on rule and the two skills."""
+    """The Cursor tree ships exactly the always-on rule and the two skills (no ``wg-plan``)."""
     root = assets.packaged_assets_for(agents.resolve_agent("cursor"))
     assert _tree_files(root) == set(_CURSOR_TREE)
 
@@ -121,6 +128,21 @@ def _make_source(tmp_path: Path) -> Path:
 def _claude_target() -> agents.AgentTarget:
     """Return the Claude Code agent target — the only one with assets in v1."""
     return agents.resolve_agent("claude")
+
+
+def test_install_skips_a_bytecode_cache(tmp_path: Path) -> None:
+    """A ``__pycache__`` beside a shipped script is never installed (plan 68)."""
+    src = _make_source(tmp_path)
+    cache = src / "skills" / "x" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "tool.cpython-312.pyc").write_bytes(b"\x00")
+    (src / "skills" / "x" / "stray.pyc").write_bytes(b"\x00")
+    project = tmp_path / "proj"
+    project.mkdir()
+    assets.install_assets(_claude_target(), project, source=src)
+    installed = {p.name for p in (project / ".claude").rglob("*")}
+    assert "__pycache__" not in installed
+    assert "stray.pyc" not in installed
 
 
 def test_install_writes_to_dest(tmp_path: Path) -> None:
@@ -228,8 +250,8 @@ def test_install_from_packaged_source(tmp_path: Path) -> None:
     assert (
         "## WhyGraph and CodeGraph" in (project / ".claude" / "CLAUDE.md").read_text()
     )
-    # 2 skills + CLAUDE.md (merge file, written fresh).
-    assert len(result.written) == 3
+    # Every file of the tree, CLAUDE.md (the merge file) written fresh.
+    assert len(result.written) == len(_CLAUDE_TREE)
 
 
 # ---- install_assets: defensive guard -------------------------------------
@@ -586,12 +608,11 @@ def test_guidance_blocks_key_on_iserror_and_pin_u6() -> None:
     assert cursor.startswith(
         "---\ndescription: WhyGraph and CodeGraph usage\nalwaysApply: true\n---\n"
     )
-    # The two carriers differ only by the Claude-only ToolSearch line.
+    # The two carriers differ only by Claude-only lines: the ToolSearch line and
+    # the plan 68 groups, which test_assets_text.py checks line by line.
     only_claude = [x for x in _block_lines(claude) if x not in _block_lines(cursor)]
-    assert len(only_claude) == 1 and "ToolSearch" in only_claude[0]
-    assert [x for x in _block_lines(claude) if "ToolSearch" not in x] == _block_lines(
-        cursor
-    )
+    assert sum("ToolSearch" in x for x in only_claude) == 1
+    assert [x for x in _block_lines(cursor) if x not in _block_lines(claude)] == []
     # The deferral clause is Claude Code only.
     for path, text in _asset_texts().items():
         if "claude-code" not in path.parts:

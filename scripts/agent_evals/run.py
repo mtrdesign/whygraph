@@ -25,8 +25,10 @@ The two limits below are enforced here rather than left to the operator:
 ``--arm`` says what the agent is given on top of the repository:
 
 * ``core`` (default): the bundled ``--assets`` tree over ``.claude/`` (the work
-  tree's own ``.claude/skills/`` and ``.claude/agents/`` are deleted first) and
-  the repo's ``.mcp.json``.
+  tree's own ``.claude/skills/`` and ``.claude/agents/`` are deleted first),
+  the hooks of this checkout's ``apply_claude_hooks`` in
+  ``.claude/settings.json`` (the ``wg-plan`` gates live there since plan 69)
+  and the repo's ``.mcp.json``.
 * ``mcp``: as ``core``, but only ``CLAUDE.md`` is copied: the MCP tools, no
   skills. For the cases that isolate the tools (S1, PB1).
 * ``plain``: ``.claude/``, ``.cursor/`` and ``.mcp.json`` are deleted and an
@@ -57,6 +59,10 @@ Notes
 -----
 * A case that fails is run once more. Two failures count as a failure, and the
   report shows both.
+* A case with ``Case.resume`` sends each later prompt with ``--resume`` and the
+  session id of the run before it, so an answer reaches the session that
+  asked. A resumed run's JSON reports the session's whole cost; only its own
+  share goes to the ledger.
 * ``--stage N`` skips checks that test work a later rollout stage builds, so a
   baseline does not test what is not built yet.
 * The invocation strips ``ANTHROPIC_API_KEY``, or a stale key in a shell profile
@@ -83,6 +89,8 @@ from typing import Any
 from cases import ARMS, CASES, GIT_IDENTITY, Case, Workspace, validate
 from checks import SETUP_REF, Context, RunResult, load_transcripts
 
+from whygraph.agents import apply_claude_hooks
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ASSETS = ROOT / "src" / "whygraph" / "assets" / "claude-code"
 PORTAL_URL = "http://127.0.0.1:8777/"
@@ -95,6 +103,29 @@ RESULTS_DIR = ROOT / "scripts" / "agent_evals" / "results" / "66"
 ASIDE_PATHS = (".claude/settings.local.json", ".whygraph/ui-inventory.md")
 RUN_TIMEOUT_S = 3600
 LATEST_STAGE = 5
+# Environment of every ``claude -p``; a case's ``env`` overrides it.
+# - ``CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`` (documented, Claude Code >= 2.1.182):
+#   how long ``-p`` waits idle for background subagents after the last turn
+#   before it drops them; the default is 10 minutes. A plan run's workers can
+#   take longer (plan 68 R12), so the ceiling is 30 minutes, inside
+#   ``RUN_TIMEOUT_S``.
+# - ``GIT_CONFIG_*``: ``core.hooksPath=/dev/null`` for every git the agent runs,
+#   so a plan's step commits on ``eval-tmp`` never reach the dev portal through
+#   the post-commit hook. A scanned eval commit would stay in the project's
+#   history and could leak a run's answer into a later run (plan 68 R9).
+RUN_ENV = {
+    "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "1800000",
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "core.hooksPath",
+    "GIT_CONFIG_VALUE_0": "/dev/null",
+}
+# Whether ``--max-budget-usd`` of a resumed run counts the session's earlier
+# spend. The docs say a resumed run *reports* the session's whole cost; they do
+# not say what the budget counts. ``False`` passes the case's remaining budget
+# as is (never more than the case budget); if a resumed run stops on its budget
+# at once, ``run_attempt`` prints a warning, and ``True`` adds the session's
+# earlier spend to the flag.
+RESUMED_BUDGET_IS_TOTAL = False
 
 
 def default_repo() -> Path:
@@ -190,6 +221,7 @@ def invoke(
     model: str = "opus",
     tools: tuple[str, ...] = (),
     max_turns: int | None = None,
+    resume: str | None = None,
 ) -> RunResult:
     """Run one ``claude -p`` and read back its result and transcripts.
 
@@ -215,6 +247,10 @@ def invoke(
     max_turns : int or None
         The run's ``--max-turns``, the case's ``max_turns``; ``None`` sets no
         limit.
+    resume : str or None
+        A session id to continue with ``--resume``, or ``None`` for a new
+        session. The JSON result of a resumed run reports the session's whole
+        cost; :func:`run_attempt` keeps only this run's share.
 
     Returns
     -------
@@ -228,7 +264,7 @@ def invoke(
         "SSL_CERT_FILE=",
         "LC_ALL=C",
         "LANG=C",
-        *(f"{key}={value}" for key, value in (env or {}).items()),
+        *(f"{key}={value}" for key, value in {**RUN_ENV, **(env or {})}.items()),
         "claude",
         "-p",
         prompt,
@@ -248,7 +284,9 @@ def invoke(
         "--allowedTools",
         ",".join((ALLOWED_TOOLS, *tools)),
         *(["--max-turns", str(max_turns)] if max_turns else []),
+        *(["--resume", resume] if resume else []),
     ]
+    started_at = dt.datetime.now(dt.UTC).isoformat()
     started = time.monotonic()
     try:
         proc = subprocess.run(
@@ -266,6 +304,8 @@ def invoke(
             cost_known=False,
             exit_code=-1,
             duration_s=time.monotonic() - started,
+            started=started_at,
+            resumed=resume or "",
         )
     duration_s = time.monotonic() - started
     data: dict[str, Any] = {}
@@ -300,6 +340,8 @@ def invoke(
         exit_code=proc.returncode,
         duration_s=duration_s,
         transcripts=load_transcripts(session_id),
+        started=started_at,
+        resumed=resume or "",
     )
 
 
@@ -415,7 +457,9 @@ def _install_arm(repo: Path, assets: Path, arm: str) -> None:
     ``core`` and ``mcp`` delete the work tree's ``.claude/skills/`` and
     ``.claude/agents/`` first, so a stale committed copy never leaks in; ``core``
     then copies the whole ``assets`` tree over ``.claude/``, ``mcp`` only its
-    ``CLAUDE.md``. ``plain`` deletes ``.claude/``, ``.cursor/`` and
+    ``CLAUDE.md``. Both merge this checkout's hooks into
+    ``.claude/settings.json``; without the skill's script the plan hooks do
+    nothing. ``plain`` deletes ``.claude/``, ``.cursor/`` and
     ``.mcp.json``.
     """
     if arm == "plain":
@@ -435,6 +479,13 @@ def _install_arm(repo: Path, assets: Path, arm: str) -> None:
                 repo / ".claude",
                 dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns("__pycache__"),
+            )
+        # The hooks of this checkout, not of the portal that initialized the
+        # repo: the plan hooks moved into the settings in plan 69.
+        hooks = apply_claude_hooks(repo, confirm_tracked=[".claude/settings.json"])
+        if hooks.status not in ("write", "overwrite", "skip"):
+            print(
+                f"warning: .claude/settings.json hooks: {hooks.status} {hooks.reason}"
             )
         message = "eval: agent assets"
     # The tree was clean when the case started, so everything staged is the arm.
@@ -584,6 +635,9 @@ def run_attempt(
             else:
                 mcp_config = workspace.dir / ".mcp.json"
             spent = 0.0
+            # The session's whole cost as its last JSON result reported it: a
+            # resumed run reports the earlier prompts' spend too.
+            session_total = 0.0
             for index, template in enumerate(case.prompts):
                 budget = round(case.budget - spent, 2)
                 if budget <= 0:
@@ -593,21 +647,47 @@ def run_attempt(
                 if refused:
                     attempt.refused = refused
                     break
+                resume = None
+                if case.resumes(index):
+                    resume = attempt.runs[-1].session_id if attempt.runs else ""
+                    if not resume:
+                        attempt.error = f"prompt {index + 1} cannot resume: the run before it has no session id"
+                        break
+                else:
+                    session_total = 0.0
+                flag_budget = budget
+                if resume and RESUMED_BUDGET_IS_TOTAL:
+                    flag_budget = round(budget + session_total, 2)
                 prompt = template.replace("{dir}", str(workspace.dir))
                 stem = (
                     out / f"{case.id}-r{args.current_repeat}-a{attempt_no}-p{index + 1}"
                 )
                 run = invoke(
                     prompt,
-                    budget,
+                    flag_budget,
                     workspace.dir,
                     stem,
                     mcp_config,
                     case.env,
                     args.model,
                     case.tools,
-                    case.max_turns,
+                    case.turns_for(index),
+                    resume,
                 )
+                if resume and run.cost_known:
+                    reported = run.cost
+                    run.cost = max(reported - session_total, 0.0)
+                    session_total = reported
+                    if "budget" in str(run.data.get("subtype", "")) and run.cost < 0.01:
+                        print(
+                            f"warning: {case.id} prompt {index + 1} stopped on its budget at "
+                            "once; --max-budget-usd may count the resumed session's "
+                            "earlier spend (see RESUMED_BUDGET_IS_TOTAL)"
+                        )
+                else:
+                    if not run.cost_known:
+                        run.cost = budget
+                    session_total += run.cost
                 _ledger_append(
                     args.ledger,
                     {
@@ -622,6 +702,7 @@ def run_attempt(
                         "cost_known": run.cost_known,
                         "duration_s": round(run.duration_s, 1),
                         "session_id": run.session_id,
+                        "resumed": bool(run.resumed),
                     },
                 )
                 attempt.runs.append(run)
@@ -666,6 +747,7 @@ def _run_summary(index: int, run: RunResult) -> dict[str, Any]:
         "duration_s": round(run.duration_s, 1),
         "num_turns": turns if isinstance(turns, int) else None,
         "cost": round(run.cost, 4),
+        "resumed": bool(run.resumed),
         "exit_code": run.exit_code,
         **_tokens(run),
     }
@@ -715,10 +797,17 @@ def _results_append(
 
 
 def _keep_plans(workdir: Path, out: Path, name: str) -> None:
-    """Copy the case's ``.whygraph/plans`` into the report directory."""
+    """Copy the case's plans into the raw output directory.
+
+    ``.whygraph/plans`` goes to ``<out>/<name>``, and ``docs/plans`` (where
+    ``/wg-plan`` writes, plan 68) to ``<out>/<name>/docs-plans``.
+    """
     plans = workdir / ".whygraph" / "plans"
     if plans.is_dir():
         shutil.copytree(plans, out / name, dirs_exist_ok=True)
+    docs_plans = workdir / "docs" / "plans"
+    if docs_plans.is_dir():
+        shutil.copytree(docs_plans, out / name / "docs-plans", dirs_exist_ok=True)
 
 
 def _print_attempt(case_id: str, attempt: Attempt, label: str) -> None:
@@ -847,6 +936,21 @@ def dry_run(cases: list[Case], args: argparse.Namespace) -> int:
                 ),
                 *(f", +{tool}" for tool in case.tools),
                 *([f", max {case.max_turns} turns"] if case.max_turns else []),
+                *(
+                    [f", turns per prompt {list(case.prompt_turns)}"]
+                    if case.prompt_turns
+                    else []
+                ),
+                *(
+                    [
+                        ", resumes prompts "
+                        + str(
+                            [i + 1 for i in range(len(case.prompts)) if case.resumes(i)]
+                        )
+                    ]
+                    if case.resume
+                    else []
+                ),
             ]
         )
         print(

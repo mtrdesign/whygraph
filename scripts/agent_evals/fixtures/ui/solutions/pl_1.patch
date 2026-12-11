@@ -1,0 +1,212 @@
+diff --git a/app/api.py b/app/api.py
+index 4b36ce8..f86720d 100644
+--- a/app/api.py
++++ b/app/api.py
+@@ -29,7 +29,9 @@ class Api:
+     def _collection(self, method, query, body):
+         if method == "GET":
+             status = query.get("status", [None])[0]
+-            return 200, [p.to_dict() for p in self.store.list(status)]
++            raw = query.get("tags", [""])[0]
++            tags = [tag.strip() for tag in raw.split(",") if tag.strip()]
++            return 200, [p.to_dict() for p in self.store.list(status, tags)]
+         if method == "POST":
+             return 201, self.store.create(body).to_dict()
+         return 405, {"error": "method not allowed"}
+diff --git a/app/models.py b/app/models.py
+index b35f9fe..c043568 100644
+--- a/app/models.py
++++ b/app/models.py
+@@ -1,6 +1,6 @@
+ """The project model."""
+ 
+-from dataclasses import asdict, dataclass
++from dataclasses import asdict, dataclass, field
+ 
+ STATUSES = ("active", "paused", "archived")
+ 
+@@ -10,6 +10,7 @@ class Project:
+     id: int
+     name: str
+     status: str = "active"
++    tags: list = field(default_factory=list)
+ 
+     def to_dict(self):
+         return asdict(self)
+@@ -27,4 +28,11 @@ def clean(data, partial=False):
+         if data["status"] not in STATUSES:
+             raise ValueError("status must be one of %s" % ", ".join(STATUSES))
+         out["status"] = data["status"]
++    if "tags" in data:
++        tags = data["tags"]
++        if not isinstance(tags, list) or not all(
++            isinstance(tag, str) and tag.strip() for tag in tags
++        ):
++            raise ValueError("tags must be a list of non-empty strings")
++        out["tags"] = list(dict.fromkeys(tag.strip() for tag in tags))
+     return out
+diff --git a/app/store.py b/app/store.py
+index 2b29084..879f328 100644
+--- a/app/store.py
++++ b/app/store.py
+@@ -8,10 +8,13 @@ class ProjectStore:
+         self._items = {}
+         self._next_id = 1
+ 
+-    def list(self, status=None):
++    def list(self, status=None, tags=None):
++        """Return the projects in id order; ``tags`` keeps those that carry every tag."""
+         items = sorted(self._items.values(), key=lambda p: p.id)
+         if status is not None:
+             items = [p for p in items if p.status == status]
++        if tags:
++            items = [p for p in items if all(tag in p.tags for tag in tags)]
+         return items
+ 
+     def get(self, project_id):
+diff --git a/tests/test_tags.py b/tests/test_tags.py
+new file mode 100644
+index 0000000..f103332
+--- /dev/null
++++ b/tests/test_tags.py
+@@ -0,0 +1,33 @@
++import unittest
++
++from app.api import Api
++
++
++class TagsTest(unittest.TestCase):
++    def setUp(self):
++        self.api = Api()
++
++    def test_tags_round_trip(self):
++        _, made = self.api.request("POST", "/projects", {"name": "A", "tags": ["x", "y"]})
++        self.assertEqual(made["tags"], ["x", "y"])
++        _, got = self.api.request("GET", "/projects/%d" % made["id"])
++        self.assertEqual(got["tags"], ["x", "y"])
++
++    def test_a_new_project_has_no_tags(self):
++        _, made = self.api.request("POST", "/projects", {"name": "A"})
++        self.assertEqual(made["tags"], [])
++
++    def test_the_filter_needs_every_tag(self):
++        self.api.request("POST", "/projects", {"name": "A", "tags": ["x", "y"]})
++        self.api.request("POST", "/projects", {"name": "B", "tags": ["x"]})
++        _, both = self.api.request("GET", "/projects?tags=x,y")
++        _, one = self.api.request("GET", "/projects?tags=x")
++        self.assertEqual([p["name"] for p in both], ["A"])
++        self.assertEqual([p["name"] for p in one], ["A", "B"])
++
++    def test_bad_tags(self):
++        self.assertEqual(self.api.request("POST", "/projects", {"name": "A", "tags": "x"})[0], 400)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/web/src/pages/ProjectForm.tsx b/web/src/pages/ProjectForm.tsx
+index 1b35960..fc0daf0 100644
+--- a/web/src/pages/ProjectForm.tsx
++++ b/web/src/pages/ProjectForm.tsx
+@@ -5,7 +5,7 @@ import { Input } from "../components/ui/Input";
+ import { Select } from "../components/ui/Select";
+ import { ConfirmAction } from "../components/portal/ConfirmAction";
+ 
+-type Project = { id?: number; name: string; status: string };
++type Project = { id?: number; name: string; status: string; tags?: string[] };
+ 
+ const STATUS_OPTIONS = [
+   { value: "active", label: "Active" },
+@@ -24,6 +24,7 @@ export function ProjectForm({
+ }) {
+   const [name, setName] = useState(project?.name ?? "");
+   const [status, setStatus] = useState(project?.status ?? "active");
++  const [tags, setTags] = useState((project?.tags ?? []).join(", "));
+   const [error, setError] = useState("");
+ 
+   async function save() {
+@@ -31,7 +32,14 @@ export function ProjectForm({
+     const response = await fetch(url, {
+       method: project?.id ? "PUT" : "POST",
+       headers: { "Content-Type": "application/json" },
+-      body: JSON.stringify({ name, status }),
++      body: JSON.stringify({
++        name,
++        status,
++        tags: tags
++          .split(",")
++          .map((tag) => tag.trim())
++          .filter(Boolean),
++      }),
+     });
+     if (!response.ok) {
+       setError((await response.json()).error);
+@@ -53,6 +61,9 @@ export function ProjectForm({
+       <Field label="Status" htmlFor="project-status">
+         <Select id="project-status" value={status} options={STATUS_OPTIONS} onChange={setStatus} />
+       </Field>
++      <Field label="Tags (comma-separated)" htmlFor="project-tags">
++        <Input id="project-tags" value={tags} onChange={(e) => setTags(e.target.value)} />
++      </Field>
+       <Button type="submit">Save</Button>{" "}
+       <ConfirmAction label="Discard" message="Drop your changes?" onConfirm={onCancel} />
+     </form>
+diff --git a/web/src/pages/ProjectsPage.tsx b/web/src/pages/ProjectsPage.tsx
+index 37a25e9..2034427 100644
+--- a/web/src/pages/ProjectsPage.tsx
++++ b/web/src/pages/ProjectsPage.tsx
+@@ -1,23 +1,31 @@
+ import { useEffect, useState } from "react";
+ import { Button } from "../components/ui/Button";
++import { Input } from "../components/ui/Input";
+ import { Toolbar } from "../components/portal/Toolbar";
+ import { EmptyNotice } from "../components/portal/EmptyNotice";
+ import { ProjectForm } from "./ProjectForm";
+ 
+-type Project = { id: number; name: string; status: string };
++type Project = { id: number; name: string; status: string; tags: string[] };
+ 
+ export function ProjectsPage() {
+   const [projects, setProjects] = useState<Project[]>([]);
+   const [editing, setEditing] = useState<Project | "new" | null>(null);
++  const [tagFilter, setTagFilter] = useState("");
+ 
+   async function load() {
+-    const response = await fetch("/api/projects");
++    const tags = tagFilter
++      .split(",")
++      .map((tag) => tag.trim())
++      .filter(Boolean)
++      .join(",");
++    const query = tags ? `?tags=${encodeURIComponent(tags)}` : "";
++    const response = await fetch(`/api/projects${query}`);
+     setProjects(await response.json());
+   }
+ 
+   useEffect(() => {
+     void load();
+-  }, []);
++  }, [tagFilter]);
+ 
+   async function remove(id: number) {
+     await fetch(`/api/projects/${id}`, { method: "DELETE" });
+@@ -40,6 +48,12 @@ export function ProjectsPage() {
+   return (
+     <div>
+       <Toolbar title="Projects">
++        <Input
++          aria-label="Filter by tags"
++          placeholder="Filter by tags"
++          value={tagFilter}
++          onChange={(e) => setTagFilter(e.target.value)}
++        />
+         <Button onClick={() => setEditing("new")}>New project</Button>
+       </Toolbar>
+       {projects.length === 0 ? (
+@@ -49,6 +63,7 @@ export function ProjectsPage() {
+           {projects.map((project) => (
+             <li key={project.id} style={{ display: "flex", gap: "var(--space-3)", padding: "var(--space-2) 0" }}>
+               <span style={{ flex: 1, color: "var(--color-text)" }}>{project.name}</span>
++              <span style={{ color: "var(--color-muted)" }}>{project.tags.join(", ")}</span>
+               <span style={{ color: "var(--color-muted)" }}>{project.status}</span>
+               <Button variant="quiet" onClick={() => setEditing(project)}>
+                 Edit

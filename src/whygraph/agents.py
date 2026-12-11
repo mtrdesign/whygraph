@@ -1028,10 +1028,51 @@ CLAUDE_HOOK_TIMEOUT = 3
 """Seconds Claude Code waits for a hook (the helper's ``curl`` gives up after 2)."""
 
 # (event, canonical matcher or None for "no matcher key", command)
-_CLAUDE_HOOK_SPECS: tuple[tuple[str, str | None, str], ...] = (
+_CLAUDE_NOTE_HOOK_SPECS: tuple[tuple[str, str | None, str], ...] = (
     ("SessionStart", None, CLAUDE_HOOK_SESSION_START),
     ("PostToolUse", CLAUDE_HOOK_MATCHER, CLAUDE_HOOK_POST_TOOL),
 )
+
+
+def _plan_hook_command(mode: str) -> str:
+    """The committed command of one ``wg-plan`` hook mode (``plan_hook.py <mode>``).
+
+    It runs the script that the asset install put into the project. It does
+    nothing when ``$CLAUDE_PROJECT_DIR`` is unset, the script is absent or
+    ``python3`` is missing, and it always exits 0. ``-I`` keeps the
+    environment and the current directory out of ``sys.path``.
+    """
+    return (
+        '[ -n "$CLAUDE_PROJECT_DIR" ] && '
+        f'f="$CLAUDE_PROJECT_DIR/{CLAUDE_PLAN_HOOK_SCRIPT}" && [ -f "$f" ] && '
+        "command -v python3 >/dev/null 2>&1 && "
+        f'python3 -I "$f" {mode}; exit 0'
+    )
+
+
+CLAUDE_PLAN_HOOK_SCRIPT = ".claude/skills/wg-plan/plan_hook.py"
+"""The ``wg-plan`` hook script, relative to the project root (plan 69).
+
+Claude Code removes a skill's own hooks on ``/resume`` and ``/clear``, so the
+``wg-plan`` gates live in ``.claude/settings.json``. Each mode is silent while
+the session has no open plan.
+"""
+
+CLAUDE_PLAN_EDIT_MATCHER = "Edit|Write|NotebookEdit|MultiEdit"
+"""The ``PreToolUse`` matcher of the approval gate and the Red-test lock."""
+
+CLAUDE_PLAN_SEEN_MATCHER = "Edit|Write|MultiEdit|Bash|AskUserQuestion"
+"""The ``PostToolUse`` matcher that records the plan, the answers and the UI check."""
+
+_CLAUDE_PLAN_HOOK_SPECS: tuple[tuple[str, str | None, str], ...] = (
+    ("UserPromptSubmit", None, _plan_hook_command("prompt")),
+    ("PreToolUse", CLAUDE_PLAN_EDIT_MATCHER, _plan_hook_command("edit")),
+    ("PostToolUse", CLAUDE_PLAN_SEEN_MATCHER, _plan_hook_command("seen")),
+    ("Stop", None, _plan_hook_command("stop")),
+)
+
+_CLAUDE_HOOK_SPECS = _CLAUDE_NOTE_HOOK_SPECS + _CLAUDE_PLAN_HOOK_SPECS
+"""Every hook that WhyGraph merges into ``.claude/settings.json``."""
 
 
 def _claude_hook(command: str) -> dict:
@@ -1052,12 +1093,12 @@ def render_claude_hooks_snippet() -> str:
     Returns
     -------
     str
-        A JSON object holding the two canonical groups.
+        A JSON object holding the canonical groups: the two note hooks and
+        the four ``wg-plan`` hooks.
     """
-    hooks = {
-        event: [_claude_hook_group(matcher, command)]
-        for event, matcher, command in _CLAUDE_HOOK_SPECS
-    }
+    hooks: dict[str, list[dict]] = {}
+    for event, matcher, command in _CLAUDE_HOOK_SPECS:
+        hooks.setdefault(event, []).append(_claude_hook_group(matcher, command))
     return json.dumps({"hooks": hooks}, indent=2) + "\n"
 
 
@@ -1139,7 +1180,9 @@ def apply_claude_hooks(
     """Merge WhyGraph's Claude Code hooks into ``.claude/settings.json``.
 
     Adds a ``SessionStart`` group and a ``PostToolUse`` group (matcher
-    :data:`CLAUDE_HOOK_MATCHER`), each holding exactly
+    :data:`CLAUDE_HOOK_MATCHER`) for the notes, and the four ``wg-plan``
+    groups (``UserPromptSubmit``, ``PreToolUse``, ``PostToolUse`` and
+    ``Stop``, running :data:`CLAUDE_PLAN_HOOK_SCRIPT`), each holding exactly
     ``{"type": "command", "timeout": 3, "command": <constant>}``, unless
     the exact canonical hook is already there. Entries are ours only by
     that exact shape: any other entry that runs ``whygraph-agent-hook`` is
@@ -1289,7 +1332,7 @@ def remove_claude_hooks(
 
 
 def claude_hooks_installed(project_root: Path) -> bool:
-    """Whether both of WhyGraph's exact Claude Code hooks are in ``.claude/settings.json``.
+    """Whether both of WhyGraph's exact note hooks are in ``.claude/settings.json``.
 
     Cursor runs these hooks too (plan 66 step 0), so while they are there
     a project needs no Cursor hooks. An unsafe, missing or unparseable
@@ -1314,7 +1357,7 @@ def claude_hooks_installed(project_root: Path) -> bool:
         return False
     return all(
         _has_ours(table, event, matcher, command)
-        for event, matcher, command in _CLAUDE_HOOK_SPECS
+        for event, matcher, command in _CLAUDE_NOTE_HOOK_SPECS
     )
 
 
@@ -1756,6 +1799,9 @@ __all__ = [
     "CLAUDE_HOOK_POST_TOOL",
     "CLAUDE_HOOK_SESSION_START",
     "CLAUDE_HOOK_TIMEOUT",
+    "CLAUDE_PLAN_EDIT_MATCHER",
+    "CLAUDE_PLAN_HOOK_SCRIPT",
+    "CLAUDE_PLAN_SEEN_MATCHER",
     "CODEGRAPH_SERVER_NAME",
     "CODEX_TOOL_TIMEOUT_SEC",
     "CodegraphEntry",

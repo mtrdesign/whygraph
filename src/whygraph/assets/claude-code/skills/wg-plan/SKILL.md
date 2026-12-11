@@ -55,8 +55,19 @@ python3 "${CLAUDE_SKILL_DIR}/plan_check.py" <plan file>
 | Step type | `Model` line | Who does the step |
 |---|---|---|
 | `explore`: a step that only reads code | `haiku (explore)` | a `wg-scout` agent |
-| `test`, `decide`, `implement`, `mechanical`, `ui`, or a step that needs the step before it | `lead (<type>)` | you |
+| `test`: step 1, the failing tests | `sonnet (test)` | a `wg-worker` agent with the test brief below |
+| `mechanical`, or `implement` in one file against a fixed rule | `sonnet (<type>)` | a `wg-worker` agent |
+| `decide`, `implement` with logic, `ui`, or a step that needs the step before it | `lead (<type>)` | you |
 | `review`: the review after the last step | none | the `wg-reviewer` agent |
+
+- Give a step to a `wg-worker` agent when its `Model` line names `sonnet`.
+- The user can change a `Model` line to `lead` before the approval. Then do the step yourself.
+
+For step 1 with `sonnet (test)`:
+
+- Put only the objective, the "Acceptance" section and the test folder into the brief.
+- Do not put your plan for the code into the brief.
+- Name the test files in the brief. The agent changes only these files.
 
 ## Write the plan
 

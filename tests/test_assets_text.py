@@ -38,6 +38,7 @@ CLAUDE_ONLY_FILES = (
     "claude-code/skills/wg-plan/plan-format.md",
     "claude-code/agents/wg-scout.md",
     "claude-code/agents/wg-reviewer.md",
+    "claude-code/agents/wg-worker.md",
 )
 # Plan 68: the subagents. A read-only agent may not hold a tool that writes.
 AGENT_FILES = tuple(f for f in CLAUDE_ONLY_FILES if "/agents/" in f)

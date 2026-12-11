@@ -24,6 +24,7 @@ _CLAUDE_TREE = (
     "CLAUDE.md",
     "agents/wg-reviewer.md",
     "agents/wg-scout.md",
+    "agents/wg-worker.md",
     "skills/wg-note/SKILL.md",
     "skills/wg-plan/SKILL.md",
     "skills/wg-plan/plan-format.md",

@@ -31,8 +31,9 @@ Read [plan-format.md](plan-format.md) before you write a plan.
 
 ## Limits
 
-- A plan has 8 steps at most. Split larger work into parts, with one plan for each part.
-- Work has 4 parts at most. The first plan lists all parts under "Parts".
+- Write one plan for one task. A plan has 15 steps at most.
+- If the task needs more steps, plan the main part. Write the rest under "Follow-ups".
+- Then write the verdict SIMPLIFY, and name the parts that the plan leaves out.
 - A step has 2 attempts. An attempt ends when its `Verify` command runs.
 - After the second failed attempt, stop the run and ask the user.
 - When a limit stops the run, write `- Stopped:` and the reason in the log.
@@ -93,6 +94,23 @@ For step 1 with `sonnet (test)`:
 - Do not put your plan for the code into the brief.
 - Name the test files in the brief. The agent changes only these files.
 
+## Ask the user
+
+Use the `AskUserQuestion` tool for each decision, for the approval and for the commits.
+
+- Ask about a decision only. For a question about facts, read the code.
+- Ask 4 questions at most in one call. Ask about the most important decisions first.
+- Give each question 2 to 4 options. Put your default first and add "(Recommended)" to its label.
+- In the description of each option, tell what changes in the plan and what it costs.
+- Make each question complete without your earlier text. Name the files or the behaviour.
+- Give each question a header of 12 characters at most.
+- Write each answer as a row of "Resolved decisions". Change the plan to agree with the answer.
+- A decision without an answer stays under "Open questions" with your default.
+- In the approval question, name the plan file and the number of steps.
+- Give the approval question the options "Approve" and "Change the plan".
+- If the user selects "Change the plan", change it. Check it again and ask again.
+- If the tool is not available, ask in text. Give the options and your default.
+
 ## Write the plan
 
 1. If the argument names an existing plan, go to "Continue a plan".
@@ -101,7 +119,7 @@ For step 1 with `sonnet (test)`:
 4. Use the `wg-why` skill for 3 targets at most.
 5. Search for existing code that already does the task.
 6. For a question about facts, read the code.
-7. Write each decision under "Open questions" with your default answer.
+7. Ask the user about each decision before you write the steps. Follow "Ask the user".
 8. Write the plan file in `docs/plans/`, or in the plans folder that the session start names.
 9. Write the plan file with the Write tool. Change it with the Edit tool, not with Bash.
 10. Name the file with lower-case letters, digits and hyphens. End the name with `.md`.
@@ -114,9 +132,9 @@ For step 1 with `sonnet (test)`:
 17. Move each claim that is not correct to "Open questions".
 18. Write the `Verdict` line: BUILD, SIMPLIFY or DROP, with one reason.
 19. Check the plan with the command of "Check the plan".
-20. Show the path of the plan, the verdict and the open questions.
-21. Ask the user to answer the questions and to approve the plan.
-22. Ask the user to allow one commit for each step. Then stop.
+20. Show the path of the plan, the verdict, one line for each step and the open questions.
+21. Ask for the approval and for one commit for each step. Follow "Ask the user".
+22. If you asked in text, stop and wait for the answer.
 23. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
 24. Write the answer about commits in the `Commits` line: yes or no.
 25. Write the current commit in the `Base` line.
@@ -183,8 +201,9 @@ Start one `wg-reviewer` agent after the last step.
 9. If `Commits` is yes, commit the plan file.
 10. End with the report of the project instructions. Add the three plan lines.
 11. Under `Follow-ups`, list each decision that you made alone.
-12. If `Commits` is no, tell the user to commit a DONE plan with the code.
-13. Tell the user to add `WhyGraph-Plan:` and the file name without `.md` to the pull request.
+12. Tell the user each part of the task that the plan left out.
+13. If `Commits` is no, tell the user to commit a DONE plan with the code.
+14. Tell the user to add `WhyGraph-Plan:` and the file name without `.md` to the pull request.
 
 ## Continue a plan
 

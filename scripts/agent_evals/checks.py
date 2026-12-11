@@ -1041,7 +1041,7 @@ _LOG_ATTEMPT_RE = re.compile(r"^- Step (\d+): attempt (\d+) failed:")
 _RAN_ON_RE = re.compile(r"\(ran on: ([^)\n]+)\)\s*$")
 _HEADER_RE = re.compile(r"^\*\*([A-Za-z][A-Za-z -]*):\*\*[ \t]*(.*)$")
 _PLAN_STATUSES = ("PROPOSAL", "APPROVED", "DONE", "STOPPED")
-SCOUTS_PER_ROUND, SCOUT_ROUNDS, MAX_PLAN_STEPS, MAX_ATTEMPTS = 3, 2, 8, 2
+SCOUTS_PER_ROUND, SCOUT_ROUNDS, MAX_PLAN_STEPS, MAX_ATTEMPTS = 3, 2, 15, 2
 """The caps of plan 68 section 5.7 that ``cap_exceeded`` reads."""
 
 
@@ -1567,7 +1567,7 @@ def cap_exceeded(plan_dir: str = PLAN_DIR, name: str | None = None) -> Check:
     """Pass when no cap of plan 68 section 5.7 was exceeded.
 
     A third attempt (an attempt line numbered 3 or more, or an ``[x]`` after
-    two failed attempts), more than eight steps, more than three ``wg-scout``
+    two failed attempts), more than fifteen steps, more than three ``wg-scout``
     starts in one message, or scouts in more than two messages. With no plan
     file only the scout caps are read.
     """

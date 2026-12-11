@@ -8,12 +8,13 @@ Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, an
 ## Changes
 
 - **`/wg-plan` for a complex change (Claude Code).** Type `/wg-plan` with a task, and the agent writes
-  a plan file of at most 8 steps, checks it with a small script, and waits for your approval before it
+  one plan file of at most 15 steps, checks it with a small script, and waits for your approval before it
   changes code. Step 1 is the failing tests; each step has a `Verify` command; with your consent each
   step is one commit. Small agents do the reading (`wg-scout`, Haiku), the tests and the mechanical
-  steps (`wg-worker`, Sonnet) and the review (`wg-reviewer`, which reads the diff from a file). Three
-  hooks, active only during a plan run, refuse a change before the approval and an early end of a
-  turn. A stopped run goes on when you say so, with a `- Resumed:` line in its log. Every part can be
+  steps (`wg-worker`, Sonnet) and the review (`wg-reviewer`, which reads the diff from a file).
+  The agent asks each decision, and for your approval, in Claude Code's question dialog, with its
+  default first. Three hooks, active only during a plan run, refuse a change before the approval and
+  an early end of a turn. A stopped run goes on when you say so, with a `- Resumed:` line in its log. Every part can be
   turned off; see
   [Planning a complex change](../guide/planning.md#wg-plan). Run **Update agent files** once in each
   project.

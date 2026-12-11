@@ -13,7 +13,6 @@ Keep the section names and the field names of the template. Other tools read the
 - `Base`: the commit before the first step.
 - `Red`: the commit of step 1. Write this line after step 1.
 - Write `Red: none` when the plan has no test step.
-- `Part`: for work in parts, the number of this part and the file name of the part before.
 - Use one name for one thing in all of the plan.
 - Write each name in "Terms" as a name in backticks, the word "means" and the meaning.
 - Write each acceptance item as one behaviour that a command can prove.
@@ -23,6 +22,7 @@ Keep the section names and the field names of the template. Other tools read the
 - Write the tests in the test style of the project.
 - For a rule about numbers or text formats, test 2 or more inputs.
 - "Regression tests": the existing tests that call the changed symbols, each as a command.
+- Write one step for one change of behaviour. Put its imports, refactors and docs into the same step.
 - `Files`: the paths that the step changes. Write no line numbers before the step is complete.
 - Write `(read only)` in `Files` for a step that changes no file.
 - `Change`: the behaviour after the step. Write one action. Write no function signature.

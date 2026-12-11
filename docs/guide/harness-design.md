@@ -94,8 +94,10 @@ sequenceDiagram
     You->>Lead: /wg-plan and the task
     Lead->>Scout: up to 3 questions about the code
     Scout-->>Lead: answers, each with a file and line
+    Lead->>You: each decision as a question with options
+    You-->>Lead: answers
     Lead->>Lead: write the plan file, run plan_check.py
-    Lead->>You: path, verdict, open questions
+    Lead->>You: path, verdict, steps; approve? commits?
     Note over Lead: Approval gate: no code change yet
     You->>Lead: approve, allow a commit per step
     Lead->>Worker: step 1 brief: acceptance items only
@@ -114,12 +116,15 @@ sequenceDiagram
 
 1. **Ground the plan.** The agent finds the code with CodeGraph, reads the cards of the main targets,
    and looks for code that already does the task. Read-only `wg-scout` agents answer independent
-   questions at the same time.
-2. **Write and check the plan.** The plan file has at most 8 steps. It holds acceptance items, each
+   questions at the same time. The agent then asks you each decision through Claude Code's question
+   dialog: up to 4 questions at a time, each with 2 to 4 options, its default first. It writes the
+   steps after your answers, so a decision does not wait until the plan is complete.
+2. **Write and check the plan.** The task gets one plan file of at most 15 steps. It holds acceptance items, each
    with a command that proves it, non-goals, open questions with a default answer, and a verdict:
    BUILD, SIMPLIFY or DROP. `plan_check.py` checks its form and prints its state.
-3. **Wait for you.** You answer the open questions and approve. Until then the approval gate refuses
-   any change to a file other than the plan.
+3. **Wait for you.** One dialog asks for the approval and for a commit per step; "Change the plan"
+   takes your change and asks again. Until you approve, the approval gate refuses any change to a
+   file other than the plan. Without the dialog (`claude -p`), the agent asks in text and stops.
 4. **Tests first.** Step 1 writes the failing tests of the acceptance items. A worker that sees the
    acceptance items, and not the lead's plan for the code, writes them. Their commit is recorded as
    `Red`, and later steps may not change them.
@@ -143,7 +148,7 @@ code when the rule is simple to check:
 |---|---|
 | No code change before you approve | The approval gate hook |
 | The run does not stop silently with open steps | The stop gate hook: at most once for each stop, 3 times for each run |
-| The plan has every section, field and `Verify` command, and at most 8 steps | `plan_check.py` |
+| The plan has every section, field and `Verify` command, and at most 15 steps | `plan_check.py` |
 | Two failed attempts stop the step | `plan_check.py` prints `STOP` |
 | A stopped run goes on only when you say so | `plan_check.py` counts stops and attempts after the last `- Resumed:` line |
 | The step-1 tests did not change | A `git diff` from the `Red` commit at the end |
@@ -311,9 +316,16 @@ worker does the next step. A gate checks the form of the work, not that the work
 ### Why the limits are numbers { #why-limits }
 
 A loop with no budget runs until something breaks ([H4](#src-h4), [H3](#src-h3)). So every loop has a
-number: 8 steps, 2 attempts, 2 review rounds, 3 scouts per round, 2 workers. The sources support
+number: 15 steps, 2 attempts, 2 review rounds, 3 scouts per round, 2 workers. The sources support
 having caps; **none of them supports these exact numbers.** They are our first guesses, and real use
 can move them.
+
+Real use already moved one. The step cap started at 8, and larger work was split into parts of one
+plan each, up to 4. The first real task came back as part 1 of 4, so the developer had to start,
+approve and follow four plans for one task. Now a task gets one plan of at most 15 steps, and a step
+is one change of behaviour with its imports, refactors and docs. What does not fit goes under
+"Follow-ups" with the verdict SIMPLIFY, and the final report names it. The plan file holds the state
+of the run, so a longer run survives a compaction of the context.
 
 ### Why the texts are written in simple English { #why-ste }
 

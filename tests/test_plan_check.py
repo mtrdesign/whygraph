@@ -152,15 +152,23 @@ def test_errors(text: str, error: str) -> None:
     assert error in _errors(text)
 
 
-def test_more_than_eight_steps_is_an_error() -> None:
-    steps = "".join(
+def _steps(count: int) -> str:
+    return "".join(
         f"{k}. **S{k}**\n   - **Files:** a.py\n   - **Change:** C.\n   - **Model:** lead\n"
         f"   - **Verify:** `t`\n\n"
-        for k in range(1, 10)
+        for k in range(1, count + 1)
     )
-    assert "the plan has 9 steps; split it into parts of 8 at most" in _errors(
-        _plan(steps=steps)
+
+
+def test_more_than_fifteen_steps_is_an_error() -> None:
+    assert (
+        'the plan has 16 steps; write 15 at most and put the rest under "Follow-ups"'
+        in _errors(_plan(steps=_steps(16)))
     )
+
+
+def test_fifteen_steps_is_no_step_count_error() -> None:
+    assert not [e for e in _errors(_plan(steps=_steps(15))) if "steps;" in e]
 
 
 def test_missing_sections_are_errors() -> None:

@@ -29,7 +29,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 
-MAX_STEPS = 8
+MAX_STEPS = 15
 """The most steps of one plan (the skill's limit)."""
 
 MAX_ATTEMPTS = 2
@@ -299,7 +299,7 @@ def _step_errors(plan: Plan) -> list[str]:
         return ["the plan has no steps"] if "Steps" in plan.sections else []
     if len(plan.steps) > MAX_STEPS:
         errors.append(
-            f"the plan has {len(plan.steps)} steps; split it into parts of {MAX_STEPS} at most"
+            f'the plan has {len(plan.steps)} steps; write {MAX_STEPS} at most and put the rest under "Follow-ups"'
         )
     numbers = [step.k for step in plan.steps]
     if numbers != list(range(1, len(numbers) + 1)):

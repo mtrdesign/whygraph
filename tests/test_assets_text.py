@@ -495,6 +495,25 @@ def test_wg_plan_has_no_steps_at_the_same_time() -> None:
         assert "Waves" not in text and "worktree" not in text, rel
 
 
+def test_wg_plan_asks_with_the_question_tool_and_has_a_text_fallback() -> None:
+    """Decisions and the approval go through AskUserQuestion; headless runs ask in text."""
+    skill = _read("claude-code/skills/wg-plan/SKILL.md")
+    assert "Use the `AskUserQuestion` tool for each decision" in skill
+    assert 'Put your default first and add "(Recommended)" to its label.' in skill
+    assert "If the tool is not available, ask in text." in skill
+    assert "If you asked in text, stop and wait for the answer." in skill
+
+
+def test_wg_plan_writes_one_plan_for_a_task() -> None:
+    """A task gets one plan: no parts, and what does not fit goes to Follow-ups."""
+    skill = _read("claude-code/skills/wg-plan/SKILL.md")
+    fmt = _read("claude-code/skills/wg-plan/plan-format.md")
+    assert "Write one plan for one task. A plan has 15 steps at most." in skill
+    assert 'Write the rest under "Follow-ups".' in skill
+    for text in (skill, fmt):
+        assert "`Part`" not in text and '"Parts"' not in text
+
+
 def test_the_example_plan_follows_the_model_table() -> None:
     """Step 1 of the example goes to the test worker, as the table says."""
     example = _read("claude-code/skills/wg-plan/plan-format.md")

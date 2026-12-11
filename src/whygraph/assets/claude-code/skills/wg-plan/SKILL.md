@@ -4,6 +4,21 @@ description: This skill writes a plan file for a complex change. It gets the app
 argument-hint: "[task | plan file name]"
 disable-model-invocation: true
 allowed-tools: mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_impact
+hooks:
+  PreToolUse:
+    - matcher: "Edit|Write|NotebookEdit"
+      hooks:
+        - type: command
+          command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py" edit'
+  PostToolUse:
+    - matcher: "Read|Edit|Write|Bash"
+      hooks:
+        - type: command
+          command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py" seen'
+  Stop:
+    - hooks:
+        - type: command
+          command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py" stop'
 ---
 
 # wg-plan
@@ -22,6 +37,12 @@ Read [plan-format.md](plan-format.md) before you write a plan.
 - After the second failed attempt, stop the run and ask the user.
 - When a limit stops the run, write `- Stopped:` and the reason in the log.
 - A step with its constraints in the plan needs no `wg-why` call.
+
+## Hooks
+
+- If the user declines the plan, change `Status` to STOPPED. Write the reason in the log.
+- A hook can refuse a change before the approval. Then ask the user to approve the plan.
+- A hook can refuse the end of a turn. Then do the next step, or write why you stop.
 
 ## Check the plan
 
@@ -79,23 +100,24 @@ For step 1 with `sonnet (test)`:
 6. For a question about facts, read the code.
 7. Write each decision under "Open questions" with your default answer.
 8. Write the plan file in `docs/plans/`, or in the plans folder that the session start names.
-9. Name the file with lower-case letters, digits and hyphens. End the name with `.md`.
-10. Copy each constraint of a step from its card or note, word for word, with its source.
-11. Give each step one `Verify` command, or one answer that you can check.
-12. Make step 1 the failing tests of the acceptance items.
-13. If no acceptance item can have a test, write `Red: none`. Then the plan has no test step.
-14. Find the existing tests of the changed symbols with CodeGraph. List them under "Regression tests".
-15. Find each path and each symbol of the plan with CodeGraph.
-16. Move each claim that is not correct to "Open questions".
-17. Write the `Verdict` line: BUILD, SIMPLIFY or DROP, with one reason.
-18. Write `Waves: yes` in the header. The user can change it to no.
-19. Check the plan with the command of "Check the plan".
-20. Show the path of the plan, the verdict and the open questions.
-21. Ask the user to answer the questions and to approve the plan.
-22. Ask the user to allow one commit for each step. Then stop.
-23. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
-24. Write the answer about commits in the `Commits` line: yes or no.
-25. Write the current commit in the `Base` line.
+9. Write the plan file with the Write tool. Change it with the Edit tool, not with Bash.
+10. Name the file with lower-case letters, digits and hyphens. End the name with `.md`.
+11. Copy each constraint of a step from its card or note, word for word, with its source.
+12. Give each step one `Verify` command, or one answer that you can check.
+13. Make step 1 the failing tests of the acceptance items.
+14. Write `Red: none` only when the project has no tests, or no acceptance item can have a test.
+15. Find the existing tests of the changed symbols with CodeGraph. List them under "Regression tests".
+16. Find each path and each symbol of the plan with CodeGraph.
+17. Move each claim that is not correct to "Open questions".
+18. Write the `Verdict` line: BUILD, SIMPLIFY or DROP, with one reason.
+19. Write `Waves: yes` in the header. The user can change it to no.
+20. Check the plan with the command of "Check the plan".
+21. Show the path of the plan, the verdict and the open questions.
+22. Ask the user to answer the questions and to approve the plan.
+23. Ask the user to allow one commit for each step. Then stop.
+24. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
+25. Write the answer about commits in the `Commits` line: yes or no.
+26. Write the current commit in the `Base` line.
 
 Do not change code before the user approves the plan. These answers apply:
 

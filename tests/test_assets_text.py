@@ -431,6 +431,20 @@ def test_agent_frontmatter_names_its_tools_and_a_turn_limit(rel: str) -> None:
         assert front["omitClaudeMd"] == "true"
 
 
+def test_wg_plan_registers_its_three_hooks() -> None:
+    """Plan 68 section 5.11: the hooks live in the skill, one script, three modes."""
+    front = _read("claude-code/skills/wg-plan/SKILL.md").split("---")[1]
+    commands = [
+        line.split("command:", 1)[1].strip().strip("'")
+        for line in front.splitlines()
+        if line.strip().startswith("command:")
+    ]
+    script = 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py"'
+    assert commands == [f"{script} edit", f"{script} seen", f"{script} stop"]
+    for event in ("PreToolUse:", "PostToolUse:", "Stop:"):
+        assert f"  {event}" in front.splitlines()
+
+
 def test_wg_plan_is_started_by_the_user_only() -> None:
     """Plan 68 decision 1: the agent cannot start ``wg-plan``; the user types it."""
     front = _read("claude-code/skills/wg-plan/SKILL.md").split("---")[1]

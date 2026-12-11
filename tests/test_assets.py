@@ -29,6 +29,7 @@ _CLAUDE_TREE = (
     "skills/wg-plan/SKILL.md",
     "skills/wg-plan/plan-format.md",
     "skills/wg-plan/plan_check.py",
+    "skills/wg-plan/plan_hook.py",
     "skills/wg-why/SKILL.md",
 )
 _CURSOR_TREE = (

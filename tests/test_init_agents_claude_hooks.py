@@ -391,6 +391,37 @@ def test_a_tracked_mcp_json_still_withholds_the_markers(repo: Path) -> None:
     assert not (repo / ".whygraph" / "portal.env").exists()
 
 
+def test_initialize_installs_the_deep_plan_skill_for_claude_code_only(
+    repo: Path,
+) -> None:
+    """Plan 70: five files and the question gate; Cursor gets none of them."""
+    initialize_project(
+        repo,
+        agents=["claude", "cursor"],
+        hooks=False,
+        mcp=HttpMcp(slug="demo"),
+        marker=PortalMarker(slug="demo", port=8765),
+        contained=True,
+    )
+
+    skill = repo / ".claude" / "skills" / "wg-plan-deep"
+    assert {p.name for p in skill.iterdir()} == {
+        "SKILL.md",
+        "plan-format.md",
+        "plan_check.py",
+        "planning.md",
+    }
+    assert (repo / ".claude" / "agents" / "wg-auditor.md").is_file()
+    commands = [
+        hook["command"]
+        for groups in _read(repo)["hooks"].values()
+        for group in groups
+        for hook in group["hooks"]
+    ]
+    assert sum("plan_hook.py" in command for command in commands) == 5
+    assert not [p for p in (repo / ".cursor").rglob("*") if "plan" in p.name]
+
+
 # ---- containment -------------------------------------------------------------
 
 

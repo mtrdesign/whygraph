@@ -32,17 +32,21 @@ SKILL_FILES = tuple(
     for tree in ("claude-code", "cursor")
     for name in SKILL_NAMES
 )
-# Plan 68: shipped for Claude Code only (decision 10).
+# Plans 68 and 70: shipped for Claude Code only (decision 10).
 CLAUDE_ONLY_FILES = (
     "claude-code/skills/wg-plan/SKILL.md",
     "claude-code/skills/wg-plan/plan-format.md",
+    "claude-code/skills/wg-plan-deep/SKILL.md",
+    "claude-code/skills/wg-plan-deep/planning.md",
+    "claude-code/skills/wg-plan-deep/plan-format.md",
+    "claude-code/agents/wg-auditor.md",
     "claude-code/agents/wg-scout.md",
     "claude-code/agents/wg-reviewer.md",
     "claude-code/agents/wg-worker.md",
 )
 # Plan 68: the subagents. A read-only agent may not hold a tool that writes.
 AGENT_FILES = tuple(f for f in CLAUDE_ONLY_FILES if "/agents/" in f)
-READ_ONLY_AGENTS = ("wg-scout", "wg-reviewer")
+READ_ONLY_AGENTS = ("wg-scout", "wg-reviewer", "wg-auditor")
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Bash"}
 LINTED_FILES = BLOCK_FILES + SKILL_FILES + CLAUDE_ONLY_FILES
 
@@ -522,6 +526,63 @@ def test_the_example_plan_follows_the_model_table() -> None:
     example = _read("claude-code/skills/wg-plan/plan-format.md")
     assert "**Model:** sonnet (test)" in example
     assert "lead (test)" not in example and "lead (mechanical)" not in example
+
+
+# --- plan 70: the deep plan skill ------------------------------------------
+
+DEEP = "claude-code/skills/wg-plan-deep/"
+
+
+def test_the_deep_skill_is_separate_and_started_by_the_user_only() -> None:
+    """It has its own texts and scripts, no hooks key and no Cursor copy."""
+    front = _read(DEEP + "SKILL.md").split("---")[1]
+    assert "disable-model-invocation: true" in front.splitlines()
+    assert "hooks:" not in front
+    assert not (_ASSET_ROOT / "cursor" / "skills" / "wg-plan-deep").exists()
+    for name in ("SKILL.md", "planning.md", "plan-format.md"):
+        assert not re.search(r"wg-plan(?!-deep)", _read(DEEP + name)), name
+
+
+def test_the_run_rules_survive_a_compaction() -> None:
+    """Claude Code brings back the first 5,000 tokens of a skill after a compaction."""
+    assert len(_read(DEEP + "SKILL.md")) <= 16_000
+
+
+def test_the_deep_run_parks_and_does_not_ask() -> None:
+    skill = _read(DEEP + "SKILL.md")
+    run = skill.split("## Do the steps")[1].split("## Finish")[0]
+    assert "Do not ask the user a question in this section." in run
+    assert "`- Decided: step <n>: <choice>, <reason>`" in run
+    assert "`- Parked: step <n>: <reason and what you checked>. <question>`" in run
+    assert "AskUserQuestion" not in run
+    after = skill.split("## After the run")[1].split("\n## ")[0]
+    assert 'the header "Red tests" and the option "Change the tests"' in after
+    assert "Write `- Resumed:` with the date" in after
+
+
+def test_the_deep_skill_asks_before_the_approval() -> None:
+    skill, planning = _read(DEEP + "SKILL.md"), _read(DEEP + "planning.md")
+    assert "Use the `AskUserQuestion` tool for each decision" in skill
+    assert "If the tool is not available, ask in text." in skill
+    assert 'the options "Approve" and "Change the plan"' in planning
+    assert 'ask for a reply that starts with "Approve"' in planning
+    assert "Do not use your default for a `blocker`." in planning
+
+
+def test_the_deep_example_is_the_fixture_and_follows_the_model_table() -> None:
+    fixture = Path(__file__).parent / "fixtures" / "plans" / "wg-plan-deep.md"
+    text = _read(DEEP + "plan-format.md")
+    example = text.split("````markdown\n")[1].split("````")[0]
+    assert example == fixture.read_text(encoding="utf-8")
+    assert "**Model:** sonnet (test)" in example
+    assert "lead (test)" not in example
+
+
+def test_the_block_names_both_plan_skills() -> None:
+    block = _read("claude-code/CLAUDE.md")
+    assert "the user types `/wg-plan` or `/wg-plan-deep` with the task" in block
+    assert '"I type /wg-plan" and "I type /wg-plan-deep"' in block
+    assert "wg-plan" not in _read("cursor/rules/whygraph.mdc")
 
 
 def test_lint_fails_on_semicolon() -> None:

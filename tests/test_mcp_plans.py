@@ -43,6 +43,7 @@ HARNESS = _fixture("harness.md")
 UNTAGGED = _fixture("harness-untagged.md")
 C17 = _fixture("c17.md")
 WG_PLAN = _fixture("wg-plan.md")
+DEEP_PLAN = _fixture("wg-plan-deep.md")
 
 
 def _parts(body: str) -> tuple[list, list[dict]]:
@@ -809,3 +810,30 @@ def test_wg_plan_example_reads_as_a_harness_plan() -> None:
         mentions["src/playground/src/components/portal/ScanHistory.tsx"].declared
         is False
     )
+
+
+# --- plan 70: the deep format needs no parser change ----------------------------------------
+
+
+def test_the_deep_example_reads_as_a_harness_plan() -> None:
+    """The extra parts, ``(new)`` marks and log lines of a deep plan change nothing."""
+    body = DEEP_PLAN.replace(
+        "- [ ] Step 3:", "- Parked: step 3: No text. Which text?\n- [ ] Step 3:"
+    )
+    doc = plans._Doc(body)
+    assert doc.harness
+    assert parse_header(body) == (
+        "Status filter on the scans list",
+        "A user filters the scans list by status, and a refresh keeps the filter.",
+    )
+    assert plans._log_marks(doc) == {1: True, 2: True, 3: False}
+    assert all("Covers" in {f.label for f in step.fields} for step in doc.steps)
+    why = _why(body)
+    assert [f["path"] for f in why["steps"][0]["files"]] == [
+        "src/playground/src/lib/routeSearch.test.ts",
+        "src/playground/src/components/portal/ScanHistory.test.tsx",
+    ]
+    # Finish copies a "- Decided:" line to a row: the why index reads rows, not the log.
+    assert "Which key order does the validator use?" in [
+        decision["title"] for decision in why["decisions"]
+    ]

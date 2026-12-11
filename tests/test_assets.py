@@ -22,10 +22,15 @@ from whygraph import agents, assets
 
 _CLAUDE_TREE = (
     "CLAUDE.md",
+    "agents/wg-auditor.md",
     "agents/wg-reviewer.md",
     "agents/wg-scout.md",
     "agents/wg-worker.md",
     "skills/wg-note/SKILL.md",
+    "skills/wg-plan-deep/SKILL.md",
+    "skills/wg-plan-deep/plan-format.md",
+    "skills/wg-plan-deep/plan_check.py",
+    "skills/wg-plan-deep/planning.md",
     "skills/wg-plan/SKILL.md",
     "skills/wg-plan/plan-format.md",
     "skills/wg-plan/plan_check.py",
@@ -63,6 +68,13 @@ def test_packaged_claude_assets_present() -> None:
     """
     root = assets.packaged_assets_for(agents.resolve_agent("claude"))
     assert _tree_files(root) == set(_CLAUDE_TREE)
+
+
+def test_the_two_plan_checkers_are_the_same_file() -> None:
+    """Each plan skill ships its own checker (plan 70); one change goes to both."""
+    skills = _ASSET_ROOT / "claude-code" / "skills"
+    copies = [skills / name / "plan_check.py" for name in ("wg-plan", "wg-plan-deep")]
+    assert copies[0].read_bytes() == copies[1].read_bytes()
 
 
 def test_packaged_cursor_assets_present() -> None:

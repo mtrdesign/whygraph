@@ -124,7 +124,7 @@ Some tips:
 - **Let the agent propose them.** When you correct the agent on a UI choice, it proposes a note with
   `wg-note`. Confirm it, and every later session gets it.
 
-In a [`/wg-plan`](planning.md#wg-plan-ui-lens) run, the agent also puts your convention notes into the
+In a [`/wg-plan`](planning.md#wg-plan-ui-lens) or [`/wg-plan-deep`](planning.md#wg-plan-deep) run, the agent also puts your convention notes into the
 reviewer's brief with the UI lens, and the reviewer reports each line that breaks one.
 
 ## Project purpose { #project-purpose }

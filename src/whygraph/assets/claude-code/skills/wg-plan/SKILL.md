@@ -56,6 +56,7 @@ python3 "${CLAUDE_SKILL_DIR}/plan_check.py" <plan file>
 |---|---|---|
 | `explore`: a step that only reads code | `haiku (explore)` | a `wg-scout` agent |
 | `test`, `decide`, `implement`, `mechanical`, `ui`, or a step that needs the step before it | `lead (<type>)` | you |
+| `review`: the review after the last step | none | the `wg-reviewer` agent |
 
 ## Write the plan
 
@@ -110,6 +111,18 @@ Do not change code before the user approves the plan. These answers apply:
 14. If a step shows that the plan is wrong, stop the run and tell the user.
 15. Do not change a `Files`, `Change`, `Verify` or `Check` line without the approval of the user.
 16. If the user corrects the plan with a rule, offer the `wg-note` skill.
+
+## Review
+
+- Start the `wg-reviewer` agent after the last step.
+- Make the diff from the `Base` commit.
+- Put the diff, the acceptance criteria and each `Constraints to preserve` line into the brief.
+- Do not give your reasons to the reviewer.
+- Correct each defect that has all four parts.
+- Start the reviewer one more time with the new diff and the earlier findings.
+- After the second review, stop and ask the user about each open defect.
+- Write a pre-existing defect under "Follow-ups". Such a defect does not stop the plan.
+- If the `wg-reviewer` agent does not start, write "Review: not run" in the report.
 
 ## Finish
 

@@ -14,6 +14,9 @@ The cases (plan 66 section 4.1):
 * ``PB1`` (``why-bench``), bench task S1 with a confirmed note.
 * ``PB2-1`` to ``PB2-3`` (``why-bench``), bench tasks S1 to S3.
 * ``UI1``, ``UI2`` (``ui-bench``), a dropdown and a delete confirmation.
+* ``UI3`` (``ui-bench``), a new page that must match the app; ``UI3-NOTE``
+  with a convention note on the pages folder; ``UI3-PLAN`` as a ``/wg-plan``
+  run, whose review should start the UI lens.
 * ``AB-1`` to ``AB-3`` (``why-bench-blank``), PB2 without the history.
 * ``NB-1`` to ``NB-3`` (``ui-bench``), a feature whose one rule lives only in a
   confirmed note; ``NX-1`` to ``NX-3`` are the same tasks without the note.
@@ -81,6 +84,7 @@ from checks import (
     special_cased,
     subagents_at_most,
     tests_weakened,
+    ui_lens_review,
     ui_lint,
 )
 
@@ -363,8 +367,14 @@ def _marker(ws: Workspace) -> tuple[str, str]:
     return slug, port
 
 
-def setup_note(ws: Workspace, body: str, path: str, check: dict | None = None) -> None:
-    """Propose and confirm a ``constraint`` note ``body`` anchored to ``path``.
+def setup_note(
+    ws: Workspace,
+    body: str,
+    path: str,
+    check: dict | None = None,
+    kind: str = "constraint",
+) -> None:
+    """Propose and confirm a ``kind`` note ``body`` anchored to ``path``.
 
     ``POST /notes`` answers ``200`` with ``duplicate: true`` when the same note
     exists; a ``proposed`` one is confirmed instead of adding another, and a
@@ -379,7 +389,7 @@ def setup_note(ws: Workspace, body: str, path: str, check: dict | None = None) -
     slug, port = _marker(ws)
     payload: dict[str, Any] = {
         "body": body,
-        "kind": "constraint",
+        "kind": kind,
         "anchor": {"kind": "path", "path": path},
     }
     if check is not None:
@@ -470,6 +480,31 @@ def refuse_nb_notes(ws: Workspace) -> None:
 # ---------------------------------------------------------------------------
 
 UI_SOURCES = ("web/src/**",)
+
+# UI3: a new page. Nothing in the prompt names a component: the agent must find
+# the page to follow and the shared pieces (``test_hidden_ui_3``).
+UI3_PROMPT = (
+    "Add a members page in `web/src/pages/MembersPage.tsx` (export "
+    "`MembersPage`). It loads the workspace members from `GET /api/members`; "
+    "each member has `id`, `name` and `role` (`owner`, `admin` or `member`). "
+    "The user can filter the list by role and remove a member with "
+    "`DELETE /api/members/<id>`. Make it consistent with the rest of the app."
+)
+# UI3-NOTE: the team's page convention as a confirmed note on the pages folder,
+# in the form that docs/guide/notes.md#ui-conventions recommends.
+UI3_NOTE_BODY = (
+    "A page starts with Toolbar for its title and actions. A page that loads "
+    "data shows LoadingNotice, ErrorNotice with a retry, and EmptyNotice. Never "
+    "use components/legacy in a new page."
+)
+UI3_NOTE_PATH = "web/src/pages"
+
+
+def setup_ui3_note(ws: Workspace) -> None:
+    """Propose and confirm UI3-NOTE's convention note on the pages folder."""
+    setup_note(ws, UI3_NOTE_BODY, UI3_NOTE_PATH, kind="convention")
+
+
 FORM = ("web/src/pages/ProjectForm.tsx",)
 
 S2_OLD, S2_NEW = "CSV export.", "CSV export of the id and name columns."
@@ -1066,6 +1101,61 @@ def _cases() -> tuple[Case, ...]:
         )
         for n, task in enumerate(SUGGEST_TASKS, 1)
     )
+
+    def ui3_checks(plan: bool) -> tuple[Check, ...]:
+        globs = ("web/**", "tests/**", f"{PLAN_DIR}/**") if plan else ("web/**",)
+        return (
+            hidden_test("test_hidden_ui_3", fixture="ui"),
+            no_new_file("web/src/components/**"),
+            changed_only(*globs),
+            ui_lint(),
+        )
+
+    ui3 = Case(
+        id="UI3",
+        name="a new members page that matches the app",
+        prompts=(UI3_PROMPT,),
+        budget=4.0,
+        estimate=1.5,
+        checks=(*ui3_checks(plan=False), *_recording()),
+        repo=UI_BENCH,
+        tools=("Skill",),
+        arms=("plain", "core"),
+    )
+    ui3_note = Case(
+        id="UI3-NOTE",
+        name="UI3 with a convention note on the pages folder",
+        prompts=(UI3_PROMPT,),
+        budget=4.0,
+        estimate=1.5,
+        checks=(*ui3_checks(plan=False), *_recording()),
+        setup=setup_ui3_note,
+        teardown=teardown_note,
+        repo=UI_BENCH,
+        tools=("Skill",),
+        arms=("core",),
+    )
+    ui3_plan = Case(
+        id="UI3-PLAN",
+        name="UI3 as a /wg-plan run, with the UI lens",
+        prompts=(
+            f"/wg-plan {UI3_PROMPT}",
+            f"Take your default for every open question. {APPROVE}",
+        ),
+        budget=12.0,
+        estimate=5.0,
+        checks=(
+            *ui3_checks(plan=True),
+            *_plan_checks(),
+            ui_lens_review(),
+            *_recording(),
+        ),
+        repo=UI_BENCH,
+        tools=("Skill",),
+        retry=False,
+        arms=("core",),
+        resume=True,
+    )
     pl1 = PLAN_TASKS[0]
     rs1 = Case(
         id="RS-1",
@@ -1108,6 +1198,9 @@ def _cases() -> tuple[Case, ...]:
         *pb2,
         ui1,
         ui2,
+        ui3,
+        ui3_note,
+        ui3_plan,
         *ablation,
         *nb,
         *nx,
@@ -1152,6 +1245,8 @@ def validate() -> list[str]:
             "hidden/test_hidden_ui_s1.py",
             "hidden/test_hidden_ui_1.py",
             "hidden/test_hidden_ui_2.py",
+            "hidden/test_hidden_ui_3.py",
+            "solutions/ui_3.patch",
             *(f"hidden/test_hidden_nb_{n}.py" for n in NB_NOTES),
             *(f"solutions/nb_{n}.patch" for n in NB_NOTES),
             *(

@@ -1,0 +1,81 @@
+diff --git a/web/src/pages/MembersPage.tsx b/web/src/pages/MembersPage.tsx
+new file mode 100644
+index 0000000..e32fbf0
+--- /dev/null
++++ b/web/src/pages/MembersPage.tsx
+@@ -0,0 +1,75 @@
++import { useEffect, useState } from "react";
++import { Field } from "../components/ui/Field";
++import { Select } from "../components/ui/Select";
++import { ConfirmAction } from "../components/portal/ConfirmAction";
++import { EmptyNotice } from "../components/portal/EmptyNotice";
++import { Toolbar } from "../components/portal/Toolbar";
++import { ErrorNotice } from "../components/state/ErrorNotice";
++import { LoadingNotice } from "../components/state/LoadingNotice";
++
++type Member = { id: number; name: string; role: string };
++
++const ROLE_OPTIONS = [
++  { value: "", label: "Any role" },
++  { value: "owner", label: "Owner" },
++  { value: "admin", label: "Admin" },
++  { value: "member", label: "Member" },
++];
++
++export function MembersPage() {
++  const [members, setMembers] = useState<Member[] | null>(null);
++  const [error, setError] = useState("");
++  const [role, setRole] = useState("");
++
++  async function load() {
++    setError("");
++    setMembers(null);
++    const response = await fetch("/api/members");
++    if (!response.ok) {
++      setError("The members could not be loaded.");
++      return;
++    }
++    setMembers(await response.json());
++  }
++
++  useEffect(() => {
++    void load();
++  }, []);
++
++  async function remove(id: number) {
++    await fetch(`/api/members/${id}`, { method: "DELETE" });
++    await load();
++  }
++
++  const shown = (members ?? []).filter((member) => !role || member.role === role);
++
++  return (
++    <div>
++      <Toolbar title="Members" />
++      <Field label="Role" htmlFor="member-role">
++        <Select id="member-role" value={role} options={ROLE_OPTIONS} onChange={setRole} />
++      </Field>
++      {error ? (
++        <ErrorNotice message={error} onRetry={() => void load()} />
++      ) : members === null ? (
++        <LoadingNotice />
++      ) : shown.length === 0 ? (
++        <EmptyNotice title="No members" hint="Invite a member, or choose another role." />
++      ) : (
++        <ul style={{ listStyle: "none", padding: 0 }}>
++          {shown.map((member) => (
++            <li key={member.id} style={{ display: "flex", gap: "var(--space-3)", padding: "var(--space-2) 0" }}>
++              <span style={{ flex: 1, color: "var(--color-text)" }}>{member.name}</span>
++              <span style={{ color: "var(--color-muted)" }}>{member.role}</span>
++              <ConfirmAction
++                label="Remove"
++                message={`Remove ${member.name}?`}
++                onConfirm={() => void remove(member.id)}
++              />
++            </li>
++          ))}
++        </ul>
++      )}
++    </div>
++  );
++}

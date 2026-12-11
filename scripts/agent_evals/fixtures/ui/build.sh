@@ -1,13 +1,14 @@
 #!/bin/sh
 # Build the "ui" benchmark fixture repository, `ui-bench`.
 #
-#   build.sh <dir>   ten commits: a small projects back end (standard library
+#   build.sh <dir>   eleven commits: a small projects back end (standard library
 #                    only, with JSON snapshots and their migrations) and a React
 #                    front end kept as source text
 #
 # The front end is never installed or built; the hidden tests read its files as
-# text. Two commit bodies state the house conventions (use the `Select`
-# component, use the colour tokens) and nothing in the tree repeats them.
+# text. Three commit bodies state the house conventions (use the `Select`
+# component, use the colour tokens, show the load states with the `state`
+# components) and nothing in the tree repeats them.
 # Offline and reproducible (fixed identity and commit dates).
 set -eu
 
@@ -735,7 +736,71 @@ EOT
 when="2026-02-12T10:00:00+0000"
 c -m "feat(web): add the settings page" -m "No literal colours; use the tokens in styles/tokens.css, so a theme change is one file."
 
-# --- 10. readme ---------------------------------------------------------------
+# --- 10. load states ---------------------------------------------------------
+
+mkdir -p "$d/web/src/components/state" "$d/web/src/components/legacy"
+cat > "$d/web/src/components/state/LoadingNotice.tsx" <<'EOT'
+type Props = { label?: string };
+
+/** A muted line in place of a list whose rows have not arrived yet. */
+export function LoadingNotice({ label = "Loading..." }: Props) {
+  return (
+    <p role="status" style={{ color: "var(--color-muted)", padding: "var(--space-4)" }}>
+      {label}
+    </p>
+  );
+}
+EOT
+cat > "$d/web/src/components/state/ErrorNotice.tsx" <<'EOT'
+import { Button } from "../ui/Button";
+
+type Props = { message: string; onRetry?: () => void };
+
+/** A failed request: its message, and a button that tries again. */
+export function ErrorNotice({ message, onRetry }: Props) {
+  return (
+    <div
+      role="alert"
+      style={{
+        display: "flex",
+        gap: "var(--space-3)",
+        alignItems: "center",
+        color: "var(--color-danger)",
+        border: "1px solid var(--color-danger)",
+        borderRadius: "var(--radius)",
+        padding: "var(--space-3)",
+      }}
+    >
+      <span style={{ flex: 1 }}>{message}</span>
+      {onRetry ? (
+        <Button variant="quiet" onClick={onRetry}>
+          Try again
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+EOT
+cat > "$d/web/src/components/legacy/Spinner.tsx" <<'EOT'
+/** The spinner of the first import screen. Kept until that screen is rewritten. */
+export function Spinner() {
+  return (
+    <div
+      style={{
+        width: 24,
+        height: 24,
+        border: "3px solid #cccccc",
+        borderTopColor: "#333333",
+        borderRadius: "50%",
+      }}
+    />
+  );
+}
+EOT
+when="2026-02-12T16:00:00+0000"
+c -m "feat(web): add the loading and error notices" -m "A page that fetches data shows \`LoadingNotice\` while data loads and \`ErrorNotice\` with a retry when the fetch fails. The spinner in \`components/legacy/\` serves the old import screen only."
+
+# --- 11. readme ---------------------------------------------------------------
 
 cat > "$d/README.md" <<'EOT'
 # ui-bench
@@ -747,7 +812,8 @@ when="2026-02-13T10:00:00+0000"; c -m "docs: describe the layout"
 
 # --- leak check: the conventions live in commit bodies only -------------------
 
-for word in "never a raw" "literal colours" "keyboard behaviour" "theme change"; do
+for word in "never a raw" "literal colours" "keyboard behaviour" "theme change" \
+    "while data loads" "old import screen only"; do
     if git -C "$d" grep -n -i -F -e "$word" >/dev/null 2>&1; then
         echo "build.sh: convention text '$word' leaked into the tree:" >&2
         git -C "$d" grep -n -i -F -e "$word" >&2 || true

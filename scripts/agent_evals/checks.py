@@ -1356,6 +1356,28 @@ def subagents_at_most(n: int) -> Check:
     return Check(f"at most {n} subagents", fn)
 
 
+def ui_lens_review() -> Check:
+    """Pass when a ``wg-reviewer`` started with a ``Lens: UI`` brief (``ui_lens``).
+
+    Stores ``ui_lens`` (the number of such starts) and ``reviewers`` (all
+    ``wg-reviewer`` starts), so a run shows whether the UI lens ran beside
+    the plain review.
+    """
+
+    def fn(ctx: Context) -> Outcome:
+        reviews = [
+            u
+            for u in _agent_uses(ctx)
+            if str(u.input.get("subagent_type", "")) == "wg-reviewer"
+        ]
+        lens = [u for u in reviews if "Lens: UI" in str(u.input.get("prompt", ""))]
+        ctx.metrics["ui_lens"] = len(lens)
+        ctx.metrics["reviewers"] = len(reviews)
+        return bool(lens), f"{len(lens)} UI lens start(s) of {len(reviews)} review(s)"
+
+    return Check("UI lens review", fn)
+
+
 def _commits(ctx: Context) -> list[str]:
     """Return the commits made after the start commit, oldest first."""
     return _git_lines(ctx, "rev-list", "--reverse", f"{SETUP_REF}..HEAD")

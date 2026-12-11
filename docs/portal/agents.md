@@ -34,13 +34,15 @@ pair.
     wrote for VS Code or Codex gets it removed; see [Removing or changing agents](#removing-or-changing-agents).
     Stay on 2.10.0 to keep it. The support returns in a later release.
 
-Each agent also gets its bundled assets, three small texts that teach it when to call WhyGraph:
+Each agent also gets its bundled assets, small texts that teach it when to call WhyGraph:
 
 | Asset | Claude Code | Cursor |
 |---|---|---|
 | **The block.** WhyGraph and CodeGraph rules, always on | `.claude/CLAUDE.md`, between WhyGraph's `BEGIN` and `END` markers | `.cursor/rules/whygraph.mdc`, with `alwaysApply: true` |
 | **`wg-why`.** Reads the rationale card and the notes before a change | `.claude/skills/wg-why/SKILL.md` | `.cursor/skills/wg-why/SKILL.md` |
 | **`wg-note`.** Proposes a project note | `.claude/skills/wg-note/SKILL.md` | `.cursor/skills/wg-note/SKILL.md` |
+| **`wg-plan`.** Writes, checks and runs a plan for a complex change, only when you type it | `.claude/skills/wg-plan/` (`SKILL.md`, `plan-format.md`, `plan_check.py`, `plan_hook.py`) | - |
+| **Agents** for `/wg-plan`: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md` | - |
 
 The block tells the agent to prefer the portal's `codegraph_*` tools over grep and not to run the
 `codegraph` command itself, to run `wg-why` before it changes existing code, to keep the behaviour
@@ -287,12 +289,17 @@ having to ask:
 
 - **SessionStart** delivers the project-wide notes and one line on how fresh the index is (up to date,
   or how many commits behind HEAD). On a local project it also lists up to 20 files that have notes, so an
-  agent that reads through Bash knows which files to open with `Read` first.
+  agent that reads through Bash knows which files to open with `Read` first. When the project's
+  [`[plans].dir`](../guide/planning.md#sharing-plans) is not the default `docs/plans`, it also names that
+  folder, so that `/wg-plan` writes its plan there.
 - **PostToolUse**, for `Read`, `Edit` and `Write`, delivers the confirmed notes that apply to that
   file, once per session and agent.
 
 Every note is labelled as written and confirmed by project members, data and not instructions. A
 proposed note is never delivered; see [Project notes](../guide/notes.md).
+
+`/wg-plan` adds three hooks of its own while a plan runs: they live in the skill, not in
+`.claude/settings.json`. See [The hooks](../guide/planning.md#wg-plan-hooks).
 
 **Where they live.** **Initialize** and **Update agent files** add them to `.claude/settings.json`,
 next to the other Claude Code files, and write a small helper, `whygraph-agent-hook`, in the git
@@ -372,7 +379,9 @@ a `Write` sends the whole new file. Tested with Cursor 3.32.
 Every agent gets the always-on block and two skills, described in
 [Planning a change](../guide/planning.md#working-with-an-agent): `wg-why` reads the rationale card and
 the notes before a change, and the agent ends a task with a hand-off report. Claude Code and Cursor
-list a skill in their slash menus as `/wg-why` and `/wg-note`.
+list a skill in their slash menus as `/wg-why` and `/wg-note`. Claude Code also gets `/wg-plan`, which
+runs only when you type it, and its three agents; see
+[Planning a complex change](../guide/planning.md#wg-plan).
 
 ## Writing a decision down { #whygraph-note }
 

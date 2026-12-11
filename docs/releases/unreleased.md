@@ -1,12 +1,28 @@
 # Unreleased
 
-The UI inventory is removed, to keep the agent harness simple, and the hook helpers close a letter-case gap.
+Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
 
 ## Changes
 
+- **`/wg-plan` for a complex change (Claude Code).** Type `/wg-plan` with a task, and the agent writes
+  a plan file of at most 8 steps, checks it with a small script, and waits for your approval before it
+  changes code. Step 1 is the failing tests; each step has a `Verify` command; with your consent each
+  step is one commit. Small agents do the reading (`wg-scout`, Haiku), the tests and the mechanical
+  steps (`wg-worker`, Sonnet, two at a time in git worktrees) and the review (`wg-reviewer`). Three
+  hooks, active only during a plan run, refuse a change before the approval and an early end of a
+  turn. Every part can be turned off; see
+  [Planning a complex change](../guide/planning.md#wg-plan). Run **Update agent files** once in each
+  project.
+- **Defect lines and a plan suggestion in the block (Claude Code).** Before the agent corrects a
+  defect it writes the behaviour now, the correct behaviour, what must not change and the failing test,
+  and writes that test first. For a change that needs a disputed decision, 6 or more files, a sensitive
+  area, a break of a public API or more than one session, it suggests `/wg-plan` once and waits for your answer.
+- **The plans folder at session start.** When `[plans].dir` is not `docs/plans`, the session-start hook
+  names it, so that `/wg-plan` writes there.
+- **`.claude/worktrees/` in `.gitignore`.** Initialize and **Update agent files** add it.
 - **Better `wg-why` and `wg-note` skills.** `wg-why` now sends the card calls for all targets in one
   message, so they run in parallel, and in Claude Code it can search for a shared UI component without
   a permission prompt. It no longer runs for a spelling error, a comment, a format change or a new

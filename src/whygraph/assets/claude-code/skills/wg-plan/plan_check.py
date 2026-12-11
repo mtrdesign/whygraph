@@ -32,6 +32,9 @@ MAX_STEPS = 8
 MAX_ATTEMPTS = 2
 """Failed attempts after which a step stops the run."""
 
+MAX_WAVE = 2
+"""The most worker steps that run at the same time (plan 68 section 5.6)."""
+
 STATUSES = ("PROPOSAL", "APPROVED", "DONE", "STOPPED")
 VERDICTS = ("BUILD", "SIMPLIFY", "DROP")
 REQUIRED_HEADER = ("Status", "Verdict", "Objective", "Non-goals")
@@ -245,6 +248,9 @@ def check(plan: Plan) -> list[str]:
     commits = plan.header.get("Commits", "").lower()
     if commits and commits not in ("yes", "no"):
         errors.append("`Commits` is not yes or no")
+    waves = plan.header.get("Waves", "").lower()
+    if waves and waves not in ("yes", "no"):
+        errors.append("`Waves` is not yes or no")
     titles = {title.lower() for title in plan.sections}
     for name in REQUIRED_SECTIONS:
         if name.lower() not in titles:
@@ -339,6 +345,9 @@ def state(plan: Plan) -> list[str]:
             out.append("Next: ask the user to approve the plan")
         elif ready:
             out.append(f"Next: step {', '.join(map(str, ready))}")
+            wave = wave_steps(plan)
+            if wave:
+                out.append(f"Wave: step {', '.join(map(str, wave))}")
         elif plan.steps:
             out.append("Next: Finish")
     return out + stops
@@ -363,6 +372,55 @@ def next_steps(plan: Plan) -> list[int]:
         if not plan.is_done(step.k)
         and all(plan.is_done(dep) for dep in step.depends_on())
     ]
+
+
+def _paths(step: Step) -> set[str]:
+    """The paths of a step's ``Files`` field, without line numbers."""
+    out = set()
+    for piece in step.fields.get("Files", "").split(","):
+        path = piece.strip().strip("`").split(":")[0].strip()
+        if path and path != "(read only)":
+            out.add(path)
+    return out
+
+
+def wave_steps(plan: Plan) -> list[int]:
+    """Return the worker steps that can run at the same time, or an empty list.
+
+    A wave needs ``Commits: yes`` and no ``Waves: no``. Its steps are ready, run
+    on a ``sonnet`` worker, are not UI steps and share no path. At most
+    :data:`MAX_WAVE` steps; fewer than two is no wave.
+
+    Parameters
+    ----------
+    plan : Plan
+        A plan from :func:`read_plan`.
+
+    Returns
+    -------
+    list of int
+        Step numbers in file order.
+    """
+    if plan.header.get("Commits", "").lower() != "yes":
+        return []
+    if plan.header.get("Waves", "yes").lower() == "no":
+        return []
+    by_k = {step.k: step for step in plan.steps}
+    wave: list[int] = []
+    used: set[str] = set()
+    for k in next_steps(plan):
+        step = by_k[k]
+        model = step.fields.get("Model", "").lower()
+        if not model.startswith("sonnet") or "(ui)" in model:
+            continue
+        paths = _paths(step)
+        if not paths or paths & used:
+            continue
+        wave.append(k)
+        used |= paths
+        if len(wave) == MAX_WAVE:
+            break
+    return wave if len(wave) > 1 else []
 
 
 def main(argv: list[str]) -> int:

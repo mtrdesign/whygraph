@@ -46,7 +46,7 @@ from .core.gitignore import ensure_gitignore_entries
 from .core.safe_paths import UnsafePathError, check_inside
 from .hooks import HooksResult
 
-GITIGNORE_ENTRIES = ("whygraph.toml", ".whygraph/", ".codegraph/")
+GITIGNORE_ENTRIES = ("whygraph.toml", ".whygraph/", ".codegraph/", ".claude/worktrees/")
 """Entries ``initialize_project`` keeps in the project's ``.gitignore``."""
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")

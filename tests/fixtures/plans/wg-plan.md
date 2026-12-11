@@ -3,6 +3,7 @@
 **Status:** APPROVED
 **Approved:** 2026-12-11
 **Commits:** yes
+**Waves:** yes
 **Base:** 8d4799b
 **Red:** 3f1c2aa
 **Verdict:** BUILD - no existing filter covers the scans list.

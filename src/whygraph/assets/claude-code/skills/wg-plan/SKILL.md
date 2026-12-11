@@ -88,13 +88,14 @@ For step 1 with `sonnet (test)`:
 15. Find each path and each symbol of the plan with CodeGraph.
 16. Move each claim that is not correct to "Open questions".
 17. Write the `Verdict` line: BUILD, SIMPLIFY or DROP, with one reason.
-18. Check the plan with the command of "Check the plan".
-19. Show the path of the plan, the verdict and the open questions.
-20. Ask the user to answer the questions and to approve the plan.
-21. Ask the user to allow one commit for each step. Then stop.
-22. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
-23. Write the answer about commits in the `Commits` line: yes or no.
-24. Write the current commit in the `Base` line.
+18. Write `Waves: yes` in the header. The user can change it to no.
+19. Check the plan with the command of "Check the plan".
+20. Show the path of the plan, the verdict and the open questions.
+21. Ask the user to answer the questions and to approve the plan.
+22. Ask the user to allow one commit for each step. Then stop.
+23. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
+24. Write the answer about commits in the `Commits` line: yes or no.
+25. Write the current commit in the `Base` line.
 
 Do not change code before the user approves the plan. These answers apply:
 
@@ -122,6 +123,20 @@ Do not change code before the user approves the plan. These answers apply:
 14. If a step shows that the plan is wrong, stop the run and tell the user.
 15. Do not change a `Files`, `Change`, `Verify` or `Check` line without the approval of the user.
 16. If the user corrects the plan with a rule, offer the `wg-note` skill.
+
+## Steps at the same time
+
+- Steps can run at the same time when no step needs another and no two steps share a file.
+- The command of "Check the plan" names these steps in a `Wave:` line.
+- Do a UI step, a migration or a shared configuration file alone, not in a group.
+- Start 2 `wg-worker` agents at most at the same time. Start each agent with `isolation: worktree`.
+- If `Commits` or `Waves` is no, do the steps in sequence.
+- Put the current commit into each brief as the start commit.
+- Ask each agent to commit in its work tree and to report its branch name.
+- Merge one branch at a time, the smaller branch first. Run the `Verify` command after each merge.
+- After a clean merge, remove the work tree and delete its branch.
+- After a merge conflict, run `git merge --abort`. Write the branch name in the log.
+- Then do that step and the other steps yourself, in sequence.
 
 ## Review
 

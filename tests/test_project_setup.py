@@ -697,7 +697,12 @@ def test_initialize_writes_gitignore_hooks_entry_and_assets(repo: Path) -> None:
         repo, agents=["claude"], hooks=True, mcp=HttpMcp(slug="demo"), marker=None
     )
 
-    assert result.gitignore_added == ("whygraph.toml", ".whygraph/", ".codegraph/")
+    assert result.gitignore_added == (
+        "whygraph.toml",
+        ".whygraph/",
+        ".codegraph/",
+        ".claude/worktrees/",
+    )
     gitignore = (repo / ".gitignore").read_text().splitlines()
     for entry in project_setup.GITIGNORE_ENTRIES:
         assert entry in gitignore

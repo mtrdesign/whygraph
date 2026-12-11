@@ -304,3 +304,54 @@ def test_red_must_name_a_commit() -> None:
     assert "`Red` is not a commit or none" in _errors(
         _plan(header=_HEADER + "**Red:** later\n")
     )
+
+
+# --- steps at the same time (plan 68 phase 5) ---------------------------------------------
+
+
+def _wave_plan(
+    header_extra: str = "",
+    files: tuple[str, str] = ("src/b.py", "src/c.py"),
+    model: str = "sonnet (mechanical)",
+) -> str:
+    steps = (
+        "1. **Tests**\n   - **Files:** tests/test_a.py\n   - **Change:** C.\n   - **Model:** lead (test)\n"
+        "   - **Verify:** `t`\n\n"
+        f"2. **B**\n   - **Files:** {files[0]}\n   - **Change:** C.\n   - **Depends on:** 1\n"
+        f"   - **Model:** {model}\n   - **Verify:** `t`\n\n"
+        f"3. **C**\n   - **Files:** {files[1]}\n   - **Change:** C.\n   - **Depends on:** 1\n"
+        "   - **Model:** sonnet (mechanical)\n   - **Verify:** `t`\n\n"
+    )
+    return _plan(
+        header=_HEADER + "**Red:** 3f1c2aa\n" + header_extra,
+        steps=steps,
+        log="- [x] Step 1: tests fail (ran on: lead)\n",
+    )
+
+
+def test_two_ready_worker_steps_with_their_own_files_make_a_wave() -> None:
+    text = _wave_plan()
+    assert _errors(text) == []
+    assert _state(text)[-2:] == ["Next: step 2, 3", "Wave: step 2, 3"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _wave_plan("**Waves:** no\n"),
+        _wave_plan(files=("src/b.py:10", "src/b.py")),
+        _wave_plan(model="sonnet (ui)"),
+        _wave_plan(model="lead (implement)"),
+    ],
+)
+def test_no_wave(text: str) -> None:
+    assert not any(line.startswith("Wave:") for line in _state(text))
+
+
+def test_no_wave_without_commits() -> None:
+    text = _wave_plan().replace("**Commits:** yes", "**Commits:** no")
+    assert not any(line.startswith("Wave:") for line in _state(text))
+
+
+def test_waves_must_be_yes_or_no() -> None:
+    assert "`Waves` is not yes or no" in _errors(_wave_plan("**Waves:** maybe\n"))

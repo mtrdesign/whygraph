@@ -13,6 +13,7 @@ Keep the section names and the field names of the template. Other tools read the
 - `Base`: the commit before the first step.
 - `Red`: the commit of step 1. Write this line after step 1.
 - Write `Red: none` when the plan has no test step.
+- `Waves`: yes or no. With no, the steps run in sequence.
 - `Part`: for work in parts, the number of this part and the file name of the part before.
 - Use one name for one thing in all of the plan.
 - Write each name in "Terms" as a name in backticks, the word "means" and the meaning.
@@ -45,6 +46,7 @@ Keep the section names and the field names of the template. Other tools read the
 **Status:** APPROVED
 **Approved:** 2026-12-11
 **Commits:** yes
+**Waves:** yes
 **Base:** 8d4799b
 **Red:** 3f1c2aa
 **Verdict:** BUILD - no existing filter covers the scans list.

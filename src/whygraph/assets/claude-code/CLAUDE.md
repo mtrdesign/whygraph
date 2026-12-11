@@ -35,16 +35,28 @@ Before you correct a defect, write these lines in the chat:
 
 Write that test before the correction when the project has tests.
 
-Before the first change, tell the user to type `/wg-plan` with the task when one of these is true:
+Before the first change, offer the user two paths when one of these is true:
 - The change needs a design decision that a person can dispute.
 - The change is to 6 or more files.
 - The change is to permissions, payments, data deletion or a migration that the task names.
 - The change removes or renames a part of a public API.
 - The work needs more than one session.
 
+The two paths:
+- A plan: the user types `/wg-plan` with the task.
+- Questions: the user answers each disputed decision. Then you do the task without a plan.
+- Recommend the plan for permissions, payments, data deletion, a migration, a public API or several sessions.
+- Recommend the questions for the other conditions.
+- Use the `AskUserQuestion` tool when you can. Ask about 3 decisions at most.
+- Give each decision 2 to 4 options. Put your default first.
+- Add the question "Which path?" with the header "Path" and the options "Go ahead without a plan" and "I type /wg-plan".
+- Without the tool, write the questions and the two paths in the chat.
+- After the answers, add a `Decisions:` line with each answer to the report.
+
 Then wait for the answer. Do not change a file before the answer.
-Do not suggest a plan for a defect with a known cause, or during a `/wg-plan` run.
-If the user declines, continue without a plan. Suggest a plan one time for each task.
+Do not offer the paths for a defect with a known cause, or during a `/wg-plan` run.
+If the user declines both paths, use your defaults. Name each default under `Follow-ups`.
+Offer the paths one time for each task.
 
 When a task changed files, end with this report:
 

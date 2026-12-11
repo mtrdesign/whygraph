@@ -19,10 +19,12 @@ Claude Code gets `/wg-plan` for complex changes, the UI inventory is removed, an
   turned off; see
   [Planning a complex change](../guide/planning.md#wg-plan). Run **Update agent files** once in each
   project.
-- **Defect lines and a plan suggestion in the block (Claude Code).** Before the agent corrects a
+- **Defect lines and two paths for a large change in the block (Claude Code).** Before the agent corrects a
   defect it writes the behaviour now, the correct behaviour, what must not change and the failing test,
   and writes that test first. For a change that needs a disputed decision, 6 or more files, a sensitive
-  area, a break of a public API or more than one session, it suggests `/wg-plan` once and waits for your answer.
+  area, a break of a public API or more than one session, it offers `/wg-plan` or a few questions about
+  the disputed decisions, once, and waits for your answer. With the questions it does the task without
+  a plan, at about a third of the cost of a plan run in our evals.
 - **UI steps for a new UI file.** `wg-why` now also runs before the agent writes a new UI file, which
   has no card. It tells the agent to obey your convention notes, read one existing page of the same
   kind and match its header, layout, states and controls, reuse shared components and tokens, and

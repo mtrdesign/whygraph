@@ -40,11 +40,14 @@ The block tells the agent to:
 - before it corrects a defect, write four lines in the chat: the behaviour now, the correct
   behaviour, the behaviour that must not change, and the test that fails now; then write that test
   first when the project has tests (Claude Code);
-- tell you to type `/wg-plan` before the first change when the change needs a design decision that a
+- offer you two paths before the first change when the change needs a design decision that a
   person can dispute, touches 6 or more files, touches permissions, payments, data deletion or a
   migration that the task names, removes or renames a part of a public API, or needs more than one
-  session (Claude Code). It then waits for your
-  answer, and it suggests a plan once for each task;
+  session (Claude Code): a plan, which you start by typing `/wg-plan`, or a few questions about the
+  disputed decisions, after which it does the task without a plan and lists your answers in a
+  `Decisions:` line of its report. It recommends the plan for the sensitive areas, a public API and
+  work over several sessions, and the questions for the rest. It asks in the question dialog when it
+  can, waits for your answer, and offers the paths once for each task;
 - end a task that changed files with the [hand-off report](#the-hand-off-report), and not say that the
   work is complete before it runs a command after its last change;
 - stop after two failed attempts at the same problem, and make a new plan or ask you.

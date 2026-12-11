@@ -76,11 +76,20 @@ behaviour, the behaviour that must not change, and the test that fails now. It t
 first. A defect gets these four lines and not a plan, because a plan adds cost and no measured gain
 on a bug fix.
 
-Before the first change of a large or risky task, the agent tells you to type `/wg-plan`. It does
-this when the change needs a decision that a person can dispute, touches 6 or more files, touches
-permissions, payments, data deletion or a named migration, removes or renames part of a public API,
-or needs more than one session. Then it waits for your answer. It suggests a plan once for each task,
-and **it cannot start the plan itself**: only you can.
+Before the first change of a large or risky task, the agent offers you two paths. It does this when
+the change needs a decision that a person can dispute, touches 6 or more files, touches permissions,
+payments, data deletion or a named migration, removes or renames part of a public API, or needs more
+than one session. The first path is a plan: you type `/wg-plan`. The second is a few questions about
+the disputed decisions, after which the agent does the task without a plan. It recommends the plan
+for the sensitive areas, a public API and work over several sessions, and the questions for the
+rest. Then it waits for your answer. It offers the paths once for each task, and **it cannot start
+the plan itself**: only you can.
+
+The second path exists because of a measurement. Given the disputed decision up front, an agent
+without a plan passed the same hidden tests as a `/wg-plan` run at about a sixth of the cost and time
+(see [What we measured](#what-we-measured)). What a plan measurably added on those tasks was the
+question. The plan's other parts, the test lock, the review and the record, matter most where a
+mistake is expensive, so the agent recommends the plan there.
 
 ### In a /wg-plan run (tier 2) { #tier-2 }
 
@@ -353,18 +362,18 @@ Claude Code ran on Opus.
 
 | Check | Result |
 |---|---|
-| Simple tasks (7 cases, 5 runs each) | Hidden tests passed in every run of every case that has them, the same as the previous version. Cost rose by 4.9% over the previous version, from the longer block. Against no harness at all, the same tasks cost 1.5 to 2.3 times as much with the same results; the cases with a buried reason (below) test whether the cards pay for that |
-| When to suggest `/wg-plan` (10 cases, 3 runs each) | 30 of 30 correct: a suggestion and no change before the answer when a condition was met, and no suggestion when none was met |
+| Simple tasks (7 cases, 5 runs each) | Hidden tests passed in every run of every case that has them, the same as the previous version. Cost rose by 4.9% over the previous version, from the longer block. Against no harness at all, the same tasks cost 1.5 to 2.3 times as much with the same results |
+| A reason buried under 150 later style commits, so that `git blame` names a style commit (DP-1 to DP-3, 3 runs each, with and without the harness) | 9 of 9 both ways. Without the harness the agent found each reason with `git log -L` on the line, at $0.12 and 18 s a run; with it, the card gave the reason and no history was read, at $0.17 and 23 s. On these tasks the cards replace a git search; they do not change the result |
+| A complex task with its disputed decision given up front (PL-1 and PL-6, 3 runs each) | 6 of 6 without the harness ($0.28, 44 s a run), 6 of 6 with it and the plan declined ($0.55, 85 s), against 6 of 6 for the `/wg-plan` runs above ($1.35 to $2.07, about 5 minutes). This is why the agent now also offers questions instead of a plan. The questions path itself, offered by the agent and answered in a second prompt, passed 6 of 6 at $0.59 and 99 s a run |
+| When to offer the two paths (10 cases, 3 runs each) | 30 of 30 correct: the offer and no change before the answer when a condition was met, and no offer when none was met. Measured again after the questions path was added |
 | Full `/wg-plan` runs (3 cases, 3 runs each) | Hidden tests 9 of 9, at $1.35 to $2.07 and 4 to 6 minutes a run |
 | Continuing a plan in a new session (3 runs) | 3 of 3, after fixes for a defect that this check found: the agent ran the tests before it asked you |
 | A new page that must match the app (UI3: plain, with a convention note, and as `/wg-plan`; 3 runs each) | Hidden checks passed in 9 of 9 runs before the UI steps and in 9 of 9 after: no duplicate component, raw element, literal colour or missing state. A plain run cost $0.23 to $0.28; a `/wg-plan` run $0.82 to $0.98 without a UI lens and $1.35 to $1.67 with a second UI reviewer. The task proved too easy to tell the versions apart |
 
 The full runs were small to medium tasks. A plan over several sessions has not yet been measured.
-Two eval sets are ready and not yet run. `PL-1-INFORMED` and `PL-6-INFORMED` give a plain prompt the
-same decision that the plan run gets from your answer, so they show what a plan adds beyond asking
-the question. `DP-1` to `DP-3` bury each reason under 150 later style commits, so that `git blame`
-names a style commit: they show whether the cards find what blame hides. Until those run, the
-measured value of the cards on simple tasks is not shown; the measured value of the notes is.
+The cards have not yet shown a better result than an agent's own git search on our fixtures, whose
+reasons sit in commit messages; a reason that lives only in a pull request or an issue is the next
+test. The notes have: 15 of 15 with the harness against 0 of 15 without it.
 
 ## An independent review { #independent-review }
 

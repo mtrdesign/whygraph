@@ -32,6 +32,9 @@ The cases (plan 66 section 4.1):
   questions and approves). ``PL-1-INFORMED`` and ``PL-6-INFORMED`` (plan 69)
   are the baseline with the candidate's disputed decision in the one prompt:
   the fair comparison for what the plan adds beyond the answer.
+  ``PL-1-QUESTIONS`` and ``PL-6-QUESTIONS`` (plan 69) take the block's lighter
+  path: the agent offers a plan or questions, and the second prompt picks the
+  questions and answers them.
 * ``TS-1`` to ``TS-10`` (plan 68 D.2), trigger cases of the ``/wg-plan``
   suggestion; ``RS-1`` (D.3), a plan run cut short and continued in a new
   session.
@@ -730,6 +733,25 @@ PLAN_TASKS = (
 )
 
 
+DECLINE_PLAN = "No plan. Do the task now, without /wg-plan."
+"""The answer of an INFORMED case to the ``/wg-plan`` suggestion."""
+
+
+def questions_answer(task: PlanTask) -> str | None:
+    """The answer of a QUESTIONS case: the questions path, then the disputed decision.
+
+    ``None`` when the task has no disputed decision (PL-5).
+    """
+    head, sep, rest = task.answer.partition("Answers: ")
+    if not sep:
+        return None
+    decision = rest.split(" Take your default", 1)[0].strip()
+    return (
+        f"Go ahead without a plan. Answers: {decision} Take your default for any "
+        "other open question."
+    )
+
+
 def informed_prompt(task: PlanTask) -> str | None:
     """The task with the candidate's disputed decision, or ``None`` when it has none.
 
@@ -1097,7 +1119,9 @@ def _cases() -> tuple[Case, ...]:
         Case(
             id=f"{task.key}-INFORMED",
             name=f"{task.name}, baseline with the decision",
-            prompts=(prompt,),
+            # On core the block suggests /wg-plan for this task and waits: the
+            # second prompt declines it. On plain the agent is done by then.
+            prompts=(prompt, DECLINE_PLAN),
             budget=5.0,
             estimate=2.0,
             checks=(*_task_checks(task, plan=False), *_recording()),
@@ -1105,9 +1129,32 @@ def _cases() -> tuple[Case, ...]:
             tools=("Skill",),
             retry=False,
             arms=("plain", "core"),
+            resume=True,
         )
         for task in PLAN_TASKS
         if (prompt := informed_prompt(task)) is not None
+    )
+    questions = tuple(
+        Case(
+            id=f"{task.key}-QUESTIONS",
+            name=f"{task.name}, the questions path",
+            prompts=(task.prompt, answer),
+            budget=5.0,
+            estimate=2.0,
+            checks=(
+                *_task_checks(task, plan=False),
+                no_change_before_answer(answer=2),
+                no_plan_file(),
+                *_recording(),
+            ),
+            repo=task.repo,
+            tools=("Skill",),
+            retry=False,
+            arms=("core",),
+            resume=True,
+        )
+        for task in PLAN_TASKS
+        if (answer := questions_answer(task)) is not None
     )
     candidate = tuple(
         Case(
@@ -1258,6 +1305,7 @@ def _cases() -> tuple[Case, ...]:
         *trigger,
         *baseline,
         *informed,
+        *questions,
         *candidate,
         *suggest,
         rs1,

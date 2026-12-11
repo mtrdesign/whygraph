@@ -6,6 +6,8 @@ WhyGraph for the part that only WhyGraph knows, why the code is the way it is. F
 Claude Code also gets [`/wg-plan`](#wg-plan): you type it, the agent writes a plan file, you approve it,
 and the agent does the steps. This page says what the agent does, and how a plan that your team commits
 becomes part of the project's history.
+[How the harness is designed](harness-design.md) explains why it has this shape, and lists the
+sources.
 
 !!! note "A pipeline that was removed"
     Versions before 2.11 installed a pipeline of slash commands that planned and implemented a task.

@@ -463,14 +463,43 @@ def test_wg_why_covers_a_new_ui_file() -> None:
         assert "use `wg-why` before you write a new UI file" in _read(rel)
 
 
-def test_wg_plan_starts_the_ui_lens_of_the_reviewer() -> None:
-    """A UI diff gets a second ``wg-reviewer`` whose brief starts with ``Lens: UI``."""
+def test_wg_plan_gives_the_ui_lens_to_the_one_reviewer() -> None:
+    """A UI diff adds ``Lens: UI`` to the brief of the one ``wg-reviewer``."""
     skill = _read("claude-code/skills/wg-plan/SKILL.md")
-    assert "start a second `wg-reviewer` agent for the UI lens" in skill
-    assert "The UI brief starts with `Lens: UI`." in skill
+    assert "Start one `wg-reviewer` agent after the last step." in skill
+    assert "add the line `Lens: UI` to the brief" in skill
+    assert "second `wg-reviewer`" not in skill
     reviewer = _read("claude-code/agents/wg-reviewer.md")
     assert "## UI lens" in reviewer
-    assert "only when the brief says `Lens: UI`" in reviewer
+    assert "Do these checks too when the brief has the line `Lens: UI`." in reviewer
+
+
+def test_wg_plan_gives_the_reviewer_the_diff_as_a_file() -> None:
+    """The lead writes the diff once; the reviewer reads it (side review)."""
+    skill = _read("claude-code/skills/wg-plan/SKILL.md")
+    assert "git diff <Base> > .whygraph/plan-runs/<plan name>.diff" in skill
+    assert "Do not put the diff text into the brief." in skill
+    assert "Do not start it again when it found no defect." in skill
+    reviewer = _read("claude-code/agents/wg-reviewer.md")
+    assert "Read the diff file first." in reviewer
+
+
+def test_wg_plan_has_no_steps_at_the_same_time() -> None:
+    """The parallel steps were removed after the side review."""
+    for rel in (
+        "claude-code/skills/wg-plan/SKILL.md",
+        "claude-code/skills/wg-plan/plan-format.md",
+        "claude-code/agents/wg-worker.md",
+    ):
+        text = _read(rel)
+        assert "Waves" not in text and "worktree" not in text, rel
+
+
+def test_the_example_plan_follows_the_model_table() -> None:
+    """Step 1 of the example goes to the test worker, as the table says."""
+    example = _read("claude-code/skills/wg-plan/plan-format.md")
+    assert "**Model:** sonnet (test)" in example
+    assert "lead (test)" not in example and "lead (mechanical)" not in example
 
 
 def test_lint_fails_on_semicolon() -> None:

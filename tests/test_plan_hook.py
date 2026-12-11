@@ -79,7 +79,7 @@ def write_plan(project: Path, text: str, name: str = "p.md") -> Path:
     return path
 
 
-def see(project: Path, path: Path, tool: str = "Read", **tool_input: str) -> str:
+def see(project: Path, path: Path, tool: str = "Write", **tool_input: str) -> str:
     return run(
         project,
         "seen",
@@ -202,6 +202,32 @@ def test_the_stop_gate_lets_a_proposal_or_a_stopped_run_end(
     assert run(project, "stop", {}) == ""
 
 
+def test_reading_an_open_plan_records_nothing(project: Path) -> None:
+    """D1 of the side review: an older open plan that the agent reads stays aside."""
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    old = write_plan(project, _plan(), "old.md")
+    see(project, old, "Read")
+    assert pointer(project)["plan"] == "docs/plans/p.md"
+    assert json.loads(try_edit(project, "src/a.py"))
+
+
+def test_the_stop_reason_allows_one_question(project: Path) -> None:
+    see(project, write_plan(project, _plan(log="- [x] Step 1: done (ran on: lead)\n")))
+    act(project)
+    reason = json.loads(run(project, "stop", {}))["reason"]
+    assert "end the turn with one question" in reason
+
+
+def test_a_resumed_run_is_gated_again(project: Path) -> None:
+    log = "- [x] Step 1: done (ran on: lead)\n- Stopped: ask\n"
+    path = write_plan(project, _plan(log=log))
+    see(project, path)
+    act(project)
+    assert run(project, "stop", {}) == ""
+    path.write_text(_plan(log=log + "- Resumed: 2026-12-11 go on\n"), encoding="utf-8")
+    assert json.loads(run(project, "stop", {}))["decision"] == "block"
+
+
 def test_a_new_plan_resets_the_block_count(project: Path) -> None:
     see(project, write_plan(project, _plan()))
     act(project)
@@ -265,7 +291,7 @@ def test_the_switch(project: Path, value: str, edit_on: bool, stop_on: bool) -> 
     run(
         project,
         "seen",
-        {"tool_name": "Read", "tool_input": {"file_path": str(path)}},
+        {"tool_name": "Write", "tool_input": {"file_path": str(path)}},
         env,
     )
     denied = run(
@@ -299,7 +325,7 @@ def test_a_bad_session_id_and_bad_input_are_ignored(project: Path) -> None:
         "seen",
         {
             "session_id": "../../x",
-            "tool_name": "Read",
+            "tool_name": "Write",
             "tool_input": {"file_path": str(path)},
         },
     )

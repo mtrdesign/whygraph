@@ -11,7 +11,7 @@ hooks:
         - type: command
           command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py" edit'
   PostToolUse:
-    - matcher: "Read|Edit|Write|Bash"
+    - matcher: "Edit|Write|Bash"
       hooks:
         - type: command
           command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/wg-plan/plan_hook.py" seen'
@@ -36,13 +36,16 @@ Read [plan-format.md](plan-format.md) before you write a plan.
 - A step has 2 attempts. An attempt ends when its `Verify` command runs.
 - After the second failed attempt, stop the run and ask the user.
 - When a limit stops the run, write `- Stopped:` and the reason in the log.
+- If the user then tells you to continue, write `- Resumed:` with the date and the reason in the log.
+- Change `Status` back to APPROVED. A step gets 2 new attempts after the `- Resumed:` line.
 - A step with its constraints in the plan needs no `wg-why` call.
 
 ## Hooks
 
 - If the user declines the plan, change `Status` to STOPPED. Write the reason in the log.
 - A hook can refuse a change before the approval. Then ask the user to approve the plan.
-- A hook can refuse the end of a turn. Then do the next step, or write why you stop.
+- A hook can refuse the end of a turn. Then do the next step, or ask the user one question.
+- To stop the run, write `- Stopped:` and the reason in the log.
 
 ## Check the plan
 
@@ -110,14 +113,13 @@ For step 1 with `sonnet (test)`:
 16. Find each path and each symbol of the plan with CodeGraph.
 17. Move each claim that is not correct to "Open questions".
 18. Write the `Verdict` line: BUILD, SIMPLIFY or DROP, with one reason.
-19. Write `Waves: yes` in the header. The user can change it to no.
-20. Check the plan with the command of "Check the plan".
-21. Show the path of the plan, the verdict and the open questions.
-22. Ask the user to answer the questions and to approve the plan.
-23. Ask the user to allow one commit for each step. Then stop.
-24. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
-25. Write the answer about commits in the `Commits` line: yes or no.
-26. Write the current commit in the `Base` line.
+19. Check the plan with the command of "Check the plan".
+20. Show the path of the plan, the verdict and the open questions.
+21. Ask the user to answer the questions and to approve the plan.
+22. Ask the user to allow one commit for each step. Then stop.
+23. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
+24. Write the answer about commits in the `Commits` line: yes or no.
+25. Write the current commit in the `Base` line.
 
 Do not change code before the user approves the plan. These answers apply:
 
@@ -146,37 +148,27 @@ Do not change code before the user approves the plan. These answers apply:
 15. Do not change a `Files`, `Change`, `Verify` or `Check` line without the approval of the user.
 16. If the user corrects the plan with a rule, offer the `wg-note` skill.
 
-## Steps at the same time
-
-- Steps can run at the same time when no step needs another and no two steps share a file.
-- The command of "Check the plan" names these steps in a `Wave:` line.
-- Do a UI step, a migration or a shared configuration file alone, not in a group.
-- Start 2 `wg-worker` agents at most at the same time. Start each agent with `isolation: worktree`.
-- If `Commits` or `Waves` is no, do the steps in sequence.
-- Put the current commit into each brief as the start commit.
-- Ask each agent to commit in its work tree and to report its branch name.
-- Merge one branch at a time, the smaller branch first. Run the `Verify` command after each merge.
-- After a clean merge, remove the work tree and delete its branch.
-- After a merge conflict, run `git merge --abort`. Write the branch name in the log.
-- Then do that step and the other steps yourself, in sequence.
-
 ## Review
 
-- Start the `wg-reviewer` agent after the last step.
-- Make the diff from the `Base` commit.
-- Put the diff, the acceptance criteria and each `Constraints to preserve` line into the brief.
-- Do not give your reasons to the reviewer.
-- If the diff changes a UI file, start a second `wg-reviewer` agent for the UI lens.
-- Start the two agents in one message.
-- The UI brief starts with `Lens: UI`. It holds the diff of the UI files.
-- Put the `Copy from`, `Missing` and `States` lines of the UI steps into the UI brief.
-- Put each UI rule of the project instructions and each convention note into the UI brief.
-- Correct each defect that has all four parts.
-- Start the reviewer one more time with the new diff and the earlier findings.
-- Start the UI lens again only when it reported a defect.
-- After the second review, stop and ask the user about each open defect.
-- Write a pre-existing defect under "Follow-ups". Such a defect does not stop the plan.
-- If the `wg-reviewer` agent does not start, write "Review: not run" in the report.
+Start one `wg-reviewer` agent after the last step.
+
+1. Write the diff from the `Base` commit to a file. Name it as the plan, without `.md`:
+
+   ```text
+   git diff <Base> > .whygraph/plan-runs/<plan name>.diff
+   ```
+
+2. Put the path of the diff file, the acceptance criteria and each `Constraints to preserve` line into the brief.
+3. Do not put the diff text into the brief. Do not give your reasons to the reviewer.
+4. If the diff changes a UI file, add the line `Lens: UI` to the brief.
+5. Then put the `Copy from`, `Missing` and `States` lines of the UI steps into the brief.
+6. Also put each UI rule of the project instructions and each convention note into the brief.
+7. Correct each defect that has all four parts.
+8. If you corrected a defect, write the diff file again. Start the reviewer one more time.
+9. Give it the earlier findings. Do not start it again when it found no defect.
+10. After the second review, stop and ask the user about each open defect.
+11. Write a pre-existing defect under "Follow-ups". Such a defect does not stop the plan.
+12. If the `wg-reviewer` agent does not start, write "Review: not run" in the report.
 
 ## Finish
 
@@ -196,11 +188,11 @@ Do not change code before the user approves the plan. These answers apply:
 
 ## Continue a plan
 
-1. Read the plan file and its log.
+1. Read the plan file and its log. Run the command of "Check the plan".
 2. Do not run a command of the plan before the answer of the user. This includes the tests.
 3. Show each `Verify` and `Check` command of the plan to the user. Ask to continue. Then stop.
 4. If the plan has no `Approved` line, ask the user to approve the plan.
-5. If the log has a `- Stopped:` line, show the reason and ask the user.
+5. If the command prints `STOP`, show the reason and ask the user.
 6. After the answer, run the `Verify` command of each step that has an `[x]` line.
 7. If one fails, ask the user: do the step again, or stop.
 8. To do a step again, add a new `- [ ] Step <n>:` line to the log.

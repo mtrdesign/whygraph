@@ -306,52 +306,32 @@ def test_red_must_name_a_commit() -> None:
     )
 
 
-# --- steps at the same time (plan 68 phase 5) ---------------------------------------------
+# --- a stopped run that the user lets go on --------------------------------------------
 
 
-def _wave_plan(
-    header_extra: str = "",
-    files: tuple[str, str] = ("src/b.py", "src/c.py"),
-    model: str = "sonnet (mechanical)",
-) -> str:
-    steps = (
-        "1. **Tests**\n   - **Files:** tests/test_a.py\n   - **Change:** C.\n   - **Model:** lead (test)\n"
-        "   - **Verify:** `t`\n\n"
-        f"2. **B**\n   - **Files:** {files[0]}\n   - **Change:** C.\n   - **Depends on:** 1\n"
-        f"   - **Model:** {model}\n   - **Verify:** `t`\n\n"
-        f"3. **C**\n   - **Files:** {files[1]}\n   - **Change:** C.\n   - **Depends on:** 1\n"
-        "   - **Model:** sonnet (mechanical)\n   - **Verify:** `t`\n\n"
+def test_a_resumed_line_clears_the_stops_and_attempts_before_it() -> None:
+    log = (
+        "- Step 1: attempt 1 failed: x\n- Step 1: attempt 2 failed: y\n"
+        "- Stopped: step 1 failed two attempts\n"
+        "- Resumed: 2026-12-11 the user gave a new approach\n"
     )
-    return _plan(
-        header=_HEADER + "**Red:** 3f1c2aa\n" + header_extra,
-        steps=steps,
-        log="- [x] Step 1: tests fail (ran on: lead)\n",
+    plan = pc.read_plan(_plan(log=log))
+    assert plan.failed == {}
+    assert plan.stopped == []
+    assert _state(_plan(log=log))[-1] == "Next: step 1, 2"
+
+
+def test_a_stop_after_the_resumed_line_still_stops() -> None:
+    log = (
+        "- Stopped: first\n- Resumed: 2026-12-11 go on\n"
+        "- Step 1: attempt 1 failed: x\n- Step 1: attempt 2 failed: y\n"
     )
+    state = _state(_plan(log=log))
+    assert state[-1] == "STOP: step 1 failed 2 attempts. Ask the user."
+    assert not any("first" in line for line in state)
 
 
-def test_two_ready_worker_steps_with_their_own_files_make_a_wave() -> None:
-    text = _wave_plan()
+def test_an_old_waves_line_is_ignored() -> None:
+    text = _plan().replace("**Commits:** yes\n", "**Commits:** yes\n**Waves:** maybe\n")
+    assert "**Waves:** maybe" in text
     assert _errors(text) == []
-    assert _state(text)[-2:] == ["Next: step 2, 3", "Wave: step 2, 3"]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        _wave_plan("**Waves:** no\n"),
-        _wave_plan(files=("src/b.py:10", "src/b.py")),
-        _wave_plan(model="sonnet (ui)"),
-        _wave_plan(model="lead (implement)"),
-    ],
-)
-def test_no_wave(text: str) -> None:
-    assert not any(line.startswith("Wave:") for line in _state(text))
-
-
-def test_no_wave_without_commits() -> None:
-    text = _wave_plan().replace("**Commits:** yes", "**Commits:** no")
-    assert not any(line.startswith("Wave:") for line in _state(text))
-
-
-def test_waves_must_be_yes_or_no() -> None:
-    assert "`Waves` is not yes or no" in _errors(_wave_plan("**Waves:** maybe\n"))

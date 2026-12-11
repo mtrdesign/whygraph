@@ -6,18 +6,21 @@ Usage, from the hooks of the skill's frontmatter::
 
 Claude Code passes the hook input as JSON on stdin. The modes:
 
-* ``seen`` (PostToolUse, ``Read|Edit|Write|Bash``): when the file is a plan
-  with ``Status`` PROPOSAL or APPROVED, record it as the session's plan; for an
-  approved plan, name a literal colour or a new component file in a UI file.
-  For ``Bash`` the file is the argument of a ``plan_check.py`` command, which
-  the skill runs after it writes a plan and when it continues one: an agent
-  can write the plan with a shell command that names no file (step 6.1).
+* ``seen`` (PostToolUse, ``Edit|Write|Bash``): when the session writes or
+  changes a plan with ``Status`` PROPOSAL or APPROVED, record it as the
+  session's plan; for an approved plan, name a literal colour or a new
+  component file in a UI file. For ``Bash`` the file is the argument of a
+  ``plan_check.py`` command, which the skill runs after it writes a plan and
+  when it continues one: an agent can write the plan with a shell command that
+  names no file (step 6.1). Reading a plan records nothing, so an older open
+  plan that the agent only reads never becomes the session's plan.
 * ``edit`` (PreToolUse, ``Edit|Write|NotebookEdit``): deny a change to any
   file but the plan while the session's plan has no ``Approved`` line.
 * ``stop`` (Stop): block the end of the turn one time while the session's plan
   is approved and has open steps, after the session changed a file other than
   the plan. It never blocks before that change, so the agent can ask the user to
-  continue a plan, and never while an agent does the next step.
+  continue a plan, and never while an agent does the next step. Its reason lets
+  the agent end the turn with one question for the user.
 
 Each mode does nothing when the session has no plan, or when the plan is DONE
 or STOPPED. The script prints nothing or one JSON answer, always exits 0, runs
@@ -188,8 +191,11 @@ def _answer(payload: dict) -> None:
 def seen(data: dict, project: Path, session: str) -> None:
     """Record the session's plan, then run the UI check on a changed UI file."""
     tool_input = data.get("tool_input") or {}
+    tool = data.get("tool_name")
+    if tool not in ("Bash", *EDIT_TOOLS):
+        return
     raw = tool_input.get("file_path")
-    if data.get("tool_name") == "Bash":
+    if tool == "Bash":
         match = _CHECK_ARG_RE.search(str(tool_input.get("command") or ""))
         if match is None:
             return
@@ -341,9 +347,10 @@ def stop(data: dict, project: Path, session: str) -> None:
         {
             "decision": "block",
             "reason": (
-                f"plan_hook: the plan {rel} is approved and not complete. {what}, "
-                "or write '- Stopped:' with the reason in the log and set the Status "
-                "line to STOPPED."
+                f"plan_hook: the plan {rel} is approved and not complete. {what}. "
+                "If you need an answer from the user, end the turn with one "
+                "question. To stop the run, write '- Stopped:' with the reason in "
+                "the log and set the Status line to STOPPED."
             ),
         }
     )

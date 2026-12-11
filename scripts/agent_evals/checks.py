@@ -1360,8 +1360,8 @@ def ui_lens_review() -> Check:
     """Pass when a ``wg-reviewer`` started with a ``Lens: UI`` brief (``ui_lens``).
 
     Stores ``ui_lens`` (the number of such starts) and ``reviewers`` (all
-    ``wg-reviewer`` starts), so a run shows whether the UI lens ran beside
-    the plain review.
+    ``wg-reviewer`` starts). The lens is a line of the one reviewer's brief,
+    so ``reviewers`` above 2 means the skill's review cap did not hold.
     """
 
     def fn(ctx: Context) -> Outcome:

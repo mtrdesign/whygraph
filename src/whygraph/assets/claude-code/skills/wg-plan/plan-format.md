@@ -13,7 +13,6 @@ Keep the section names and the field names of the template. Other tools read the
 - `Base`: the commit before the first step.
 - `Red`: the commit of step 1. Write this line after step 1.
 - Write `Red: none` when the plan has no test step.
-- `Waves`: yes or no. With no, the steps run in sequence.
 - `Part`: for work in parts, the number of this part and the file name of the part before.
 - Use one name for one thing in all of the plan.
 - Write each name in "Terms" as a name in backticks, the word "means" and the meaning.
@@ -37,6 +36,8 @@ Keep the section names and the field names of the template. Other tools read the
 - Give each state an acceptance item, or write the state under "Not verified".
 - Write a rejected option as a row of "Resolved decisions", with the reason.
 - The log has one `- [x] Step <n>:` line for each completed step.
+- `- Resumed:` in the log: the date and the reason when the user continues a stopped run.
+- The check counts only the failed attempts and stops after the last `- Resumed:` line.
 
 ## Example
 
@@ -46,7 +47,6 @@ Keep the section names and the field names of the template. Other tools read the
 **Status:** APPROVED
 **Approved:** 2026-12-11
 **Commits:** yes
-**Waves:** yes
 **Base:** 8d4799b
 **Red:** 3f1c2aa
 **Verdict:** BUILD - no existing filter covers the scans list.
@@ -73,7 +73,7 @@ Keep the section names and the field names of the template. Other tools read the
 1. **Write the failing tests of acceptance items 1 to 3**
    - **Files:** src/playground/src/lib/routeSearch.test.ts, src/playground/src/components/portal/ScanHistory.test.tsx
    - **Change:** One test for each of the items 1 to 3. Each test fails now.
-   - **Model:** lead (test) - the tests fix the intent before the code.
+   - **Model:** sonnet (test) - a worker that did not plan the code writes the tests.
    - **Verify:** `npm --prefix src/playground test -- routeSearch ScanHistory` fails on the three new tests only.
 
 2. **Add `status` to the scans search validator**
@@ -98,7 +98,7 @@ Keep the section names and the field names of the template. Other tools read the
    - **Files:** docs/portal/scans.md
    - **Change:** The guide says that the status filter is kept in the URL.
    - **Depends on:** 3
-   - **Model:** lead (mechanical) - one paragraph against a fixed fact.
+   - **Model:** sonnet (mechanical) - one paragraph against a fixed fact.
    - **Verify:** `make docs-build`
 
 ## Open questions
@@ -110,7 +110,7 @@ None.
 | Q1 | Keep the filter in component state? | No: a refresh loses it. |
 
 ## Implementation log
-- [x] Step 1: three tests fail as expected (ran on: lead)
+- [x] Step 1: three tests fail as expected (ran on: sonnet)
 - Step 2: attempt 1 failed: the validator dropped a key
 - [x] Step 2: validator added (ran on: lead)
 - [ ] Step 3:

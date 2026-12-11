@@ -16,7 +16,7 @@ The cases (plan 66 section 4.1):
 * ``UI1``, ``UI2`` (``ui-bench``), a dropdown and a delete confirmation.
 * ``UI3`` (``ui-bench``), a new page that must match the app; ``UI3-NOTE``
   with a convention note on the pages folder; ``UI3-PLAN`` as a ``/wg-plan``
-  run, whose review should start the UI lens.
+  run, whose one review should get the UI lens.
 * ``AB-1`` to ``AB-3`` (``why-bench-blank``), PB2 without the history.
 * ``NB-1`` to ``NB-3`` (``ui-bench``), a feature whose one rule lives only in a
   confirmed note; ``NX-1`` to ``NX-3`` are the same tasks without the note.

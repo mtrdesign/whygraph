@@ -29,7 +29,7 @@ Keep the section names and the field names of the template. Other tools read the
 - `Depends on`: the numbers of the steps that this step needs.
 - `Constraints to preserve`: each rule word for word, with its source.
 - `Verify`: one command, or one answer that you can check.
-- `Model`: write `lead`.
+- `Model`: the tier, the step type in brackets and a short reason.
 - `Copy from`: for a UI step, the component or the page that the step copies.
 - `Missing`: for a UI step, each component that the step needs and the project does not have.
 - `States`: for a UI step, the states that the step shows.
@@ -71,7 +71,7 @@ Keep the section names and the field names of the template. Other tools read the
 1. **Write the failing tests of acceptance items 1 to 3**
    - **Files:** src/playground/src/lib/routeSearch.test.ts, src/playground/src/components/portal/ScanHistory.test.tsx
    - **Change:** One test for each of the items 1 to 3. Each test fails now.
-   - **Model:** lead
+   - **Model:** lead (test) - the tests fix the intent before the code.
    - **Verify:** `npm --prefix src/playground test -- routeSearch ScanHistory` fails on the three new tests only.
 
 2. **Add `status` to the scans search validator**
@@ -79,7 +79,7 @@ Keep the section names and the field names of the template. Other tools read the
    - **Change:** The validator accepts the known status values and drops any other value.
    - **Depends on:** 1
    - **Constraints to preserve:** "Every validator must return all of its keys." (cited: a00c9c50)
-   - **Model:** lead
+   - **Model:** lead (implement) - the validator rule is easy to break.
    - **Verify:** `npm --prefix src/playground test -- routeSearch`
 
 3. **Add the status select to the scans list**
@@ -89,14 +89,14 @@ Keep the section names and the field names of the template. Other tools read the
    - **Copy from:** the `Filter` component in the same file
    - **Missing:** none
    - **States:** default, filtered, empty, loading, error, phone width
-   - **Model:** lead
+   - **Model:** lead (ui) - no machine check for the phone width.
    - **Verify:** `npm --prefix src/playground test -- ScanHistory`
 
 4. **Name the filter in the scans guide**
    - **Files:** docs/portal/scans.md
    - **Change:** The guide says that the status filter is kept in the URL.
    - **Depends on:** 3
-   - **Model:** lead
+   - **Model:** lead (mechanical) - one paragraph against a fixed fact.
    - **Verify:** `make docs-build`
 
 ## Open questions

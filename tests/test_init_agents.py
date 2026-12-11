@@ -137,7 +137,7 @@ def test_claude_writes_mcp_json_and_installs_assets(tmp_path: Path) -> None:
     # Bundled assets land in .claude/.
     assert (tmp_path / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
     assert (tmp_path / ".claude" / "skills" / "wg-note" / "SKILL.md").is_file()
-    assert not (tmp_path / ".claude" / "agents").exists()
+    assert (tmp_path / ".claude" / "agents" / "wg-scout.md").is_file()
     # CodeGraph guidance is merged into .claude/CLAUDE.md (forcing block).
     claude_md = (tmp_path / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
     assert "<!-- BEGIN whygraph -->" in claude_md

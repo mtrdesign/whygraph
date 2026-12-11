@@ -21,7 +21,6 @@ Read [plan-format.md](plan-format.md) before you write a plan.
 - A step has 2 attempts. An attempt ends when its `Verify` command runs.
 - After the second failed attempt, stop the run and ask the user.
 - When a limit stops the run, write `- Stopped:` and the reason in the log.
-- Do the steps yourself. Start no agent.
 - A step with its constraints in the plan needs no `wg-why` call.
 
 ## Check the plan
@@ -36,6 +35,27 @@ python3 "${CLAUDE_SKILL_DIR}/plan_check.py" <plan file>
 - Correct each error that the command prints. Then run the command again.
 - If the command prints `STOP`, stop the run and ask the user.
 - If the command does not run, check the plan yourself.
+
+## Agents
+
+- Start 3 `wg-scout` agents at most in one round. Do 2 rounds at most.
+- Start one `wg-scout` agent for each independent question about the code. Start them in one message.
+- Wait for the report of each agent before you continue.
+- Give the paths and the symbols of the plan to one `wg-scout` agent. The agent finds each of them.
+- Ask one `wg-scout` agent for existing code that already does the task.
+- Give each step a `Model` line from the table below.
+- If an agent does not start, do the step yourself. Write "ran on: lead" in the log.
+- Give a step to an agent only when the step has a `Verify` command or an answer that you can check.
+- Write a brief for the step of an agent.
+- The brief holds the goal, the files, the constraints, the check and the report format.
+- Put the words of the user into the brief when they apply to the step.
+- Run the `Verify` command yourself after an agent reports. A report without the command proves nothing.
+- If the step of an agent fails, do the step yourself. This is the second attempt.
+
+| Step type | `Model` line | Who does the step |
+|---|---|---|
+| `explore`: a step that only reads code | `haiku (explore)` | a `wg-scout` agent |
+| `test`, `decide`, `implement`, `mechanical`, `ui`, or a step that needs the step before it | `lead (<type>)` | you |
 
 ## Write the plan
 

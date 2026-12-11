@@ -1327,10 +1327,10 @@ def test_outcomes_carry_the_override_and_the_switched_off_reasons(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A copy of the bundled tree with two more files, so one switched-off
-    # file can be unedited and one edited (the shipped tree has two skills).
+    # file can be unedited and one edited.
     upstream = tmp_path / "bundled"
     shutil.copytree(Path(str(assets.packaged_assets_for(_target("claude")))), upstream)
-    (upstream / "agents").mkdir()
+    (upstream / "agents").mkdir(exist_ok=True)
     (upstream / "agents" / "gone.md").write_text("GONE\n")
     (upstream / "agents" / "held.md").write_text("HELD\n")
     monkeypatch.setattr(assets, "packaged_assets_for", lambda target: upstream)

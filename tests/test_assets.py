@@ -22,6 +22,7 @@ from whygraph import agents, assets
 
 _CLAUDE_TREE = (
     "CLAUDE.md",
+    "agents/wg-scout.md",
     "skills/wg-note/SKILL.md",
     "skills/wg-plan/SKILL.md",
     "skills/wg-plan/plan-format.md",

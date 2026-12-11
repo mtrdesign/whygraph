@@ -36,7 +36,12 @@ SKILL_FILES = tuple(
 CLAUDE_ONLY_FILES = (
     "claude-code/skills/wg-plan/SKILL.md",
     "claude-code/skills/wg-plan/plan-format.md",
+    "claude-code/agents/wg-scout.md",
 )
+# Plan 68: the subagents. A read-only agent may not hold a tool that writes.
+AGENT_FILES = tuple(f for f in CLAUDE_ONLY_FILES if "/agents/" in f)
+READ_ONLY_AGENTS = ("wg-scout",)
+WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Bash"}
 LINTED_FILES = BLOCK_FILES + SKILL_FILES + CLAUDE_ONLY_FILES
 
 INSTRUCTION_MAX = 20
@@ -401,6 +406,27 @@ def test_lint_fails_on_two_commands_in_one_instruction() -> None:
     assert "STE-11" in _rules("- Run the tests and then commit the files.\n")
     assert "STE-11" not in _rules("- Run the tests. Then commit the files.\n")
     assert "STE-11" not in _rules("- Write the rule: the rule, then the reason.\n")
+
+
+def _frontmatter(rel: str) -> dict[str, str]:
+    front, _, _ = _split_frontmatter(_read(rel))
+    return dict(line.split(":", 1) for line in front if ":" in line)
+
+
+@pytest.mark.parametrize("rel", AGENT_FILES)
+def test_agent_frontmatter_names_its_tools_and_a_turn_limit(rel: str) -> None:
+    """Each subagent lists its tools and has ``maxTurns`` (plan 68 section 6.7)."""
+    front = {key.strip(): value.strip() for key, value in _frontmatter(rel).items()}
+    name = front["name"]
+    assert rel.endswith(f"/{name}.md")
+    assert int(front["maxTurns"]) > 0
+    tools = {tool.strip() for tool in front["tools"].split(",")}
+    assert tools and all(tool for tool in tools)
+    assert not any(tool.endswith("*") for tool in tools), "tools by name only"
+    if name in READ_ONLY_AGENTS:
+        assert not tools & WRITE_TOOLS
+        assert front["readonly"] == "true"
+        assert front["omitClaudeMd"] == "true"
 
 
 def test_wg_plan_is_started_by_the_user_only() -> None:

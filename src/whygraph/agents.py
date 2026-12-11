@@ -1064,9 +1064,13 @@ CLAUDE_PLAN_EDIT_MATCHER = "Edit|Write|NotebookEdit|MultiEdit"
 CLAUDE_PLAN_SEEN_MATCHER = "Edit|Write|MultiEdit|Bash|AskUserQuestion"
 """The ``PostToolUse`` matcher that records the plan, the answers and the UI check."""
 
+CLAUDE_PLAN_ASK_MATCHER = "AskUserQuestion"
+"""The ``PreToolUse`` matcher of the question gate of a deep plan (plan 70)."""
+
 _CLAUDE_PLAN_HOOK_SPECS: tuple[tuple[str, str | None, str], ...] = (
     ("UserPromptSubmit", None, _plan_hook_command("prompt")),
     ("PreToolUse", CLAUDE_PLAN_EDIT_MATCHER, _plan_hook_command("edit")),
+    ("PreToolUse", CLAUDE_PLAN_ASK_MATCHER, _plan_hook_command("ask")),
     ("PostToolUse", CLAUDE_PLAN_SEEN_MATCHER, _plan_hook_command("seen")),
     ("Stop", None, _plan_hook_command("stop")),
 )
@@ -1094,7 +1098,7 @@ def render_claude_hooks_snippet() -> str:
     -------
     str
         A JSON object holding the canonical groups: the two note hooks and
-        the four ``wg-plan`` hooks.
+        the five plan hooks.
     """
     hooks: dict[str, list[dict]] = {}
     for event, matcher, command in _CLAUDE_HOOK_SPECS:
@@ -1180,8 +1184,8 @@ def apply_claude_hooks(
     """Merge WhyGraph's Claude Code hooks into ``.claude/settings.json``.
 
     Adds a ``SessionStart`` group and a ``PostToolUse`` group (matcher
-    :data:`CLAUDE_HOOK_MATCHER`) for the notes, and the four ``wg-plan``
-    groups (``UserPromptSubmit``, ``PreToolUse``, ``PostToolUse`` and
+    :data:`CLAUDE_HOOK_MATCHER`) for the notes, and the five plan
+    groups (``UserPromptSubmit``, two for ``PreToolUse``, ``PostToolUse`` and
     ``Stop``, running :data:`CLAUDE_PLAN_HOOK_SCRIPT`), each holding exactly
     ``{"type": "command", "timeout": 3, "command": <constant>}``, unless
     the exact canonical hook is already there. Entries are ours only by

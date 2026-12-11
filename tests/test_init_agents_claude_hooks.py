@@ -65,11 +65,14 @@ OURS = {
             _group(_plan_hook("seen"), "Edit|Write|MultiEdit|Bash|AskUserQuestion"),
         ],
         "UserPromptSubmit": [_group(_plan_hook("prompt"))],
-        "PreToolUse": [_group(_plan_hook("edit"), "Edit|Write|NotebookEdit|MultiEdit")],
+        "PreToolUse": [
+            _group(_plan_hook("edit"), "Edit|Write|NotebookEdit|MultiEdit"),
+            _group(_plan_hook("ask"), "AskUserQuestion"),
+        ],
         "Stop": [_group(_plan_hook("stop"))],
     }
 }
-"""The note hooks (plan 40) and the ``wg-plan`` hooks (plan 69)."""
+"""The note hooks (plan 40) and the plan hooks (plans 69 and 70)."""
 
 REL = ".claude/settings.json"
 

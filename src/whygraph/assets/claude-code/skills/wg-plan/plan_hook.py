@@ -29,11 +29,20 @@ stdin. The modes:
   to any file but the plan while the session's plan has no ``Approved`` line
   or no recorded approval; after the ``Red`` commit, deny a change to a file
   of step 1 (the failing tests) until the user unlocks the tests.
+* ``ask`` (PreToolUse, ``AskUserQuestion``): deny a question to the user while
+  the steps of a deep plan run (plan 70).
 * ``stop`` (Stop): block the end of the turn one time while the session's plan
   is approved and has open steps, after the session changed a file other than
   the plan. It never blocks before that change, so the agent can ask the user to
   continue a plan, and never while an agent does the next step. Its reason lets
   the agent end the turn with one question for the user.
+
+A deep plan (``Depth: deep``, plan 70) runs without questions. Its approval
+needs the ``Audit`` line, and a typed approval must start with "approve". Its
+stop gate blocks while the run makes progress, also when Claude Code already
+continues because of a stop hook. A message of the user during the run
+switches both gates off until the next change of a file. A plan without
+``Depth`` gets none of this.
 
 Each mode does nothing when the session has no plan, or when the plan is DONE
 or STOPPED. The script prints nothing or one JSON answer, always exits 0 and
@@ -41,8 +50,8 @@ runs no command. It writes only under ``.whygraph/plan-runs/``: the session's
 pointer file ``<session id>.json`` and the plan's approval record
 ``<plan name>.approval``, which a later session of the same plan reads.
 ``WHYGRAPH_PLAN_HOOKS`` switches it: unset means every hook, ``off`` means
-none, and a comma list keeps the hooks it names (``edit``, ``red``, ``stop``,
-``ui``). Python standard library only.
+none, and a comma list keeps the hooks it names (``ask``, ``edit``, ``red``,
+``stop``, ``ui``). Python standard library only.
 """
 
 from __future__ import annotations
@@ -59,15 +68,24 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from plan_check import next_steps, read_plan  # noqa: E402
+from plan_check import files_of, next_steps, read_plan  # noqa: E402
 
 MAX_BLOCKS = 3
 """Stop-gate blocks in one plan run."""
 
+MAX_IDLE_BLOCKS = 2
+"""Blocks of a deep run with no progress between them; then the turn can end."""
+
+BLOCKS_PER_STEP = 3
+"""A deep run gets this many blocks for each step, and one more set for Finish."""
+
+PROMPT_MODES = ("default", "plan", "acceptEdits", "dontAsk")
+"""Permission modes that ask for, or refuse, some commands of a run."""
+
 POINTER_MAX_AGE_S = 7 * 24 * 3600
 """A pointer file older than this is removed on the next write."""
 
-HOOKS = ("edit", "red", "stop", "ui")
+HOOKS = ("ask", "edit", "red", "stop", "ui")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 UI_SUFFIXES = (".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss")
 OPEN_STATUSES = ("PROPOSAL", "APPROVED")
@@ -76,7 +94,6 @@ _SESSION_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _COLOUR_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
 _THEME_RE = re.compile(r"theme|token|variables", re.I)
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
-_LINE_SUFFIX_RE = re.compile(r":\d+(?:-\d+)?$")
 RED_HEADER = "red tests"
 """The header of the question that unlocks the tests of step 1 (lower case)."""
 _NOT_ANSWERS = ("/", "<task-notification", "<system-reminder")
@@ -92,7 +109,7 @@ def enabled(name: str) -> bool:
     Parameters
     ----------
     name : str
-        ``edit``, ``red``, ``stop`` or ``ui``.
+        ``ask``, ``edit``, ``red``, ``stop`` or ``ui``.
 
     Returns
     -------
@@ -233,17 +250,14 @@ def _red_files(project: Path, plan) -> set[Path]:
     if not plan.steps:
         return set()
     files = set()
-    for part in plan.steps[0].fields.get("Files", "").split(","):
-        raw = _LINE_SUFFIX_RE.sub("", part.strip().strip("`").strip())
-        if not raw or raw.startswith("("):
-            continue
+    for raw in files_of(plan.steps[0]):
         path = _inside(project, raw)
         if path is not None:
             files.add(path)
     return files
 
 
-def _plan_of(project: Path, pointer: dict | None):
+def _plan_of(project: Path, pointer: dict | None, statuses=OPEN_STATUSES):
     """The session's plan path and parsed plan, or ``(None, None)``."""
     if not pointer:
         return None, None
@@ -254,7 +268,7 @@ def _plan_of(project: Path, pointer: dict | None):
         plan = read_plan(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         return None, None
-    if plan.status not in OPEN_STATUSES:
+    if plan.status not in statuses:
         return None, None
     return path, plan
 
@@ -290,20 +304,45 @@ def seen(data: dict, project: Path, session: str) -> None:
             old = _read_pointer(project, session) or {}
             rel = path.relative_to(project).as_posix()
             same = old.get("plan") == rel
-            _write_pointer(
-                project,
-                session,
-                {
-                    "plan": rel,
-                    "blocks": old.get("blocks", 0) if same else 0,
-                    "active": bool(old.get("active")) if same else False,
-                },
-            )
+            pointer = {
+                "plan": rel,
+                "blocks": old.get("blocks", 0) if same else 0,
+                "active": bool(old.get("active")) if same else False,
+            }
+            if same and plan.deep:
+                pointer.update({k: old[k] for k in ("progress", "idle") if k in old})
+            _write_pointer(project, session, pointer)
+            if tool == "Bash" and plan.deep:
+                _mode_note(data, plan)
             return
     if data.get("tool_name") in ("Edit", "Write", "MultiEdit"):
         _mark_active(project, session, path)
         if enabled("ui"):
             _ui_check(data, project, session, path)
+
+
+def _mode_note(data: dict, plan) -> None:
+    """Before the approval of a deep plan, tell that the session asks for permission."""
+    mode = data.get("permission_mode")
+    if plan.status != "PROPOSAL" or not plan.audited or mode not in PROMPT_MODES:
+        return
+    _answer(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": (
+                    f"plan_hook: the permission mode of this session is {mode}. It can "
+                    "stop the run at a command. Tell the user before the approval."
+                ),
+            }
+        }
+    )
+
+
+def _set_active(project: Path, session: str, active: bool) -> None:
+    pointer = _read_pointer(project, session)
+    if pointer and bool(pointer.get("active")) != active:
+        _write_pointer(project, session, {**pointer, "active": active})
 
 
 def _names_plan(question: str, plan_path: Path, rel: str) -> bool:
@@ -320,9 +359,13 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
     Only ``tool_response`` counts: Claude Code fills it from the user's answers,
     and the model never sets it.
     """
-    plan_path, plan = _plan_of(project, _read_pointer(project, session))
+    plan_path, plan = _plan_of(
+        project, _read_pointer(project, session), (*OPEN_STATUSES, "STOPPED")
+    )
     response = data.get("tool_response")
     if plan is None or not isinstance(response, dict):
+        return
+    if plan.status == "STOPPED" and not plan.deep:
         return
     answers = response.get("answers")
     if not isinstance(answers, dict):
@@ -340,9 +383,18 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
         if not isinstance(question, str) or not isinstance(answer, str):
             continue
         label = answer.strip().lower()
-        if label.startswith("approve") and _names_plan(question, plan_path, rel):
+        names_plan = _names_plan(question, plan_path, rel)
+        if label.startswith("approve") and names_plan:
+            if plan.deep and (plan.status == "STOPPED" or not plan.audited):
+                continue
             record.update(by="dialog", at=int(time.time()), session=session)
             changed = True
+            if plan.deep:
+                _set_active(project, session, True)
+        elif plan.deep and label.startswith("change the plan") and names_plan:
+            record.pop("by", None)
+            changed = True
+            _set_active(project, session, False)
         elif (
             label.startswith("change the tests") and headers.get(question) == RED_HEADER
         ):
@@ -359,10 +411,16 @@ def prompt(data: dict, project: Path, session: str) -> None:
     text = data.get("prompt")
     if not isinstance(text, str) or not text.strip():
         return
-    if text.lstrip().startswith(_NOT_ANSWERS):
-        return
+    text = text.lstrip()
     plan_path, plan = _plan_of(project, _read_pointer(project, session))
     if plan is None:
+        return
+    if plan.deep and not text.startswith(_NOT_ANSWERS[1:]):
+        # The user is present: let the agent answer until it changes a file again.
+        _set_active(project, session, False)
+    if text.startswith(_NOT_ANSWERS):
+        return
+    if plan.deep and not (plan.audited and text.lower().startswith("approve")):
         return
     rel = plan_path.relative_to(project).as_posix()
     record = _read_approval(project, rel)
@@ -370,6 +428,8 @@ def prompt(data: dict, project: Path, session: str) -> None:
         return
     record.update(by="message", at=int(time.time()), session=session)
     _write_approval(project, rel, record)
+    if plan.deep:
+        _set_active(project, session, True)
 
 
 def _mark_active(project: Path, session: str, path: Path) -> None:
@@ -464,6 +524,14 @@ def edit(data: dict, project: Path, session: str) -> None:
         )
         return
     red = _red_commit(plan)
+    how = (
+        "If a test is wrong, park the step that needs it: write '- Parked: step "
+        "<n>:' with the question in the log. Ask the user after the report."
+        if plan.deep
+        else "If a test is wrong, stop and ask the user with "
+        'AskUserQuestion: the header "Red tests" and the option "Change the '
+        'tests".'
+    )
     if (
         enabled("red")
         and red
@@ -475,10 +543,25 @@ def edit(data: dict, project: Path, session: str) -> None:
         _deny(
             f"plan_hook: {target.relative_to(project).as_posix()} is a test file "
             f"of step 1, locked since the Red commit {red}. Do not change the "
-            "tests of step 1. If a test is wrong, stop and ask the user with "
-            'AskUserQuestion: the header "Red tests" and the option "Change the '
-            'tests".'
+            f"tests of step 1. {how}"
         )
+
+
+def ask(data: dict, project: Path, session: str) -> None:
+    """Deny a question to the user while the steps of a deep plan run."""
+    pointer = _read_pointer(project, session)
+    plan_path, plan = _plan_of(project, pointer, ("APPROVED",))
+    if plan is None or not plan.deep or not pointer.get("active") or plan.stopped:
+        return
+    rel = plan_path.relative_to(project).as_posix()
+    if not _read_approval(project, rel).get("by"):
+        return
+    _deny(
+        f"plan_hook: the plan {rel} runs without questions. Decide a small choice "
+        "and write '- Decided: step <n>:' in the log. For a choice of the user, "
+        "write '- Parked: step <n>:' with the question and do another step. When no "
+        "step is left, write the report and set the Status line. Then ask."
+    )
 
 
 def _delegated(model: str) -> bool:
@@ -487,13 +570,63 @@ def _delegated(model: str) -> bool:
     return bool(words) and words[0] != "lead"
 
 
+def _stop_deep(data: dict, project: Path, session: str, plan_path: Path, plan) -> None:
+    """Keep a deep run going while it makes progress (plan 70)."""
+    pointer = _read_pointer(project, session) or {}
+    rel = plan_path.relative_to(project).as_posix()
+    if not pointer.get("active") or plan.stopped:
+        return
+    if not plan.header.get("Approved") or not _read_approval(project, rel).get("by"):
+        return
+    tasks = data.get("background_tasks")
+    if any(
+        isinstance(task, dict) and task.get("type") == "subagent"
+        for task in (tasks if isinstance(tasks, list) else [])
+    ):
+        return  # an agent works; its report starts the next turn
+    progress = [
+        sorted(k for k, done in plan.done.items() if done),
+        sorted(plan.parked),
+        plan.log_lines,
+    ]
+    idle = pointer.get("idle", 0) + 1 if pointer.get("progress") == progress else 1
+    blocks = pointer.get("blocks", 0)
+    if idle > MAX_IDLE_BLOCKS or blocks >= BLOCKS_PER_STEP * (len(plan.steps) + 1):
+        return
+    park, ready = plan.to_park(), next_steps(plan)
+    if park:
+        what = f"Park step {park[0]}: write '- Parked: step {park[0]}:' in the log"
+    elif ready:
+        what = f"Continue with step {ready[0]}"
+    else:
+        what = "Finish: run the checks, set the Status line and write the report"
+    _write_pointer(
+        project,
+        session,
+        {**pointer, "blocks": blocks + 1, "idle": idle, "progress": progress},
+    )
+    _answer(
+        {
+            "decision": "block",
+            "reason": (
+                f"plan_hook: the plan {rel} is approved and not complete. {what}. "
+                "Do not ask the user. Decide a small choice and write '- Decided:', "
+                "or write '- Parked:' with the question."
+            ),
+        }
+    )
+
+
 def stop(data: dict, project: Path, session: str) -> None:
     """Block the end of a turn one time while an approved plan has open steps."""
-    if data.get("stop_hook_active"):
-        return
     pointer = _read_pointer(project, session)
     plan_path, plan = _plan_of(project, pointer)
     if plan is None or pointer is None or plan.status != "APPROVED":
+        return
+    if plan.deep:
+        _stop_deep(data, project, session, plan_path, plan)
+        return
+    if data.get("stop_hook_active"):
         return
     if not plan.header.get("Approved") or plan.stopped:
         return
@@ -537,7 +670,7 @@ def main(argv: list[str]) -> int:
     Parameters
     ----------
     argv : list of str
-        One mode: ``seen``, ``prompt``, ``edit`` or ``stop``.
+        One mode: ``seen``, ``prompt``, ``edit``, ``ask`` or ``stop``.
 
     Returns
     -------
@@ -545,13 +678,19 @@ def main(argv: list[str]) -> int:
         Always 0.
     """
     try:
-        modes = {"seen": seen, "prompt": prompt, "edit": edit, "stop": stop}
+        modes = {
+            "seen": seen,
+            "prompt": prompt,
+            "edit": edit,
+            "ask": ask,
+            "stop": stop,
+        }
         if len(argv) != 1 or argv[0] not in modes:
             return 0
         mode = argv[0]
         if os.environ.get("WHYGRAPH_PLAN_HOOKS", "").strip().lower() == "off":
             return 0
-        if mode == "stop" and not enabled("stop"):
+        if mode in ("ask", "stop") and not enabled(mode):
             return 0
         if mode == "prompt" and not enabled("edit"):
             return 0

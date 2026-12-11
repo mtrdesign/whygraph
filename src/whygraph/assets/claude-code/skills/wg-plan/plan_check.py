@@ -12,7 +12,9 @@ The script reads the plan and prints, one per line:
 * the state: the status, the approval, the steps that are done, the failed
   attempts per step and the steps that can run next;
 * ``STOP: <reason>`` when the run must stop: a ``- Stopped:`` line in the log,
-  or a step with two failed attempts.
+  or a step with two failed attempts;
+* for a deep plan (``Depth: deep``, plan 70): the parked steps, and
+  ``PARK: <reason>`` in place of the ``STOP`` of a step with two failed attempts.
 
 A ``- Resumed:`` line in the log, written when the user lets a stopped run go
 on, clears the stops and the failed attempts before it.
@@ -41,12 +43,16 @@ ADVISED_STEPS = 15
 MAX_ATTEMPTS = 2
 """Failed attempts after which a step stops the run."""
 
+ADVISED_DEEP_LINES = 250
+"""The advised most lines of a deep plan above its log; more is a warning."""
+
 STATUSES = ("PROPOSAL", "APPROVED", "DONE", "STOPPED")
 VERDICTS = ("BUILD", "SIMPLIFY", "DROP")
 REQUIRED_HEADER = ("Status", "Verdict", "Objective", "Non-goals")
 APPROVED_HEADER = ("Approved", "Commits", "Base")
 REQUIRED_SECTIONS = ("Acceptance", "Steps", "Open questions", "Implementation log")
 REQUIRED_FIELDS = ("Files", "Change", "Model", "Verify")
+DEEP_SECTIONS = ("Assumptions", "Baseline")
 
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _H2_RE = re.compile(r"^##[ \t]+(\S.*?)[ \t]*$")
@@ -57,6 +63,11 @@ _LOG_STEP_RE = re.compile(r"^- \[([ xX])\] Step (\d+):")
 _ATTEMPT_RE = re.compile(r"^- Step (\d+): attempt \d+ failed\b")
 _STOPPED_RE = re.compile(r"^- Stopped:[ \t]*(.*)$")
 _RESUMED_RE = re.compile(r"^- Resumed:")
+_PARKED_RE = re.compile(r"^- Parked: step (\d+):", re.I)
+_AUDIT_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}\b|lead\b)", re.I)
+_ITEM_NUMBER_RE = re.compile(r"^(\d+)\.[ \t]")
+_PATH_MARK_RE = re.compile(r"[ \t]*\([^()]*\)[ \t]*$")
+_PATH_LINE_RE = re.compile(r":\d+(?:-\d+)?$")
 _ITEM_RE = re.compile(r"^\d+\.[ \t]+(.*)$")
 _NUMBER_RE = re.compile(r"\d+")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
@@ -106,6 +117,13 @@ class Plan:
     stopped : list of str
         The reasons of the ``- Stopped:`` lines in the log, after the last
         ``- Resumed:`` line.
+    parked : list of int
+        The steps of the ``- Parked:`` lines in the log of a deep plan, after
+        the last ``- Resumed:`` line. Always empty for another plan.
+    log_lines : int
+        The lines of the log that are not empty.
+    body_lines : int
+        The lines of the file above the log.
     """
 
     header: dict[str, str] = field(default_factory=dict)
@@ -114,12 +132,33 @@ class Plan:
     done: dict[int, bool] = field(default_factory=dict)
     failed: dict[int, int] = field(default_factory=dict)
     stopped: list[str] = field(default_factory=list)
+    parked: list[int] = field(default_factory=list)
+    log_lines: int = 0
+    body_lines: int = 0
 
     @property
     def status(self) -> str:
         """Return the first word of the ``Status`` line, upper case."""
         words = self.header.get("Status", "").split()
         return words[0].upper() if words else ""
+
+    @property
+    def deep(self) -> bool:
+        """Return whether the header has ``Depth: deep`` (plan 70)."""
+        return self.header.get("Depth", "").strip().lower() == "deep"
+
+    @property
+    def audited(self) -> bool:
+        """Return whether the ``Audit`` line starts with a date or ``lead``."""
+        return bool(_AUDIT_RE.match(self.header.get("Audit", "").strip()))
+
+    def to_park(self) -> list[int]:
+        """Return the steps with too many failed attempts, not done and not parked."""
+        return [
+            k
+            for k, count in sorted(self.failed.items())
+            if count >= MAX_ATTEMPTS and not self.is_done(k) and k not in self.parked
+        ]
 
     def is_done(self, k: int) -> bool:
         """Return whether step ``k`` has a last mark of ``[x]``."""
@@ -169,10 +208,12 @@ def read_plan(text: str) -> Plan:
     plan = Plan()
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     current: str | None = None
-    for line, fenced in _unfenced(lines):
+    for number, (line, fenced) in enumerate(_unfenced(lines)):
         heading = None if fenced else _H2_RE.match(line)
         if heading:
             current = heading.group(1)
+            if current.lower().startswith("implementation log"):
+                plan.body_lines = number
             plan.sections.setdefault(current, [])
             continue
         if current is None:
@@ -183,6 +224,7 @@ def read_plan(text: str) -> Plan:
         plan.sections[current].append(line if not fenced else "\x00" + line)
     plan.steps = _steps(plan.sections.get("Steps", []))
     for line in _log_lines(plan):
+        plan.log_lines += bool(line.strip())
         mark = _LOG_STEP_RE.match(line)
         if mark:
             plan.done[int(mark.group(2))] = mark.group(1) in "xX"
@@ -193,9 +235,13 @@ def read_plan(text: str) -> Plan:
         stop = _STOPPED_RE.match(line)
         if stop:
             plan.stopped.append(stop.group(1) or "no reason given")
+        parked = _PARKED_RE.match(line)
+        if parked and plan.deep and int(parked.group(1)) not in plan.parked:
+            plan.parked.append(int(parked.group(1)))
         if _RESUMED_RE.match(line):
             plan.failed.clear()
             plan.stopped.clear()
+            plan.parked.clear()
     return plan
 
 
@@ -267,6 +313,44 @@ def check(plan: Plan) -> list[str]:
     errors += _acceptance_errors(plan)
     errors += _step_errors(plan)
     errors += _red_errors(plan)
+    errors += _deep_errors(plan)
+    return errors
+
+
+def _deep_errors(plan: Plan) -> list[str]:
+    """The rules of a deep plan (plan 70); none for a plan without ``Depth``."""
+    if not plan.header.get("Depth"):
+        return []
+    if not plan.deep:
+        return ["`Depth` is not deep"]
+    errors = []
+    titles = {title.lower() for title in plan.sections}
+    for name in DEEP_SECTIONS:
+        if name.lower() not in titles:
+            errors.append(f'a deep plan has no "{name}" section')
+    if plan.header.get("Audit") and not plan.audited:
+        errors.append("`Audit` does not start with a date or lead")
+    if plan.status in ("APPROVED", "DONE") and not plan.header.get("Audit"):
+        errors.append("an approved deep plan has no `Audit` line")
+    items = [
+        int(match.group(1))
+        for match in map(_ITEM_NUMBER_RE.match, plan.sections.get("Acceptance", []))
+        if match
+    ]
+    covered: set[int] = set()
+    for step in plan.steps:
+        value = step.fields.get("Covers", "")
+        if not value:
+            errors.append(f"step {step.k} has no `Covers` field")
+        for item in map(int, _NUMBER_RE.findall(value)):
+            covered.add(item)
+            if item not in items:
+                errors.append(
+                    f"step {step.k} covers item {item}, which is not an acceptance item"
+                )
+    for item in items:
+        if item not in covered:
+            errors.append(f"no step covers acceptance item {item}")
     return errors
 
 
@@ -339,6 +423,82 @@ def warnings(plan: Plan) -> list[str]:
     return []
 
 
+def deep_warnings(plan: Plan, script: Path) -> list[str]:
+    """Return the advice for a deep plan (plan 70); none for another plan.
+
+    Parameters
+    ----------
+    plan : Plan
+        A plan from :func:`read_plan`.
+    script : Path
+        This script's path. The two project checks run only for a copy in
+        ``<project>/.claude/skills/<skill>/``.
+
+    Returns
+    -------
+    list of str
+        Empty when the plan follows the advice.
+    """
+    if not plan.deep:
+        return []
+    out = []
+    if plan.body_lines > ADVISED_DEEP_LINES:
+        out.append(
+            f"the plan has {plan.body_lines} lines above the log, more than the "
+            f"advised {ADVISED_DEEP_LINES}"
+        )
+    claude = script.parent.parent.parent
+    if script.parent.parent.name != "skills" or claude.name != ".claude":
+        return out
+    if plan.status == "PROPOSAL":
+        for step in plan.steps:
+            for path in files_of(step, existing_only=True):
+                if not (claude.parent / path).exists():
+                    out.append(
+                        f"step {step.k} names `{path}`, which is not in the "
+                        "project; mark a new file with (new)"
+                    )
+    try:
+        text = (claude / "settings.json").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    # The command ends in ``python3 -I "$f" ask; exit 0``; JSON escapes the quotes.
+    if "plan_hook.py" in text and '\\"$f\\" ask;' not in text:
+        out.append(
+            ".claude/settings.json has no question gate; ask the user to run "
+            "Update agent files in the WhyGraph portal"
+        )
+    return out
+
+
+def files_of(step: Step, existing_only: bool = False) -> list[str]:
+    """Return the paths of a step's ``Files`` field, without marks and lines.
+
+    Parameters
+    ----------
+    step : Step
+        A step of a plan.
+    existing_only : bool
+        Leave out the paths with the mark ``(new)``.
+
+    Returns
+    -------
+    list of str
+        ``src/a.py (new)`` and ``src/a.py:12`` both give ``src/a.py``.
+    """
+    paths = []
+    for part in step.fields.get("Files", "").split(","):
+        raw = part.strip()
+        mark = _PATH_MARK_RE.search(raw)
+        if mark and existing_only and "new" in mark.group(0).lower():
+            continue
+        raw = _PATH_MARK_RE.sub("", raw).strip().strip("`").strip()
+        raw = _PATH_LINE_RE.sub("", raw)
+        if raw and not raw.startswith("("):
+            paths.append(raw)
+    return paths
+
+
 def hooks_warning(script: Path) -> str | None:
     """Return a warning when the project's settings hold no ``wg-plan`` hook.
 
@@ -393,8 +553,19 @@ def state(plan: Plan) -> list[str]:
         out.append(f"Failed attempts: step {k}: {plan.failed[k]}")
     stops = [f"STOP: the log says: {reason}" for reason in plan.stopped]
     for k, count in sorted(plan.failed.items()):
-        if count >= MAX_ATTEMPTS and not plan.is_done(k):
+        if count >= MAX_ATTEMPTS and not plan.is_done(k) and not plan.deep:
             stops.append(f"STOP: step {k} failed {count} attempts. Ask the user.")
+    if plan.deep:
+        if plan.parked:
+            out.append(f"Parked: step {', '.join(map(str, sorted(plan.parked)))}")
+        waiting = [k for k in _blocked(plan) if k not in plan.parked]
+        if waiting:
+            out.append(f"Waits for a parked step: step {', '.join(map(str, waiting))}")
+        for k in plan.to_park():
+            out.append(
+                f"PARK: step {k} failed {plan.failed[k]} attempts. Write "
+                f'"- Parked: step {k}:" with the reason and the question.'
+            )
     if not stops and plan.status not in ("DONE", "STOPPED"):
         ready = next_steps(plan)
         if not approved:
@@ -402,12 +573,26 @@ def state(plan: Plan) -> list[str]:
         elif ready:
             out.append(f"Next: step {', '.join(map(str, ready))}")
         elif plan.steps:
-            out.append("Next: Finish")
+            parked = " with the parked steps" if plan.parked else ""
+            out.append(f"Next: Finish{parked}")
     return out + stops
+
+
+def _blocked(plan: Plan) -> list[int]:
+    """The parked steps that are not done and each open step that depends on one."""
+    blocked: list[int] = []
+    for step in plan.steps:
+        if plan.is_done(step.k):
+            continue
+        if step.k in plan.parked or any(d in blocked for d in step.depends_on()):
+            blocked.append(step.k)
+    return blocked
 
 
 def next_steps(plan: Plan) -> list[int]:
     """Return the steps that are not done and whose ``Depends on`` steps are done.
+
+    In a deep plan a parked step and the steps that depend on it are left out.
 
     Parameters
     ----------
@@ -419,10 +604,12 @@ def next_steps(plan: Plan) -> list[int]:
     list of int
         Step numbers in file order.
     """
+    blocked = _blocked(plan)
     return [
         step.k
         for step in plan.steps
         if not plan.is_done(step.k)
+        and step.k not in blocked
         and all(plan.is_done(dep) for dep in step.depends_on())
     ]
 
@@ -453,9 +640,10 @@ def main(argv: list[str]) -> int:
         errors = check(plan)
         for error in errors:
             print(f"ERROR: {error}")
-        for warning in warnings(plan):
+        script = Path(__file__).resolve()
+        for warning in warnings(plan) + deep_warnings(plan, script):
             print(f"WARNING: {warning}")
-        hooks = hooks_warning(Path(__file__).resolve())
+        hooks = hooks_warning(script)
         if hooks:
             print(f"WARNING: {hooks}")
         if not errors:

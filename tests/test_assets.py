@@ -25,6 +25,7 @@ _CLAUDE_TREE = (
     "skills/wg-note/SKILL.md",
     "skills/wg-plan/SKILL.md",
     "skills/wg-plan/plan-format.md",
+    "skills/wg-plan/plan_check.py",
     "skills/wg-why/SKILL.md",
 )
 _CURSOR_TREE = (
@@ -123,6 +124,21 @@ def _make_source(tmp_path: Path) -> Path:
 def _claude_target() -> agents.AgentTarget:
     """Return the Claude Code agent target — the only one with assets in v1."""
     return agents.resolve_agent("claude")
+
+
+def test_install_skips_a_bytecode_cache(tmp_path: Path) -> None:
+    """A ``__pycache__`` beside a shipped script is never installed (plan 68)."""
+    src = _make_source(tmp_path)
+    cache = src / "skills" / "x" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "tool.cpython-312.pyc").write_bytes(b"\x00")
+    (src / "skills" / "x" / "stray.pyc").write_bytes(b"\x00")
+    project = tmp_path / "proj"
+    project.mkdir()
+    assets.install_assets(_claude_target(), project, source=src)
+    installed = {p.name for p in (project / ".claude").rglob("*")}
+    assert "__pycache__" not in installed
+    assert "stray.pyc" not in installed
 
 
 def test_install_writes_to_dest(tmp_path: Path) -> None:

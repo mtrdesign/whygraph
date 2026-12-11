@@ -24,6 +24,19 @@ Read [plan-format.md](plan-format.md) before you write a plan.
 - Do the steps yourself. Start no agent.
 - A step with its constraints in the plan needs no `wg-why` call.
 
+## Check the plan
+
+Run this command with the path of the plan:
+
+```text
+python3 "${CLAUDE_SKILL_DIR}/plan_check.py" <plan file>
+```
+
+- Run the command after you write the plan, after each failed attempt and when you continue a plan.
+- Correct each error that the command prints. Then run the command again.
+- If the command prints `STOP`, stop the run and ask the user.
+- If the command does not run, check the plan yourself.
+
 ## Write the plan
 
 1. If the argument names an existing plan, go to "Continue a plan".
@@ -40,12 +53,13 @@ Read [plan-format.md](plan-format.md) before you write a plan.
 12. Find each path and each symbol of the plan with CodeGraph.
 13. Move each claim that is not correct to "Open questions".
 14. Write the `Verdict` line: BUILD, SIMPLIFY or DROP, with one reason.
-15. Show the path of the plan, the verdict and the open questions.
-16. Ask the user to answer the questions and to approve the plan.
-17. Ask the user to allow one commit for each step. Then stop.
-18. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
-19. Write the answer about commits in the `Commits` line: yes or no.
-20. Write the current commit in the `Base` line.
+15. Check the plan with the command of "Check the plan".
+16. Show the path of the plan, the verdict and the open questions.
+17. Ask the user to answer the questions and to approve the plan.
+18. Ask the user to allow one commit for each step. Then stop.
+19. After the approval, change `Status` to APPROVED. Write the `Approved` line with the date.
+20. Write the answer about commits in the `Commits` line: yes or no.
+21. Write the current commit in the `Base` line.
 
 Do not change code before the user approves the plan. These answers apply:
 

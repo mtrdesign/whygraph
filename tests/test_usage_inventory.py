@@ -35,6 +35,7 @@ METERED_CALLS = frozenset({"complete", "stream_turn", "embed"})
 
 METERED_FUNCTIONS = frozenset(
     {
+        ("analyze/embeddings.py", "sync_batch"),
         ("analyze/llm_descriptor.py", "LlmDescriptor._describe_one"),
         ("analyze/llm_descriptor.py", "LlmDescriptor._synthesize"),
         ("analyze/note_suggestions.py", "_ask"),

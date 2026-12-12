@@ -24,6 +24,7 @@ SQLMODEL_TABLES = {
     "chat_message",
     "chat_session",
     "commit",
+    "commit_embedding",
     "commit_file_change",
     "core_bulk_pair",
     "core_commit",

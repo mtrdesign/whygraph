@@ -38,9 +38,15 @@ Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, the UI inve
   kind and match its header, layout, states and controls, reuse shared components and tokens, and
   name the page it followed. See [UI conventions as notes](../guide/notes.md#ui-conventions).
 - **A UI lens in `/wg-plan` reviews (Claude Code).** When the diff of a plan run changes a UI file, the
-  reviewer's brief adds UI checks: a duplicate component, a raw element, a literal value, a page that
-  differs from the one it copies, a missing state. See
+  reviewer adds UI checks: a duplicate component, a raw element, a literal value, a page that differs
+  from the one it copies, a missing state. The reviewer starts the first checks itself from the files
+  of the diff, so they also run when the brief has no `Lens: UI` line. See
   [The UI lens](../guide/planning.md#wg-plan-ui-lens).
+- **A notes lens in `/wg-plan` reviews (Claude Code).** The reviewer reads each changed file, gets its
+  team notes and reports a line of the diff that breaks a constraint or a convention note, with the
+  note number. Its answer counts the notes it saw (`Notes: <n>.`). See
+  [The notes lens](../guide/planning.md#wg-plan-notes-lens) and
+  [Notes as review rules](../guide/notes.md#review-rules).
 - **The plans folder at session start.** When `[plans].dir` is not `docs/plans`, the session-start hook
   names it, so that `/wg-plan` writes there.
 - **`.claude/worktrees/` in `.gitignore`.** Initialize and **Update agent files** add it.

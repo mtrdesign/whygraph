@@ -127,6 +127,20 @@ Some tips:
 In a [`/wg-plan`](planning.md#wg-plan-ui-lens) or [`/wg-plan-deep`](planning.md#wg-plan-deep) run, the agent also puts your convention notes into the
 reviewer's brief with the UI lens, and the reviewer reports each line that breaks one.
 
+## Notes as review rules { #review-rules }
+
+In a `/wg-plan` or `/wg-plan-deep` run, the `wg-reviewer` agent reads each changed file and gets its
+notes, then reports each line of the diff that breaks a **constraint** or a **convention** note (the
+[notes lens](planning.md#wg-plan-notes-lens)). A note that you write for the agent is then also a rule
+for its review. To make that work:
+
+- **Keep the body short and testable.** "A bulk delete takes at most 50 ids; more gives 400" is easy
+  to check against a line. "Be careful with deletes" is not.
+- **Use the right kind.** Only constraint and convention notes are review rules. A decision or a
+  context note explains the code, and the reviewer does not report against it.
+- **Anchor to the file or the folder.** A file gets at most five notes, so a narrow anchor keeps the
+  important one in. A note on the whole project reaches only the session start, never the reviewer.
+
 ## Project purpose { #project-purpose }
 
 A **purpose** is a special note (kind `purpose`, anchored to the whole project) that says in four short

@@ -48,6 +48,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import traceback
 from collections.abc import Callable
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -1340,6 +1341,12 @@ class ToolRegistry:
         Whether a chartable aggregate result gets a ``chart_ref``.
         ``False`` (the agent endpoint, which has no ``render_chart``) leaves
         the result unchanged. Default ``True``.
+    log_error_text : bool, optional
+        Whether the log line of an unexpected tool failure carries the
+        exception's text. ``False`` (the agent endpoint, whose callers'
+        arguments are never logged) logs the exception type and the stack
+        frames only, because an error text can quote an argument. Default
+        ``True``.
 
     Attributes
     ----------
@@ -1363,8 +1370,10 @@ class ToolRegistry:
         max_rationale_generations: int | None = None,
         note_origin: str | None = None,
         charts: bool = True,
+        log_error_text: bool = True,
     ) -> None:
         self._charts = charts
+        self._log_error_text = log_error_text
         if max_rationale_generations is None:
             max_rationale_generations = get_config().chat.max_rationale_generations
         self._generation_budget = max_rationale_generations
@@ -1698,7 +1707,18 @@ class ToolRegistry:
             _log.debug("chat tool %s: %s", name, exc)
             result = {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001 -- a tool must never kill the turn
-            _log.exception("chat tool %s failed unexpectedly", name)
+            if self._log_error_text:
+                _log.exception("chat tool %s failed unexpectedly", name)
+            else:
+                _log.error(
+                    "chat tool %s failed unexpectedly (%s)\n%s",
+                    name,
+                    type(exc).__name__,
+                    "\n".join(
+                        f"  {frame.filename}:{frame.lineno} in {frame.name}"
+                        for frame in traceback.extract_tb(exc.__traceback__)
+                    ),
+                )
             result = {"error": f"{name} failed: {type(exc).__name__}: {exc}"}
             outcome = "internal"
 

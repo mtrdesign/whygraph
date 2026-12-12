@@ -318,7 +318,7 @@ def test_budget_zero_has_its_own_note(semantic_world) -> None:
 
 
 def test_an_internal_outcome_hides_the_exception_text(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     def boom(**_kwargs):  # noqa: ANN003, ANN202
         raise RuntimeError("secret path /srv/x")
@@ -331,6 +331,11 @@ def test_an_internal_outcome_hides_the_exception_text(
     assert outcome == "internal"
     assert json.loads(text) == {"error": INTERNAL_ERROR_TEXT}
     assert "secret" not in text
+    # The server log names the tool, the exception type and the stack frames,
+    # never the exception's text: it can quote a caller's argument.
+    assert "get_commit failed unexpectedly (RuntimeError)" in caplog.text
+    assert "in boom" in caplog.text
+    assert "secret path" not in caplog.text
 
 
 def test_a_long_result_is_cut_at_the_endpoint_cap(

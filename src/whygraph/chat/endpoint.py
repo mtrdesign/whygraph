@@ -207,7 +207,9 @@ def run_endpoint_tool(
         jsonschema.validate(arguments, spec.parameters)
     except jsonschema.ValidationError as exc:
         return _error(f"invalid arguments for {name}: {exc.message}"), "error"
-    registry = ToolRegistry(max_rationale_generations=0, charts=False)
+    registry = ToolRegistry(
+        max_rationale_generations=0, charts=False, log_error_text=False
+    )
     text, outcome = registry.dispatch_outcome(name, arguments)
     if outcome == "internal":
         text = _error(INTERNAL_ERROR_TEXT)

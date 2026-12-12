@@ -56,8 +56,8 @@ file:
 - The [auto-rescan git hooks](../guide/scanning.md#keep-it-fresh) are installed (local projects).
 - For each agent you select, two HTTP MCP entries (`whygraph` and `codegraph`) are written to that
   agent's config file, and the
-  agent's bundled assets (an always-on block and two skills, plus `/wg-plan`, `/wg-plan-deep` and four
-  agents for Claude Code) are copied in: `.mcp.json` and `.claude/`
+  agent's bundled assets (an always-on block and two skills, plus `/wg-plan`, `/wg-plan-deep`,
+  `/wg-claude-md` and four agents for Claude Code) are copied in: `.mcp.json` and `.claude/`
   for Claude Code, and `.cursor/mcp.json` and `.cursor/` for Cursor. VS Code and Codex are no longer
   offered; wiring that WhyGraph wrote for them is removed. Each card names the port the
   entry uses - the portal's own. See [Connecting agents](agents.md).

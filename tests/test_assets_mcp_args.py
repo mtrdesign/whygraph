@@ -78,6 +78,28 @@ def test_skill_arguments_exist_in_the_tool_schemas() -> None:
                 assert name in schemas[tool], (tool, name)
 
 
+# Plan 73: Claude Code only, so not in the two-tree loop above.
+_CLAUDE_ONLY_SKILL_ARGS = {
+    "wg-claude-md": ("whygraph_propose_note", ()),
+}
+
+
+def test_claude_only_skill_tools_exist() -> None:
+    schemas = {
+        t.name: set(t.inputSchema.get("properties", {}))
+        for t in asyncio.run(mcp.list_tools())
+    }
+    for skill, (tool, names) in _CLAUDE_ONLY_SKILL_ARGS.items():
+        text = (
+            files("whygraph") / "assets" / "claude-code" / "skills" / skill / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        assert f"`{tool}`" in text, skill
+        assert tool in schemas, tool
+        for name in names:
+            assert f"`{name}" in text, (skill, name)
+            assert name in schemas[tool], (tool, name)
+
+
 def test_force_refresh_is_in_the_rationale_schema() -> None:
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     props = tools["whygraph_rationale_brief"].inputSchema["properties"]

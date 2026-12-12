@@ -43,6 +43,7 @@ Each agent also gets its bundled assets, small texts that teach it when to call 
 | **`wg-note`.** Proposes a project note | `.claude/skills/wg-note/SKILL.md` | `.cursor/skills/wg-note/SKILL.md` |
 | **`wg-plan`.** Writes, checks and runs a plan for a complex change, only when you type it | `.claude/skills/wg-plan/` (`SKILL.md`, `plan-format.md`, `plan_check.py`, `plan_hook.py`) | - |
 | **`wg-plan-deep`.** Asks first, has the plan audited, then does it without a question, only when you type it | `.claude/skills/wg-plan-deep/` (`SKILL.md`, `planning.md`, `plan-format.md`, `plan_check.py`) | - |
+| **`wg-claude-md`.** Writes a short project `CLAUDE.md`, or shortens the one you have, only when you type it | `.claude/skills/wg-claude-md/` (`SKILL.md`, `rules.md`, `claude_md_tool.py`) | - |
 | **Agents** for the two plan skills: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff, `wg-auditor` checks a deep plan | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md`, `wg-auditor.md` | - |
 
 The block tells the agent to prefer the portal's `codegraph_*` tools over grep and not to run the
@@ -386,7 +387,8 @@ the notes before a change, and the agent ends a task with a hand-off report. Cla
 list a skill in their slash menus as `/wg-why` and `/wg-note`. Claude Code also gets `/wg-plan` and
 `/wg-plan-deep`, which run only when you type them, and their four agents; see
 [Planning a complex change](../guide/planning.md#wg-plan) and
-[A deep plan that runs alone](../guide/planning.md#wg-plan-deep).
+[A deep plan that runs alone](../guide/planning.md#wg-plan-deep). Claude Code also gets
+[`/wg-claude-md`](#whygraph-claude-md), which writes or shortens the project's own `CLAUDE.md`.
 
 ## Writing a decision down { #whygraph-note }
 
@@ -448,6 +450,54 @@ notes, for example `Team instructions changed since the last session: 1 new (#15
 It names numbers, never a text, and at most ten of them. The portal remembers what it announced in its
 data directory, not in the repository, so a commit cannot forge or hide it.
 
+## Writing CLAUDE.md { #whygraph-claude-md }
+
+`/wg-claude-md` (Claude Code only, and only when you type it) keeps your project's root `CLAUDE.md`
+short. Claude Code loads that file in every session, so each line costs context on every task, and a
+long file hides the few rules that matter.
+
+- **When the project has a `CLAUDE.md`,** the skill shortens it. This is the main use. It keeps what
+  the code cannot show (commands, traps, rules that a person decided), drops what an agent can read
+  from the code, and moves a rule about one part of the code into a
+  [path rule file](https://code.claude.com/docs/en/memory#path-specific-rules),
+  `.claude/rules/<topic>.md` with a `paths:` list. Claude Code loads such a file only when it works on
+  a matching file.
+- **When there is no `CLAUDE.md`,** it writes one: the purpose and the stack, the main source folders,
+  the commands, the boundaries and up to eight traps that it found in the code, each with its file and
+  line. In our trial the result was about as good as Claude Code's `/init`.
+
+A run reads the old file and the project's manifests, asks you five questions in one message (what the
+agent gets wrong, what must stay, what it must never do, which command runs before a pull request, and
+whether you want four general working rules, by default no), then writes a draft in
+`.whygraph/claude-md/`, which git ignores. Nothing else changes before you approve.
+
+Its script, `claude_md_tool.py` (Python 3.9 or later, standard library only), checks the draft:
+
+- Every sentence of the old file that holds a rule ("never", "must", "only", "do not", "every",
+  "always", "keep" and similar) gets an id such as `R12` in `.whygraph/claude-md/old/rules.md`. The
+  draft is refused until a **ledger** (`.whygraph/claude-md/ledger.md`) puts each id under Kept, Moved
+  or Dropped. Each dropped rule is shown to you with its full text before you approve, and a rule marked
+  kept whose code names are missing from the draft gives a warning.
+- A token or a key in the draft stops the write, and the output never prints it.
+- A marker block of another tool (CodeGraph's, for example) and each HTML comment stay byte for byte.
+  `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/settings.json` and existing rule files are never
+  changed.
+
+You then choose **Write**, **Change** or **Cancel**. **Write** runs the script's `apply`, which writes
+exactly the approved text, keeps a copy of the old file in the work folder and refuses a path through a
+symlink. Look at the change with `git diff` (for a new file, `git add` and `git diff --cached`), and
+commit `CLAUDE.md` with its rule files.
+
+!!! note "Writes under `.claude/`"
+    Claude Code asks before an agent writes into `.claude/`, but `apply` runs as a command, so that
+    question does not appear for `.claude/rules/`. Your approval of the full draft and the permission
+    prompt for the `apply` command are the checks. Do not allow `apply` in advance.
+
+At the end the skill can offer up to five [project notes](../guide/notes.md), each a copy of the reason
+for one decision; it proposes only the ones you select. A rule that moved to a path rule file reaches
+Claude Code only: other agents that read `CLAUDE.md` do not load `.claude/rules/`, and the approval
+question says so.
+
 ## Removed in 2.11 { #removed-in-211 }
 
 WhyGraph 2.11 replaced the earlier commands and subagents with the block and two skills.
@@ -463,11 +513,6 @@ you edited. The sections below keep their old addresses so that a link to one st
 
 `/whygraph-review` and the `whygraph-reviewer` subagent are gone. To check a change against recorded
 reasons, ask your agent to run `wg-why` on the code that it changed.
-
-### Writing CLAUDE.md { #whygraph-claude-md }
-
-`/whygraph-claude-md` is gone. Write your `CLAUDE.md` by hand. WhyGraph's own block lives in
-`.claude/CLAUDE.md`, and the portal keeps it up to date.
 
 ### Evaluating an implementation { #whygraph-evaluator }
 

@@ -1336,6 +1336,10 @@ class ToolRegistry:
     note_origin : str, optional
         The origin recorded on notes ``propose_note`` creates, e.g.
         ``chat:<session id>``. ``None`` records none.
+    charts : bool, optional
+        Whether a chartable aggregate result gets a ``chart_ref``.
+        ``False`` (the agent endpoint, which has no ``render_chart``) leaves
+        the result unchanged. Default ``True``.
 
     Attributes
     ----------
@@ -1358,7 +1362,9 @@ class ToolRegistry:
         *,
         max_rationale_generations: int | None = None,
         note_origin: str | None = None,
+        charts: bool = True,
     ) -> None:
+        self._charts = charts
         if max_rationale_generations is None:
             max_rationale_generations = get_config().chat.max_rationale_generations
         self._generation_budget = max_rationale_generations
@@ -1422,7 +1428,8 @@ class ToolRegistry:
         it cannot address anything the model did not just compute.
         """
         if (
-            "error" in result
+            not self._charts
+            or "error" in result
             or result.get("truncated")
             or len(result.get("rows") or ()) < charts.MIN_CHART_ROWS
         ):
@@ -1580,7 +1587,11 @@ class ToolRegistry:
         if self.generations_used >= self._generation_budget:
             return {
                 "status": "not_generated",
-                "note": "generation budget exhausted this turn",
+                "note": (
+                    "no rationale card exists for this symbol yet"
+                    if self._generation_budget == 0
+                    else "generation budget exhausted this turn"
+                ),
                 "target": target_dict(target),
                 "notes": notes,
             }

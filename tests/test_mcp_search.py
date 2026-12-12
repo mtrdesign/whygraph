@@ -7,6 +7,7 @@ The semantic tests use no network: fixed vectors are written straight into
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -994,6 +995,33 @@ def test_the_indexing_fallback_requests_a_sync_too(semantic_db) -> None:
         result = _find_changes_resource(query="session reload")
     assert result["search"]["fallback"] == "indexing"
     assert asked == ["sync"]
+
+
+@pytest.mark.parametrize(
+    ("block", "fallback"),
+    [
+        ("role", "not_permitted"),
+        ("org_suspended", "not_permitted"),
+        ("budget_exceeded", "budget"),
+    ],
+)
+def test_a_caller_who_may_not_spend_gets_keyword_rows_without_a_call(
+    semantic_db, block: str, fallback: str
+) -> None:
+    # Plan 76: a viewer's search through /api/v1 must not pay for a query
+    # embed, and must not start a sync either (not even a System one).
+    _fusion_rows()
+    asked: list[str] = []
+    context = replace(
+        _bound(semantic_db.root, lambda: asked.append("sync")),
+        llm_allowed=False,
+        llm_block=block,
+    )
+    with use_project(context):
+        result = _find_changes_resource(query="session reload")
+    assert result["search"] == {"mode": "keyword", "fallback": fallback}
+    assert all(c["match"] != "semantic" for c in result["commits"])
+    assert semantic_db.calls == [] and asked == []
 
 
 def test_no_sync_is_requested_when_every_commit_has_a_row(semantic_db) -> None:

@@ -132,6 +132,7 @@ FALLBACK_INDEXING = "indexing"
 FALLBACK_BUDGET = "budget"
 FALLBACK_TIMEOUT = "timeout"
 FALLBACK_PROVIDER_ERROR = "provider_error"
+FALLBACK_NOT_PERMITTED = "not_permitted"
 
 SEMANTIC_FALLBACKS: tuple[str, ...] = (
     FALLBACK_NO_KEY,
@@ -139,6 +140,7 @@ SEMANTIC_FALLBACKS: tuple[str, ...] = (
     FALLBACK_BUDGET,
     FALLBACK_TIMEOUT,
     FALLBACK_PROVIDER_ERROR,
+    FALLBACK_NOT_PERMITTED,
 )
 """Why a search in semantic mode answered with the keyword list.
 
@@ -148,6 +150,9 @@ current space yet, or less than :data:`MIN_COVERAGE` of the default branch has
 a row in it. ``budget``: an exhausted hard-stopped budget. ``timeout``:
 the provider did not answer in :data:`QUERY_TIMEOUT_SEC` or could not be
 reached. ``provider_error``: any other failure of the query embed.
+``not_permitted``: the caller may not spend (a viewer, a suspended org); a
+caller whose hard-stopped budget is exhausted gets ``budget`` instead. Neither
+embeds the query or starts a sync.
 """
 
 _MISSING_VECTOR_SQL = text(
@@ -793,7 +798,9 @@ def semantic_ranked(
 
     Notes
     -----
-    In order: resolve the space (``no_key``), count the vectors
+    In order: a bound project whose caller may not spend answers at once
+    (``budget`` for an exhausted budget, otherwise ``not_permitted``),
+    resolve the space (``no_key``), count the vectors
     (``indexing`` when there is none, or while ``(embedded + failed) /
     total`` is below :data:`MIN_COVERAGE`; no query embed then), ask the
     budget (``budget``), embed the query
@@ -817,6 +824,16 @@ def semantic_ranked(
             keyword_fallback=found.fallback,
         )
 
+    ctx = current_project()
+    if ctx is not None and ctx.llm_allowed is False:
+        # A caller who may not spend starts no spend: no query embed and no
+        # sync, which would be charged to System.
+        reason = (
+            FALLBACK_BUDGET
+            if ctx.llm_block == "budget_exceeded"
+            else FALLBACK_NOT_PERMITTED
+        )
+        return keyword_answer(reason, None)
     try:
         space = space_key(get_config())
     except LlmError:

@@ -743,3 +743,18 @@ def test_the_route_reads_a_linked_projects_platform(
     assert body["source"] == "platform" and body["platform_url"]
     assert [i["id"] for i in body["instructions"]] == [4]
     assert body["file"] == {"state": "ok", "reason": None}
+
+
+def test_a_blocked_write_is_logged_once_for_each_change(
+    portal_project: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    p = portal_project
+    _team_rule(p, "Write your reports in STE.")
+    (p.root / RULES).write_text("my own rules\n")
+    state = p.client.app.state.portal
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="whygraph.portal.instructions"):
+        for _ in range(3):
+            assert ins.sync_instructions(state, p.id).state == "blocked"
+    lines = [r for r in caplog.records if "was not changed" in r.getMessage()]
+    assert len(lines) == 1 and "not written by WhyGraph" in lines[0].getMessage()

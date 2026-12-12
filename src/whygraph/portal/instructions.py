@@ -628,6 +628,23 @@ def _load_target(project_id: int) -> tuple[_Target | None, str | None]:
     return target, None
 
 
+_logged: dict[int, tuple[str, str | None]] = {}
+"""``projects.id`` -> the last ``(state, reason)`` a write or delete ended in."""
+
+
+def _note_state(project_id: int, result: SyncResult) -> SyncResult:
+    """Log a blocked write once for each change of state (plan 74 section 6)."""
+    now = (result.state, result.reason)
+    if _logged.get(project_id) != now and result.state == "blocked":
+        _log.warning(
+            "team instructions: project %s: the file was not changed: %s",
+            project_id,
+            result.reason,
+        )
+    _logged[project_id] = now
+    return result
+
+
 def off_reason(project_id: int) -> str | None:
     """Why the file is ``off`` for a project (not initialized, no Claude Code, not mounted).
 
@@ -680,8 +697,8 @@ def sync_instructions(
             if again is None:
                 return SyncResult("off", why)
             if found.outcome == "gone" or again.link_status in GONE_STATUSES:
-                return _gone(again.root)
-            return _apply(again.root, found.items)
+                return _note_state(project_id, _gone(again.root))
+            return _note_state(project_id, _apply(again.root, found.items))
     except Exception:  # noqa: BLE001 - the sync never fails its caller
         _log.warning(
             "team instructions: project %s: sync failed", project_id, exc_info=True

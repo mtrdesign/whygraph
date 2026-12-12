@@ -328,6 +328,12 @@ def test_linked_put_config_names_the_refused_keys(
     )
     assert areas.status_code == 403, areas.text
     assert areas.json()["keys"] == ["areas"]
+    search = portal.put(
+        f"/api/projects/{SLUG}/config",
+        json={"config": {"search": {"mode": "semantic"}}},
+    )
+    assert search.status_code == 403, search.text
+    assert search.json()["keys"] == ["search"]
     # A secret inside `config` is still the ordinary 422, value never echoed.
     secret = portal.put(
         f"/api/projects/{SLUG}/config",

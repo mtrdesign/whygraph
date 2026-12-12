@@ -629,7 +629,7 @@ describe("search params for the M2f-3 pages", () => {
       ...configSections("project", { production: false, source: "local" }),
       ...configSections("project", { production: true, source: "github" }),
     ].map((s) => s.id);
-    for (const id of [...projectIds, "general", "budgets", "agents", "access", "connections", "danger"]) {
+    for (const id of [...projectIds, "general", "budgets", "agents", "access", "connections", "agent-endpoint", "danger"]) {
       expect(PROJECT_SETTINGS_SECTIONS as readonly string[]).toContain(id);
     }
     const orgIds = [

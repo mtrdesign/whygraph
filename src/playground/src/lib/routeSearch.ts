@@ -177,6 +177,7 @@ export const PROJECT_SETTINGS_SECTIONS = [
   "agents",
   "access",
   "connections",
+  "agent-endpoint",
   "transfer",
   "danger",
 ] as const;

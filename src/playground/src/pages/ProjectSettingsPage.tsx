@@ -11,6 +11,7 @@ import { LinkNotice } from "../components/portal/LinkNotice";
 import { PlatformButtons } from "../components/portal/LinkedActions";
 import { LinkedCodegraph, LinkedHooks } from "../components/portal/LinkedHooks";
 import { ConfigForm, configSections } from "../components/portal/ConfigForm";
+import { ProjectAgentEndpoint } from "../components/portal/AgentEndpoint";
 import { ProjectConnectedPortals } from "../components/portal/ConnectedPortals";
 import { CopyButton } from "../components/portal/CopyButton";
 import { ImportingNotice, NotInitialized, ProjectUnavailable } from "../components/portal/EdgeStates";
@@ -253,6 +254,7 @@ export function ProjectSettingsPage() {
   // The payload decides (Q9); before it lands, the project's permissions do.
   const readOnly = reader || suspended || (linked ? true : (config.data?.read_only ?? !configurer));
   const showConnections = production && configurer;
+  const showAgentEndpoint = production && configurer;
   const showAccess = production && can(p, "project.access");
   const showUsage = can(p, "project.usage") && !linked;
   // Removing a project is an org action (ORG_REMOVE_PROJECT), not a project one.
@@ -276,6 +278,7 @@ export function ProjectSettingsPage() {
         ...(showAgents ? [{ id: "agents", label: "Agents" }] : []),
         ...(showAccess ? [{ id: "access", label: "Access" }] : []),
         ...(showConnections ? [{ id: "connections", label: "Connected machines" }] : []),
+        ...(showAgentEndpoint ? [{ id: "agent-endpoint", label: "Agent endpoint" }] : []),
         ...(showTransfer ? [{ id: "transfer", label: "Export and import" }] : []),
       ];
   if (showDanger) sections.push({ id: "danger", label: "Danger zone" });
@@ -327,6 +330,7 @@ export function ProjectSettingsPage() {
           {showAgents && <Agents project={p} canSetup={canSetup} />}
           {showAccess && <ProjectAccess slug={slug} />}
           {showConnections && <ProjectConnectedPortals slug={slug} />}
+          {showAgentEndpoint && <ProjectAgentEndpoint slug={slug} />}
           {showTransfer && <TransferSection slug={slug} importing={!!p.importing} />}
         </>
       )}

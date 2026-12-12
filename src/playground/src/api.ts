@@ -2199,6 +2199,37 @@ export const accessApi = (slug: string) => {
   };
 };
 
+/** One agent token of a project's agent endpoint (`portal/agent_endpoint_routes.py`); the raw token is never in a list. */
+export interface AgentToken {
+  uid: string;
+  name: string;
+  created_by: string | null;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revoked_reason: string | null;
+}
+
+export interface AgentEndpointData {
+  enabled: boolean;
+  files: boolean;
+  url: string;
+  max_tokens: number;
+  tokens: AgentToken[];
+}
+
+export const agentEndpointApi = (slug: string) => {
+  const base = `/projects/${encodeURIComponent(slug)}/agent-endpoint`;
+  return {
+    get: () => get<AgentEndpointData>(base),
+    patch: (body: { enabled?: boolean; files?: boolean }) =>
+      send<{ enabled: boolean; files: boolean }>("PATCH", base, body),
+    // The only answer that carries the raw token: show it once, never cache it.
+    createToken: (name: string) => send<AgentToken & { token: string }>("POST", `${base}/tokens`, { name }),
+    revokeToken: (uid: string) => sendEmpty("DELETE", `${base}/tokens/${encodeURIComponent(uid)}`),
+  };
+};
+
 /** One persisted security event (`portal/audit_store.py` `_row`). */
 export interface AuditEventRow {
   id: number;

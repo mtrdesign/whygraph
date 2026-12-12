@@ -188,6 +188,13 @@ beforeEach(() => {
     }),
     "GET /api/portal/defaults": () => ({ config: {}, secrets: secrets(), no_provider_key: false, read_only: false }),
     "GET /api/projects/alpha/search-index": () => searchIndex(),
+    "GET /api/projects/alpha/agent-endpoint": () => ({
+      enabled: false,
+      files: false,
+      url: "https://acme.example.com/mcp/alpha/agent",
+      max_tokens: 20,
+      tokens: [],
+    }),
     "PUT /api/projects/alpha/config": (body) => ({ config: body?.config ?? {}, secrets: secrets(), import: IMPORT }),
     "PATCH /api/projects/alpha": (body) => project({ name: body?.name }),
     "POST /api/projects/alpha/init": (body) => ({

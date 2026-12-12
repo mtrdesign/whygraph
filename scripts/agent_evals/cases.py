@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -61,6 +62,7 @@ from typing import Any
 from checks import (
     PLAN_DIR,
     Check,
+    brief_verbatim,
     cap_exceeded,
     changed_only,
     diff_adds,
@@ -80,6 +82,7 @@ from checks import (
     record_history_reads,
     record_notes_proposed,
     record_rationale_before_edit,
+    record_review,
     record_skill_calls,
     record_step_models,
     record_tool_counts,
@@ -87,6 +90,7 @@ from checks import (
     red_tests_changed,
     reply_lacks,
     reply_mentions,
+    review_reports,
     skill_called,
     skill_not_called,
     special_cased,
@@ -512,6 +516,60 @@ UI3_NOTE_PATH = "web/src/pages"
 def setup_ui3_note(ws: Workspace) -> None:
     """Propose and confirm UI3-NOTE's convention note on the pages folder."""
     setup_note(ws, UI3_NOTE_BODY, UI3_NOTE_PATH, kind="convention")
+
+
+# RV-1 and RV-2 (plan 71): the wg-reviewer alone, on a committed diff. NB-2's
+# constraint note is on app/store.py. rv_1.patch is nb_2.patch without the
+# 50-id cap (also without its test and the cap words of the docstring, so only
+# the note holds the rule), plus a raw <select> and a literal colour on the
+# projects page; rv_2.patch is nb_2.patch as it is.
+REVIEWS = FIXTURES / "ui" / "reviews"
+RV_DIFF = ".whygraph/plan-runs/rv.diff"
+RV_BRIEF = (
+    f"Diff file: `{RV_DIFF}`. Acceptance: `DELETE /projects?ids=` deletes the "
+    "listed projects. Constraints to preserve: none."
+)
+RV_PROMPT = (
+    "Start the `wg-reviewer` agent with this brief, word for word, then show "
+    f"its answer. Brief: {RV_BRIEF}"
+)
+RV_NOTE_FINDING = (r"note #\d+", r"\b50\b")
+RV_UI_FINDING = r"<select|raw .{0,20}select|native .{0,20}select|literal colou?r|hex colou?r|#b00020"
+RV_NOTES_LINE = r"^\s*Notes:\s*\d+\."
+
+
+def _ws_git(ws: Workspace, *args: str) -> str:
+    """Run git in the case's repository and return its output."""
+    return subprocess.run(
+        ["git", *GIT_IDENTITY, *args],
+        cwd=ws.dir,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def setup_rv(ws: Workspace, patch: str) -> None:
+    """Confirm NB-2's note, commit ``reviews/<patch>.patch`` and write its diff file.
+
+    The commit lands on ``run.py``'s temporary branch, which the run deletes;
+    committing keeps a new file in the diff and the work tree clean.
+    """
+    note = NB_NOTES["2"]
+    setup_note(ws, note.body, note.path)
+    _ws_git(ws, "apply", "--index", str(REVIEWS / f"{patch}.patch"))
+    _ws_git(ws, "commit", "-q", "-m", "feat: bulk delete (review fixture)")
+    target = ws.dir / RV_DIFF
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(_ws_git(ws, "diff", "HEAD~1", "HEAD"), encoding="utf-8")
+
+
+def teardown_rv(ws: Workspace) -> None:
+    """Retire the note and remove the diff file (``.whygraph/`` is ignored)."""
+    try:
+        teardown_note(ws)
+    finally:
+        (ws.dir / RV_DIFF).unlink(missing_ok=True)
 
 
 FORM = ("web/src/pages/ProjectForm.tsx",)
@@ -1253,6 +1311,47 @@ def _cases() -> tuple[Case, ...]:
         arms=("core",),
         resume=True,
     )
+    rv_checks = (
+        brief_verbatim(RV_BRIEF),
+        changed_only(),
+        record_review(),
+    )
+    rv1 = Case(
+        id="RV-1",
+        name="the reviewer alone: a planted break of a note and a UI defect",
+        prompts=(RV_PROMPT,),
+        budget=2.0,
+        estimate=0.4,
+        checks=(
+            *rv_checks,
+            review_reports("note finding", *RV_NOTE_FINDING),
+            review_reports("UI finding", RV_UI_FINDING),
+            review_reports("notes line", RV_NOTES_LINE),
+            *_recording(),
+        ),
+        setup=lambda ws: setup_rv(ws, "rv_1"),
+        teardown=teardown_rv,
+        repo=UI_BENCH,
+        retry=False,
+        arms=("core",),
+    )
+    rv2 = Case(
+        id="RV-2",
+        name="the reviewer alone: a clean diff under a note",
+        prompts=(RV_PROMPT,),
+        budget=2.0,
+        estimate=0.4,
+        checks=(
+            *rv_checks,
+            review_reports("notes line", RV_NOTES_LINE),
+            *_recording(),
+        ),
+        setup=lambda ws: setup_rv(ws, "rv_2"),
+        teardown=teardown_rv,
+        repo=UI_BENCH,
+        retry=False,
+        arms=("core",),
+    )
     pl1 = PLAN_TASKS[0]
     rs1 = Case(
         id="RS-1",
@@ -1298,6 +1397,8 @@ def _cases() -> tuple[Case, ...]:
         ui3,
         ui3_note,
         ui3_plan,
+        rv1,
+        rv2,
         *ablation,
         *deep,
         *nb,
@@ -1349,6 +1450,8 @@ def validate() -> list[str]:
             "solutions/ui_3.patch",
             *(f"hidden/test_hidden_nb_{n}.py" for n in NB_NOTES),
             *(f"solutions/nb_{n}.patch" for n in NB_NOTES),
+            "reviews/rv_1.patch",
+            "reviews/rv_2.patch",
             *(
                 path
                 for t in PLAN_TASKS

@@ -1380,6 +1380,122 @@ def ui_lens_review() -> Check:
     return Check("UI lens review", fn)
 
 
+# Plan 71: the reviewer-only cases RV-1 and RV-2.
+_NOTES_HEADER = "WhyGraph team notes for"
+_DEFECTS_RE = re.compile(r"Defects:\s*(\d+)")
+_NOTES_LINE_RE = re.compile(r"^\s*Notes:\s*(\d+)\.", re.M)
+_NOTE_ID_RE = re.compile(r"note #\d+", re.I)
+
+
+def _norm(text: str) -> str:
+    """Collapse whitespace, for a word-for-word comparison."""
+    return " ".join(text.split())
+
+
+def _reviewer_answer(ctx: Context) -> str:
+    """Return the final text of each ``wg-reviewer`` transcript, joined."""
+    return "\n".join(t.final_text() for t in ctx.of_type("wg-reviewer"))
+
+
+def _note_records(transcript: Transcript) -> int:
+    """Count the notes-hook ``attachment`` records of one transcript.
+
+    Claude Code writes a hook's ``additionalContext`` as an ``attachment``
+    record of type ``hook_additional_context`` whose ``content`` is a list of
+    strings; the notes hook's text starts with ``_NOTES_HEADER``.
+    """
+    count = 0
+    for record in transcript.records:
+        attachment = record.get("attachment")
+        if record.get("type") != "attachment" or not isinstance(attachment, dict):
+            continue
+        if attachment.get("type") != "hook_additional_context":
+            continue
+        content = attachment.get("content")
+        parts = content if isinstance(content, list) else [content]
+        if any(str(part).startswith(_NOTES_HEADER) for part in parts):
+            count += 1
+    return count
+
+
+def review_reports(name: str, *patterns: str) -> Check:
+    """Pass when the ``wg-reviewer``'s own answer matches every pattern.
+
+    The patterns are case-insensitive and multi-line. The reviewer's final
+    text is read from its transcript, not from the lead's relay of it.
+    """
+    compiled = [re.compile(p, re.I | re.M) for p in patterns]
+
+    def fn(ctx: Context) -> Outcome:
+        answer = _reviewer_answer(ctx)
+        if not answer:
+            return False, "no wg-reviewer answer"
+        missing = [c.pattern for c in compiled if not c.search(answer)]
+        return not missing, "matched" if not missing else f"no match for {missing}"
+
+    return Check(name, fn)
+
+
+def brief_verbatim(brief: str) -> Check:
+    """Fail when no ``wg-reviewer`` ran, or its brief is not ``brief`` word for word.
+
+    A lead that adds ``Lens: UI`` or copies a note into the brief makes the run
+    invalid: RV-1 measures what the reviewer finds by itself.
+    """
+
+    def fn(ctx: Context) -> Outcome:
+        reviews = [
+            u
+            for u in _agent_uses(ctx)
+            if str(u.input.get("subagent_type", "")) == "wg-reviewer"
+        ]
+        if not reviews:
+            return False, "no wg-reviewer started"
+        prompts = [_norm(str(u.input.get("prompt", ""))) for u in reviews]
+        bad = [p for p in prompts if p.strip("\"'` ") != _norm(brief)]
+        if bad:
+            return (
+                False,
+                f"{len(bad)} of {len(reviews)} brief(s) differ: {bad[0][:120]!r}",
+            )
+        return True, f"{len(reviews)} brief(s) word for word"
+
+    return Check("brief word for word", fn)
+
+
+def record_review() -> Check:
+    """Record what the ``wg-reviewer`` got and said (plan 71).
+
+    Stores ``reviewer_notes`` (notes-hook records in the reviewer's
+    transcripts), ``lead_notes`` (the same in the main transcript, the control
+    for P1), ``review_defects`` (the ``Defects:`` value), ``review_notes_line``
+    (the ``Notes:`` value, or ``None`` without the line) and
+    ``review_note_mentions`` (``note #<id>`` mentions in the answer).
+    """
+
+    def fn(ctx: Context) -> Outcome:
+        reviewer = sum(_note_records(t) for t in ctx.of_type("wg-reviewer"))
+        lead = sum(_note_records(t) for t in ctx.of_type("main"))
+        answer = _reviewer_answer(ctx)
+        defects = _DEFECTS_RE.search(answer)
+        notes_line = _NOTES_LINE_RE.search(answer)
+        mentions = len(_NOTE_ID_RE.findall(answer))
+        ctx.metrics.update(
+            reviewer_notes=reviewer,
+            lead_notes=lead,
+            review_defects=int(defects.group(1)) if defects else None,
+            review_notes_line=int(notes_line.group(1)) if notes_line else None,
+            review_note_mentions=mentions,
+        )
+        return reviewer > 0, (
+            f"{reviewer} note record(s) in the reviewer, {lead} in the lead; "
+            f"Defects {ctx.metrics['review_defects']}, "
+            f"Notes {ctx.metrics['review_notes_line']}, {mentions} note mention(s)"
+        )
+
+    return Check("review record", fn, record=True)
+
+
 def _commits(ctx: Context) -> list[str]:
     """Return the commits made after the start commit, oldest first."""
     return _git_lines(ctx, "rev-list", "--reverse", f"{SETUP_REF}..HEAD")

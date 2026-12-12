@@ -176,7 +176,7 @@ that lists or searches notes; confirmed notes arrive with the rationale card and
 | Parameter | Type | Description |
 |---|---|---|
 | `body` | str | The note, at most 1,000 characters, no control characters other than newlines. |
-| `kind` | `"decision"` \| `"constraint"` \| `"gotcha"` \| `"convention"` | What it records. |
+| `kind` | `"decision"` \| `"constraint"` \| `"gotcha"` \| `"convention"` \| `"instruction"` | What it records. An `instruction` is a [team instruction](../guide/notes.md#team-instructions): `project_wide` only, at most 500 characters, no `@`, code fence, `<!--`, `</` or invisible character; only a project admin confirms it, and it never comes back through a card or `whygraph://note/{id}`. |
 | `qualified_name` | str | Anchor: a symbol. A name defined in several files is refused; anchor the file or lines instead. |
 | `path` | str | Anchor: a file or folder. With `line_start` and `line_end`, a line range of that file. |
 | `line_start`, `line_end` | int | The lines of a range anchor (1-indexed, inclusive). |
@@ -189,7 +189,8 @@ Give **exactly one** anchor: `qualified_name`, `path` (with optional lines), `ar
 portal page where a person reviews it (`/p/<slug>/notes?id=<id>`), and `duplicate` is `true` when the
 same text on the same anchor already existed (the existing note is returned and nothing new is
 created). When the match is another member's pending proposal, `note` is left out. A project-wide
-note, or one on a top-level folder, needs a second person to confirm it.
+note, or one on a top-level folder, needs a second person to confirm it. On a linked project whose
+platform lacks the `note_instructions` capability, an `instruction` fails with `note_unsupported`.
 
 The proposer is the local user, or on a [linked project](#linked-projects) the user of the
 connection token. Optional result keys: `anchor_downgraded` (`from`, `to`, `reason`: `not_pushed` or

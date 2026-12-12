@@ -117,6 +117,12 @@ are not affected. Importing the same bundle again adds the rest, since the targe
   target still has confirmed (say, after an earlier import), the revision arrives as a **proposed**
   revision of the target's note and is counted as `downgraded`. Confirming it retires the target's
   version as usual; until then agents keep reading the target's.
+- **A team instruction arrives as a proposal.** A confirmed
+  [team instruction](../guide/notes.md#team-instructions) in the bundle lands **proposed** and is counted
+  as `downgraded`, so a project admin of the target confirms it before any agent follows it. One that
+  breaks the target's rules (an invisible character, `@`, a tag) is skipped and counted as "team
+  instructions that break the rules here". A portal older than this release refuses a bundle that holds
+  an instruction.
 - **Chats become yours.** They are added to the importer's chats (on a local portal, to the single
   local user's) and can be continued or deleted like any other. A chat the importer already has is not
   added twice.

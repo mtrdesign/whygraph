@@ -287,6 +287,10 @@ A confirmed [project purpose](notes.md#project-purpose) is a project-wide note: 
 with `find_notes` like any other, and it counts in the overview's `team_notes` number. The overview
 itself never carries its text. A proposed purpose is never read, and a linked project has none.
 
+`find_notes` never returns a [team instruction](notes.md#team-instructions): those reach Claude Code
+through its rules file, not the assistant. A proposed instruction shows on its card as one that Claude
+Code follows in every session, with **Review**, because only a project admin confirms it.
+
 The assistant cites a note as `note #12`. Note text is data about the project: it never changes how
 the assistant behaves. The assistant's starting overview carries only a **count** of project-wide
 notes; it fetches their text with `find_notes` when your question is about conventions or constraints.

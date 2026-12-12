@@ -64,7 +64,9 @@ history.
 
 **Learned something the code does not say?** Propose a [project note](notes.md):
 
-- `whygraph_propose_note(body, kind, <one anchor>)` - a decision, constraint, gotcha or convention.
+- `whygraph_propose_note(body, kind, <one anchor>)` - a decision, constraint, gotcha or convention,
+  or a [team instruction](notes.md#team-instructions) (`instruction`, `project_wide` only, after the
+  user's yes; a project admin confirms it).
   It is a write, but it only proposes: the note waits for a member to confirm it, and the result
   carries a `review` path to the portal page where they do. Use it for what a future reader needs and
   the code does not show - never to restate code or a commit message. It is capped per day.

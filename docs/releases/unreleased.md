@@ -1,12 +1,21 @@
 # Unreleased
 
-Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, **Suggest notes** drafts a project's first notes from its history, the UI inventory is removed, and the hook helpers close a letter-case gap.
+Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, **team instructions** that every member's Claude Code follows, **Suggest notes** drafts a project's first notes from its history, the UI inventory is removed, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
 
 ## Changes
 
+- **Team instructions (Claude Code).** A new note kind, `instruction`: a rule that Claude Code
+  follows, like a line in `CLAUDE.md`, in every session of every member of the project. Any contributor
+  proposes one (the Notes page has **Propose a team instruction**, and the agent offers one after you
+  correct how it works); only a project admin confirms it. The portal writes the confirmed set into
+  `.claude/rules/whygraph-instructions.md`, keeps it out of git through `info/exclude`, and never
+  changes a file it did not write or one git tracks. The project's Overview shows the set and the
+  file's state, and the next session start names what changed. Linked checkouts start to follow the
+  platform's instructions **with no step**. Run **Update agent files** once before Claude Code offers or
+  proposes one. See [Team instructions](../guide/notes.md#team-instructions).
 - **Suggest notes.** A new card on the Notes page proposes up to ten notes from what your team already
   wrote: review comments, pull request descriptions, reverts, fixes and rule documents. Each proposal
   shows the exact words it comes from, with a link, and waits for a person to confirm it. Project admins

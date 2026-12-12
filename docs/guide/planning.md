@@ -39,6 +39,8 @@ The block tells the agent to:
 - keep **protected behaviour**: a constraint or a risk on a card, and a confirmed note. When the task
   conflicts with it, the agent stops and tells you;
 - use `wg-note` after you correct it on protected behaviour;
+- after you correct how it works, offer one time to propose a
+  [team instruction](notes.md#team-instructions), and propose it only after your yes (Claude Code);
 - before it corrects a defect, write four lines in the chat: the behaviour now, the correct
   behaviour, the behaviour that must not change, and the test that fails now; then write that test
   first when the project has tests (Claude Code);
@@ -104,6 +106,12 @@ this" about the code. It proposes only a rule that you stated or confirmed, neve
 A personal preference ("I prefer short answers") stays in the agent's own memory, not in a note. A note holds a fact about the code that other team
 members need, never a personal preference, code or a secret. The note waits in the portal until a
 member confirms it. Until then, no agent reads it.
+
+`wg-note` also proposes a [team instruction](notes.md#team-instructions) (kind `instruction`): a rule
+for how all the team's agents work, such as "write each report as a short list". The agent first makes
+sure that you want it for the full team, anchors it to the whole project and keeps it under 500
+characters with no `@`. It tells you that a project admin must confirm it, and that only Claude Code
+follows it.
 
 ### The hand-off report
 
@@ -219,7 +227,8 @@ a time, and skips deleted and binary files. It then:
 
 - checks each added or removed line against each **constraint** and **convention** note of its file,
   and reports a line that breaks one, with `note #<id>` in the trigger;
-- uses the other kinds of note (decision, gotcha) only to understand the code;
+- uses the other kinds of note (decision, gotcha) only to understand the code (a
+  [team instruction](notes.md#team-instructions) is not a note of a file: Claude Code loads it as a rule);
 - reports a note only for a line of the diff, never as a pre-existing defect;
 - reports the line with "Ask the user" as the correction when the acceptance items need it to break
   a note;

@@ -107,6 +107,7 @@ from whygraph.core.context import use_project
 from whygraph.db import get_session as project_session
 from whygraph.db.models import ChatMessage, ChatSession, ImportedChat, ProjectImport
 from whygraph.portal import audit as audit_mod
+from whygraph.portal import agent_tokens
 from whygraph.portal import audit_store, auth_routes, connections, notes_routes
 from whygraph.portal import db as portal_db
 from whygraph.portal import org_routes
@@ -117,6 +118,7 @@ from whygraph.portal import runner as runner_mod
 from whygraph.portal import webhook
 from whygraph.portal.deps import load_org_access, project_role_for
 from whygraph.portal.models import (
+    AgentToken,
     AuditEvent,
     ConnectionToken,
     Invitation,
@@ -1053,6 +1055,96 @@ def test_a_project_of_a_deleted_org_is_purged_but_not_restored(
     _ok(restore_org(w.client, "quokka"))
     w.sign_in("ann")
     assert _ok(w.client.get(at("quokka") + "/api/projects")) == {"projects": []}
+
+
+def _agent_token(org: str, slug: str = "api") -> str:
+    """Issue an agent token on ``org``/``slug`` directly (plan 77; its routes are a later step)."""
+    project = project_row(org, slug)
+    assert project is not None
+    with portal_db.get_session() as session:
+        return agent_tokens.issue(
+            session, project=project, name="Engage chat", created_by=project.created_by
+        )
+
+
+def _agent_row(token: str) -> AgentToken:
+    with portal_db.get_session() as session:
+        row = session.exec(
+            select(AgentToken).where(
+                AgentToken.token_hash == sessions_mod.hash_token(token)
+            )
+        ).one()
+        session.expunge(row)
+        return row
+
+
+def _agent_lookup(token: str) -> agent_tokens.AgentAccess | agent_tokens.Refusal:
+    with portal_db.get_session() as session:
+        return agent_tokens.lookup(session, token)
+
+
+def _unrevoke(token: str) -> None:
+    """Make a revoked agent token live again: a row the soft delete did not reach."""
+    with portal_db.get_session() as session:
+        session.exec(
+            update(AgentToken)
+            .where(col(AgentToken.token_hash) == sessions_mod.hash_token(token))
+            .values(revoked_at=None, revoked_reason=None)
+        )
+
+
+def test_a_project_delete_and_purge_revoke_agent_tokens_and_restore_revives_none(
+    world: World,
+) -> None:
+    w = world
+    connected(w)
+    imported_ok(w)
+    token = _agent_token("acme")
+    assert isinstance(_agent_lookup(token), agent_tokens.AgentAccess)
+
+    _ok(remove_project(w.client, "acme", "api"))
+    assert _agent_row(token).revoked_reason == "project_deleted"
+    _ok(restore_project(w.client, "acme"))
+    assert _agent_row(token).revoked_reason == "project_deleted"
+    assert _agent_lookup(token) == agent_tokens.Refusal(
+        "token_revoked", "project_deleted"
+    )
+
+    # The removal revokes before its delete, which sets project_id to NULL.
+    live = _agent_token("acme")
+    _ok(remove_project(w.client, "acme", "api"))
+    _unrevoke(live)
+    _ok(purge_project(w.client, "acme", "api"))
+    row = _agent_row(live)
+    assert (row.revoked_reason, row.project_id) == ("project_deleted", None)
+
+
+def test_an_org_delete_and_purge_revoke_agent_tokens_and_restore_revives_none(
+    world: World,
+) -> None:
+    w = world
+    connected(w)
+    imported_ok(w)
+    token = _agent_token("acme")
+
+    _ok(owner_delete_org(w.client, "acme"))
+    assert _agent_row(token).revoked_reason == "org_deleted"
+    _ok(restore_org(w.client, "acme"))
+    assert _agent_row(token).revoked_reason == "org_deleted"
+    assert _agent_lookup(token) == agent_tokens.Refusal("token_revoked", "org_deleted")
+
+    # The purge revokes before its deletes, which set org_id / project_id to NULL.
+    live = _agent_token("acme")
+    _ok(owner_delete_org(w.client, "acme"))
+    assert _agent_row(live).revoked_reason == "org_deleted"
+    _unrevoke(live)
+    _ok(purge_org(w.client, "acme"))
+    row = _agent_row(live)
+    assert (row.revoked_reason, row.org_id, row.project_id) == (
+        "org_deleted",
+        None,
+        None,
+    )
 
 
 def test_the_admin_routes_need_an_admin_session(prod_world: ProdWorld) -> None:

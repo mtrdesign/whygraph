@@ -47,13 +47,15 @@ GITHUB_URL_ENV = "WHYGRAPH_GITHUB_URL"
 DEFAULT_GITHUB_URL = "https://github.com"
 """The web root when :data:`GITHUB_URL_ENV` is unset."""
 
-TOKEN_PATTERN = re.compile(r"(?:gh[opsur]_[A-Za-z0-9_.-]{8,}|wgc_[A-Za-z0-9_-]{8,})\**")
+TOKEN_PATTERN = re.compile(
+    r"(?:gh[opsur]_[A-Za-z0-9_.-]{8,}|wgc_[A-Za-z0-9_-]{8,}|wga_[A-Za-z0-9_-]{8,})\**"
+)
 """Anything shaped like a GitHub token, plus the ``*`` a tool masked its tail with.
 
 Installation tokens are long (``ghs_<app id>_<JWT>``) and ``gh auth status``
 prints most of one with only the tail masked, so scrubbing exact values
 alone would miss it. WhyGraph's own connection tokens (``wgc_...``, M2e)
-match too.
+and agent tokens (``wga_...``, plan 77) match too.
 """
 
 PROVIDER_KEY_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}")
@@ -447,8 +449,8 @@ def redact_tokens(text: str) -> str:
     Returns
     -------
     str
-        ``text`` with each match replaced by e.g. ``ghs_***``, ``wgc_***`` or
-        ``sk-***``.
+        ``text`` with each match replaced by e.g. ``ghs_***``, ``wgc_***``,
+        ``wga_***`` or ``sk-***``.
     """
     text = TOKEN_PATTERN.sub(lambda m: m.group()[:4] + "***", text)
     return PROVIDER_KEY_PATTERN.sub(lambda m: m.group()[:3] + "***", text)

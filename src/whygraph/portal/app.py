@@ -107,6 +107,7 @@ from whygraph.services.codegraph import configure_lock_dir
 from whygraph.services.codegraph.writer_lock import portal_lock_dir
 from . import (
     agent_calls,
+    agent_tokens,
     audit_store,
     budgets,
     connections,
@@ -706,7 +707,7 @@ async def _check_base_url(state: PortalState) -> None:
 
 
 async def _sweep_connections() -> None:
-    """Sweep connection tokens at start and every hour; never fatal (M2e section 4.3)."""
+    """Sweep connection and agent tokens at start and every hour; never fatal (M2e section 4.3, plan 77)."""
     while True:
         try:
             revoked, deleted = await anyio.to_thread.run_sync(connections.sweep)
@@ -717,6 +718,13 @@ async def _sweep_connections() -> None:
                 _log.info(
                     "connection token sweep: %d expired, %d deleted", revoked, deleted
                 )
+        try:
+            revoked, deleted = await anyio.to_thread.run_sync(agent_tokens.sweep)
+        except Exception:  # noqa: BLE001 -- a failed sweep is retried next hour
+            _log.exception("agent token sweep failed")
+        else:
+            if revoked or deleted:
+                _log.info("agent token sweep: %d revoked, %d deleted", revoked, deleted)
         await anyio.sleep(CONNECTION_SWEEP_EVERY_SEC)
 
 

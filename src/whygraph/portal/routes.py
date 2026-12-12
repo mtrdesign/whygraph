@@ -108,7 +108,7 @@ from whygraph.services.github import (
     remote_identity,
 )
 
-from . import connections, instructions, search_index, sessions, updates
+from . import agent_tokens, connections, instructions, search_index, sessions, updates
 from .agent_hook_routes import LINKED_NOTES
 from .audit import audit
 from .budgets import reload_org_budgets
@@ -2781,6 +2781,7 @@ def soft_delete_project(state: PortalState, project: BoundProject, by: int) -> N
             if row[1] is not None:
                 raise ProjectGone("org_deleted")
             connections.revoke_for_project(session, project.id, "project_deleted")
+            agent_tokens.revoke_for_project(session, project.id, "project_deleted")
             session.exec(
                 sa_update(Project)
                 .where(col(Project.id) == project.id)
@@ -2957,6 +2958,7 @@ def _remove_project(
         if row is not None:
             # Before the delete, which sets the tokens' project_id to NULL.
             connections.revoke_for_project(session, project.id, "project_deleted")
+            agent_tokens.revoke_for_project(session, project.id, "project_deleted")
             session.delete(row)
     remove_run_files(state.data_dir, runs)
     if root_ok and state.mode != "production":

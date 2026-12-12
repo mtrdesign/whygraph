@@ -21,6 +21,17 @@ Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, `/wg-claude
   rule file under `.claude/rules/`, and accounts for every rule of the old file in a ledger that you
   see before anything is written. Only when you type it. See
   [Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md).
+- **Chat ranks its history search.** `find_changes`, the tool that finds a commit from a description
+  of behaviour, now returns the best matches first and no longer needs every word to be in one
+  commit: commits that hold every word come first, then commits that hold some of them, marked
+  `match: some`. A word matches its other forms, a path or an area narrows the search before the
+  ranking, and the rows that do not fit a result are named so the assistant can fetch them. Before,
+  a question in words that no commit held returned nothing. Every project gets this with its next
+  portal start; it needs no key and costs nothing. See
+  [Searching the history](../guide/chat.md#searching-the-history).
+- **The notes search takes several words.** The search box of the Notes page and Chat's `find_notes`
+  find the notes that hold every word, in any order. A phrase in double quotes is still found as
+  written.
 - **Suggest notes.** A new card on the Notes page proposes up to ten notes from what your team already
   wrote: review comments, pull request descriptions, reverts, fixes and rule documents. Each proposal
   shows the exact words it comes from, with a link, and waits for a person to confirm it. Project admins

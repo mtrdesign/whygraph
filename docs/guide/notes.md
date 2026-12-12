@@ -263,7 +263,9 @@ sent to the model, and what never is, is in [Security](../portal/security.md#sug
   proposal, a link to the session if it is yours), **Confirmed**, **Needs attention** (confirmed notes
   whose anchor `changed` or went `missing`) and **Retired**. Each note offers Confirm, Still true,
   Revise and Retire. The [project purpose](#project-purpose) and [Suggest notes](#suggested-notes)
-  cards are on top. A link such as `/p/<slug>/notes?id=12` opens one note.
+  cards are on top. A link such as `/p/<slug>/notes?id=12` opens one note. The search box finds the
+  notes whose text holds every word that you type, in any order; put a phrase in double quotes to find
+  it as written.
 - **The Overview.** A **Notes** card with the counts: waiting for review (and how many came from
   agents), and confirmed. See [The Overview](../portal/projects.md#notes-card).
 - **Chat.** The assistant looks notes up with `find_notes`, cites them as `note #12`, and proposes

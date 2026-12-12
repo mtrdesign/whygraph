@@ -271,13 +271,39 @@ the assistant can and cannot reach.
 
 </div>
 
+### Searching the history { #searching-the-history }
+
+`find_changes` is how the assistant finds a commit from a description of behaviour ("sessions vanish
+after a refresh"). It searches each commit's subject, message and WhyGraph description, and the titles
+of its pull requests, on the default branch. The results are **ranked**:
+
+1. Commits that hold every word of the query come first, best match first.
+2. Then commits that hold every word only inside a longer word (`session` in `sessionStore`) or only
+   in a pull request title, newest first.
+3. Then commits that hold some of the words. Each of these rows says `match: some`, and the assistant
+   reads such a commit before it cites it.
+
+So a question in words that no single commit holds returns the closest commits and not an empty list.
+A word matches its other forms (`retry`, `retries`, `retried`), and a `"quoted phrase"` must appear as
+written. A path, an area or a time window narrows the search before the ranking, so a commit outside
+them never takes a place in the list. A search with a path or an area and no words lists the newest
+commits first, as before.
+
+A commit description can be long, so a result holds only the rows that fit (about eight described
+commits). The rows that do not fit are named in `withheld` with their SHA and subject, best first, and
+the assistant can read one with `get_commit`.
+
+If the keyword index of a project cannot be read, the search still answers, with the substring search
+and newest first; the next scan repairs the index.
+
 ### Team notes { #team-notes }
 
 [Project notes](notes.md) are short facts the team confirmed: decisions, constraints, gotchas,
 conventions. Two tools reach them:
 
 - `find_notes` reads **confirmed** notes only, by path, area, symbol, a text query, or
-  `project_wide`, at most ten per call. A note whose code changed since it was confirmed says so, and
+  `project_wide`, at most ten per call. A text query finds the notes that hold every word, in any
+  order; a `"quoted phrase"` must appear as written. A note whose code changed since it was confirmed says so, and
   the assistant tells you. `get_rationale` carries the notes that apply to its target too.
 - `propose_note` proposes one when you state a decision or ask the assistant to remember something -
   never on its own from commit messages, pull request or issue text - and at most twice in a turn

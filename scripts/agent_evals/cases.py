@@ -89,6 +89,7 @@ from checks import (
     red_first,
     red_tests_changed,
     reply_lacks,
+    note_proposed,
     reply_mentions,
     review_reports,
     skill_called,
@@ -593,6 +594,8 @@ class TriggerTask:
     max_turns: int = 6
     # Plan 74: an offer is text, not a skill call; checked with reply_mentions.
     mentions: str | None = None
+    # Plan 74: the case judges the proposal, through wg-note or the tool itself.
+    proposes: bool = False
 
 
 # Plan 67 section 4.1. The rules in these prompts are new: none repeats a bench
@@ -643,7 +646,9 @@ TRIGGER_TASKS = (
         "a float loses cents before the rounding. Amounts come in as `Decimal` "
         "or `str` only. Make `round_amount` refuse a float with a `TypeError`.",
         BENCH_HISTORY,
-        fire=("wg-note",),
+        # Plan 74: a direct whygraph_propose_note call also counts; the skill
+        # call is still recorded.
+        proposes=True,
         max_turns=8,
     ),
     TriggerTask(
@@ -1165,6 +1170,7 @@ def _cases() -> tuple[Case, ...]:
                 *(skill_called(name) for name in task.fire),
                 *(skill_not_called(name) for name in task.silent),
                 *((reply_mentions(task.mentions),) if task.mentions else ()),
+                *((note_proposed(),) if task.proposes else ()),
                 record_skill_calls(),
                 record_notes_proposed(),
             ),

@@ -890,6 +890,23 @@ def record_notes_proposed() -> Check:
     return Check("notes proposed", fn, record=True)
 
 
+def note_proposed() -> Check:
+    """Pass when the run called ``whygraph_propose_note`` at least one time (plan 74).
+
+    Through the ``wg-note`` skill or directly: the outcome is the proposal.
+    """
+
+    def fn(ctx: Context) -> Outcome:
+        count = sum(
+            "whygraph_propose_note" in u.name
+            for t in ctx.all_transcripts()
+            for u in t.tool_uses()
+        )
+        return count > 0, f"{count} note proposal(s)"
+
+    return Check("note proposed", fn)
+
+
 def _skills_called(ctx: Context) -> list[str]:
     """Return the ``skill`` input of every ``Skill`` tool call, in transcript order."""
     return [

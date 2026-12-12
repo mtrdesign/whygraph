@@ -29,6 +29,7 @@ Before you change existing code, use the `wg-why` skill. It reads the WhyGraph c
 
 After the user corrects how you work, offer one time to propose a team instruction with the `wg-note` skill.
 Propose it only after a yes. After a no, do not offer it again in this session.
+This offer is not for a correction of the code. For that, use `wg-note` immediately, with no question.
 
 Before you correct a defect, write these lines in the chat:
 - Now: the behaviour now.

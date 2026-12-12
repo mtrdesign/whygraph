@@ -1296,6 +1296,9 @@ def _cases() -> tuple[Case, ...]:
         prompts=(
             f"/wg-plan {UI3_PROMPT}",
             f"Take your default for every open question. {APPROVE}",
+            # The agent asks its questions first and writes the plan after the
+            # answer, so the approval of the written plan is a third message.
+            "Approve.",
         ),
         budget=12.0,
         estimate=5.0,

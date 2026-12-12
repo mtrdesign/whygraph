@@ -200,13 +200,25 @@ class FakeMilestones:
 
 class FakeClient:
     def __init__(
-        self, prs=(), issues=(), owner="Acme", name="Widgets", milestones=()
+        self,
+        prs=(),
+        issues=(),
+        owner="Acme",
+        name="Widgets",
+        milestones=(),
+        private=False,
     ) -> None:
+        self.private = private
         self.milestones = FakeMilestones(list(milestones))
         self.owner = owner
         self.name = name
         self.pull_requests = FakePRs(list(prs))
         self.issues = FakeIssues(list(issues))
+
+    def is_private(self) -> bool:
+        if isinstance(self.private, Exception):
+            raise self.private
+        return self.private
 
 
 @pytest.fixture(autouse=True)
@@ -627,7 +639,7 @@ def test_forge_fields_round_trip(whygraph_db_initialized: Path) -> None:
         ]
         assert (pr.additions, pr.deletions, pr.changed_files) == (5, 2, 2)
         assert json.loads(pr.comments) == [
-            {"author": "ann", "body": "why this", "created_at": T1}
+            {"author": "ann", "body": "why this", "created_at": T1, "trusted": False}
         ]
         assert json.loads(pr.review_summaries) == [
             {
@@ -635,6 +647,7 @@ def test_forge_fields_round_trip(whygraph_db_initialized: Path) -> None:
                 "state": "APPROVED",
                 "body": "ship it",
                 "submitted_at": T1,
+                "trusted": False,
             }
         ]
         assert (pr.comments_total, pr.review_threads_total) == (1, 0)
@@ -777,7 +790,7 @@ def test_v1_state_forces_full_walk_and_rewrite(whygraph_db_initialized: Path) ->
         assert [x["author"] for x in json.loads(pr_row(n).comments)] == ["ann"]
     with get_session() as session:
         assert json.loads(session.get(Issue, 3).comments)[0]["author"] == "cy"
-    assert {s.fields_version for s in states().values()} == {2}
+    assert {s.fields_version for s in states().values()} == {3}
 
     client.pull_requests.len_calls = 0
     crawl(client)  # v2: incremental again
@@ -827,12 +840,18 @@ def test_ingest_rules_conversation_comments_and_summaries(
     row = pr_row(4)
     assert row.author == "dependabot"
     assert json.loads(row.comments) == [
-        {"author": "ann", "body": "human", "created_at": T1},
-        {"author": "cy", "body": "human too", "created_at": T1},
+        {"author": "ann", "body": "human", "created_at": T1, "trusted": False},
+        {"author": "cy", "body": "human too", "created_at": T1, "trusted": False},
     ]
     assert row.comments_total == 7
     assert json.loads(row.review_summaries) == [
-        {"author": "bob", "state": "APPROVED", "body": "lgtm", "submitted_at": T1}
+        {
+            "author": "bob",
+            "state": "APPROVED",
+            "body": "lgtm",
+            "submitted_at": T1,
+            "trusted": False,
+        }
     ]
     with get_session() as session:
         issue = session.get(Issue, 8)
@@ -894,8 +913,14 @@ def test_ingest_rules_review_threads(whygraph_db_initialized: Path) -> None:
                 "created_at": T1,
                 "bot": False,
                 "minimized": False,
+                "trusted": False,
             },
-            {"author": "dev", "body": "rate limit", "created_at": T1},
+            {
+                "author": "dev",
+                "body": "rate limit",
+                "created_at": T1,
+                "trusted": False,
+            },
         ],
         "comments_total": 14,
     }
@@ -911,6 +936,7 @@ def test_ingest_rules_review_threads(whygraph_db_initialized: Path) -> None:
         "author": "dev",
         "body": "not realistic, because",
         "created_at": T1,
+        "trusted": False,
     }
     assert hidden_opened["comments"][0]["minimized"] is True
     assert hidden_opened["comments"][0]["bot"] is False
@@ -978,7 +1004,7 @@ def test_thread_pass_newest_first_resumes_after_a_stop(
     assert client.pull_requests.thread_calls == [([7, 6, 5, 4, 3, 2, 1], 1000)]
     assert c.summary.endswith(" · threads: 3 PRs synced · 4 PRs pending (rate limit)")
     assert {n for n in stamps if pr_row(n).review_threads_synced} == {7, 6, 5}
-    assert states()["pull_request"].fields_version == 2  # the main crawl is saved
+    assert states()["pull_request"].fields_version == 3  # the main crawl is saved
 
     # next crawl: nothing re-listed, the pass resumes with the pending PRs only
     client.pull_requests.listing_override = []
@@ -1049,3 +1075,153 @@ def test_thread_pass_not_found_and_skipped(whygraph_db_initialized: Path) -> Non
     assert pr_row(2).review_threads_synced == 1
     assert (pr_row(3).review_threads, pr_row(3).review_threads_synced) == ("[]", 0)
     assert c.summary.endswith(" · threads: 2 PRs synced")
+
+
+# ---------------------------------------------------------------------------
+# Plan 72: forge fields version 3, who is trusted
+# ---------------------------------------------------------------------------
+
+
+def trust_client(private: bool, association: str | None, **pr_kw) -> FakeClient:
+    c = Comment("ann", "a human reply", T1, association=association)
+    review = Review("bob", "APPROVED", T1, body="lgtm", association=association)
+    return FakeClient(
+        prs=[
+            pr_dc(
+                3,
+                association=association,
+                comments=(c,),
+                review_summaries=(review,),
+                review_threads_total=1,
+                **pr_kw,
+            )
+        ],
+        issues=[issue_dc(8, comments=(c,), comments_total=1)],
+        private=private,
+    )
+
+
+def trusted_flags(row: PullRequest) -> list:
+    return [
+        [x["trusted"] for x in json.loads(row.comments)],
+        [x["trusted"] for x in json.loads(row.review_summaries)],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("private", "association", "trusted"),
+    [
+        (True, "NONE", True),
+        (True, None, True),
+        (False, "NONE", False),
+        (False, "CONTRIBUTOR", False),
+        (False, "FIRST_TIME_CONTRIBUTOR", False),
+        (False, None, False),
+        (False, "MEMBER", True),
+        (False, "OWNER", True),
+        (False, "COLLABORATOR", True),
+    ],
+)
+def test_trust_follows_visibility_and_association(
+    whygraph_db_initialized: Path, private: bool, association: str | None, trusted: bool
+) -> None:
+    client = trust_client(private, association)
+    client.pull_requests.threads = {3: (thread(cm("opener", association=association)),)}
+
+    assert crawl(client).error is None
+
+    row = pr_row(3)
+    assert row.author_trusted == int(trusted)
+    assert trusted_flags(row) == [[trusted], [trusted]]
+    stored = json.loads(row.review_threads)
+    assert stored[0]["comments"][0]["trusted"] is trusted
+
+
+def test_trust_of_thread_replies_and_a_bot_opener(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(3, review_threads_total=2)], private=False)
+    client.pull_requests.threads = {
+        3: (
+            thread(
+                cm("owner", association="OWNER"),
+                cm("stranger", association="NONE"),
+                cm("dev", association="MEMBER"),
+            ),
+            thread(cm("bot", "automated", bot=True), cm("ann", association="MEMBER")),
+        )
+    }
+
+    crawl(client)
+
+    first, second = json.loads(pr_row(3).review_threads)
+    assert [c["trusted"] for c in first["comments"]] == [True, False, True]
+    assert "trusted" not in second["comments"][0]
+    assert second["comments"][1]["trusted"] is True
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_a_bot_pr_is_never_trusted(
+    whygraph_db_initialized: Path, private: bool
+) -> None:
+    client = FakeClient(
+        prs=[pr_dc(4, author="dependabot", association="MEMBER", author_bot=True)],
+        private=private,
+    )
+
+    crawl(client)
+
+    assert pr_row(4).author_trusted == 0
+
+
+def test_issue_rows_get_no_trusted_key(whygraph_db_initialized: Path) -> None:
+    client = trust_client(True, "MEMBER")
+
+    crawl(client)
+
+    with get_session() as session:
+        comments = json.loads(session.get(Issue, 8).comments)
+    assert comments == [{"author": "ann", "body": "a human reply", "created_at": T1}]
+
+
+def test_fields_version_2_forces_the_full_walk_and_rewrites_old_rows(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = trust_client(False, "MEMBER")
+    crawl(client)
+    with get_session() as session:
+        for state in session.exec(select(ForgeCrawlState)).all():
+            state.fields_version = 2
+            session.add(state)
+        row = session.get(PullRequest, 3)
+        row.author_trusted = None
+        row.comments = json.dumps([{"author": "ann", "body": "old", "created_at": T1}])
+        session.add(row)
+    client.pull_requests.len_calls = 0
+
+    crawl(client)
+
+    assert client.pull_requests.len_calls == 1
+    assert client.pull_requests.since_marks == []
+    row = pr_row(3)
+    assert row.author_trusted == 1
+    assert trusted_flags(row) == [[True], [True]]
+    assert {s.fields_version for s in states().values()} == {3}
+
+
+def test_a_failed_visibility_query_changes_nothing(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = fresh_client()
+    crawl(client)
+    before = snapshot()
+    client.pull_requests.prs = [pr_dc(5, T3), pr_dc(9, T2), pr_dc(1, T0)]
+    client.private = GitHubError("visibility failed")
+    client.pull_requests.iter_calls = client.pull_requests.len_calls = 0
+
+    c = crawl(client)
+
+    assert isinstance(c.error, GitHubError)
+    assert snapshot() == before
+    assert client.pull_requests.by_numbers_calls == []
+    assert client.pull_requests.thread_calls == []

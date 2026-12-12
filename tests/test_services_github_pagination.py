@@ -519,9 +519,39 @@ def test_pr_fields_ask_for_the_new_selections_and_keep_reviews_first_5() -> None
     ) in f
     assert "reviewSummaries: reviews(last: 30" in f
     assert "reviewThreads { totalCount }" in f
-    assert "nodes { author { __typename login } body createdAt isMinimized }" in f
+    assert (
+        "nodes { author { __typename login } authorAssociation body createdAt "
+        "isMinimized }" in f
+    )
+    assert (
+        "nodes { author { __typename login } authorAssociation state body "
+        "submittedAt isMinimized }" in f
+    )
+    assert "author { __typename login }\n        authorAssociation\n" in f
     assert prs_mod.PR_PAGE_SIZES == (50, 25, 10, 5)
     assert prs_mod.MIN_DETAILS_BATCH == 2
+
+
+def test_pull_request_parses_the_associations_and_a_bot_author() -> None:
+    node = _full_pr_node()
+    node["author"] = {"__typename": "Bot", "login": "dependabot"}
+    node["authorAssociation"] = "CONTRIBUTOR"
+    node["comments"]["nodes"][0]["authorAssociation"] = "MEMBER"
+    node["reviewSummaries"]["nodes"][0]["authorAssociation"] = "OWNER"
+    pr = PullRequest.from_graphql_node(node)
+    assert (pr.association, pr.author_bot) == ("CONTRIBUTOR", True)
+    assert [c.association for c in pr.comments] == ["MEMBER", None, None]
+    assert [r.association for r in pr.review_summaries] == ["OWNER", None]
+    human = PullRequest.from_graphql_node({**_node(2), "author": {"login": "ann"}})
+    assert (human.association, human.author_bot) == (None, False)
+    thread = ReviewThread.from_graphql_node(
+        {
+            "comments": {
+                "nodes": [{"author": {"login": "a"}, "authorAssociation": "NONE"}]
+            }
+        }
+    )
+    assert thread.comments[0].association == "NONE"
 
 
 def test_review_thread_parses_anchor_and_drops_file_level() -> None:
@@ -632,7 +662,7 @@ def test_thread_pass_batches_of_five_and_asks_rate_limit() -> None:
     assert "reviewThreads(first: 20)" in q and "$cursor" not in q
     assert (
         "comments(first: 10) { totalCount nodes { author { __typename login } "
-        "body createdAt isMinimized diffHunk } }" in q
+        "authorAssociation body createdAt isMinimized diffHunk } }" in q
     )
     assert [n for n, _ in got] == nums
     assert all(len(threads) == 1 for _, threads in got)

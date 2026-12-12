@@ -305,6 +305,26 @@ def test_evidence_out_round_trips_the_review_fields_exactly() -> None:
     assert model.issues[0].comments_total == 5
 
 
+def test_trusted_is_absent_from_the_evidence_reply() -> None:
+    item = _discussed_evidence()
+    pr = item.pull_requests[0]
+    pr.comments = json.dumps(
+        [{"author": "a", "body": "c", "created_at": "t", "trusted": True}]
+    )
+    pr.review_summaries = json.dumps(
+        [{"author": "o", "state": "APPROVED", "body": "ok", "trusted": True}]
+    )
+    threads = json.loads(pr.review_threads)
+    threads[0]["comments"][1]["trusted"] = False
+    pr.review_threads = json.dumps(threads)
+    scope = ReviewScope(frozenset({"src/a.py"}), ("return compute_the_value(x)",))
+
+    payload = _evidence_dict(item, scope)
+
+    assert "trusted" not in json.dumps(payload)
+    assert "trusted" not in json.dumps(EvidenceOut.model_validate(payload).model_dump())
+
+
 def test_an_old_shape_answer_parses_with_the_new_models() -> None:
     """An older platform sends no review keys: they default, never ``None``."""
     payload = _evidence_dict(_evidence())

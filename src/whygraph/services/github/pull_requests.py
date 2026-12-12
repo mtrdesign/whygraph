@@ -40,7 +40,8 @@ _PR_FIELDS = """\
         createdAt updatedAt closedAt mergedAt
         mergeCommit { oid }
         headRefOid headRefName baseRefName
-        author { login }
+        author { __typename login }
+        authorAssociation
         labels(first: 20) { nodes { name } }
         commits(first: 250) {
           nodes {
@@ -58,7 +59,7 @@ _PR_FIELDS = """\
         closingIssuesReferences(first: 50) { nodes { number } }
         comments(first: 100) {
           totalCount
-          nodes { author { __typename login } body createdAt isMinimized }
+          nodes { author { __typename login } authorAssociation body createdAt isMinimized }
         }
         milestone { number }
         assignees(first: 10) { nodes { login } }
@@ -73,7 +74,7 @@ _PR_FIELDS = """\
           nodes { author { login } submittedAt }
         }
         reviewSummaries: reviews(last: 30, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
-          nodes { author { __typename login } state body submittedAt isMinimized }
+          nodes { author { __typename login } authorAssociation state body submittedAt isMinimized }
         }
         reviewThreads { totalCount }
         files(first: 100) { nodes { path } }
@@ -154,7 +155,7 @@ _THREAD_FIELDS = """\
         reviewThreads(first: 20) {
           totalCount
           nodes { path originalLine isResolved isOutdated subjectType diffSide
-            comments(first: 10) { totalCount nodes { author { __typename login } body createdAt isMinimized diffHunk } } }
+            comments(first: 10) { totalCount nodes { author { __typename login } authorAssociation body createdAt isMinimized diffHunk } } }
         }
 """
 """Fields of the thread pass: the first 20 threads, 10 comments each.

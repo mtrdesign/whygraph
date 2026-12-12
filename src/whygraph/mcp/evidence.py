@@ -1563,10 +1563,18 @@ def _dict_entries(raw: str | None) -> list[dict]:
     return [entry for entry in _json_list(raw) if isinstance(entry, dict)]
 
 
+def _without_trusted(entry: dict) -> dict:
+    """``entry`` without the stored ``trusted`` flag (never sent to an agent)."""
+    return {k: v for k, v in entry.items() if k != "trusted"}
+
+
 def _bounded_bodies(entries: Sequence[dict], limit: int) -> list[dict]:
     """The first ``limit`` entries, each body clipped to :data:`PROSE_BODY_MAX_CHARS`."""
     return [
-        {**entry, "body": _clip(entry.get("body"), PROSE_BODY_MAX_CHARS)}
+        {
+            **_without_trusted(entry),
+            "body": _clip(entry.get("body"), PROSE_BODY_MAX_CHARS),
+        }
         for entry in entries[:limit]
     ]
 
@@ -1662,7 +1670,10 @@ def _pr_dict(pr: PullRequest, scope: ReviewScope | None = None) -> dict:
         "html_url": pr.html_url,
         "labels": _json_list(pr.labels),
         "commit_titles": _json_list(pr.commit_titles),
-        "comments": _json_list(pr.comments),
+        "comments": [
+            _without_trusted(c) if isinstance(c, dict) else c
+            for c in _json_list(pr.comments)
+        ],
         "review_summaries": _bounded_bodies(
             _dict_entries(pr.review_summaries), PR_COMMENTS_MAX
         ),

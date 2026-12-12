@@ -67,7 +67,7 @@ _T = TypeVar("_T")
 
 WRITE_CHUNK = 500
 
-FORGE_FIELDS_VERSION = 2
+FORGE_FIELDS_VERSION = 3
 """Version of the fields the crawl stores (``forge_crawl_state.fields_version``).
 
 A kind stored below it is walked in full and every row rewritten once,
@@ -78,6 +78,8 @@ backfilled by one scan. Bump it whenever a crawl must re-read old rows.
 1: milestone, assignees, reviews, PR files and line counts.
 2: review summaries, thread totals, issue comments, comment totals; bot and
 minimized comments no longer stored (R19).
+3: ``trusted`` on stored PR comments, review summaries and thread comments of
+humans, and ``pull_request.author_trusted`` (plan 72).
 """
 
 THREAD_PASS_POINT_FLOOR = 1000
@@ -86,6 +88,9 @@ THREAD_PASS_POINT_FLOOR = 1000
 Kept for the installation's other projects and the next forge run; the
 pass stops below it and the next crawl resumes.
 """
+
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+"""``authorAssociation`` values trusted in a public repository (plan 72, 5.3)."""
 
 BOT_OPENER_STORE_CHARS = 300
 """Characters kept of a bot or minimized review-thread opener's body (R19)."""
@@ -170,6 +175,7 @@ class GitHubCrawler(Crawler):
             )
 
         # (b) drain the network with NO session open
+        private = self._client.is_private()
         pr_state, issue_state = states.get("pull_request"), states.get("issue")
         full_pr, full_issue = _is_full(pr_state, repo), _is_full(issue_state, repo)
         # An incremental PR run rewrites every PR the listing returns, not only
@@ -200,6 +206,7 @@ class GitHubCrawler(Crawler):
                     stored=stored_prs,
                     fetched_at=fetched_at,
                     force=force_pr,
+                    private=private,
                 )
             pr_new, pr_upd = pr_new + n, pr_upd + u
         for chunk in _chunks(issues, WRITE_CHUNK):
@@ -237,9 +244,9 @@ class GitHubCrawler(Crawler):
                 f"{is_new} new · {is_upd} updated issues · "
                 f"{len(milestones)} milestones"
             )
-        self.summary += self._thread_pass()
+        self.summary += self._thread_pass(private)
 
-    def _thread_pass(self) -> str:
+    def _thread_pass(self, private: bool) -> str:
         """Fetch and store review threads of unsynced PRs; return a summary suffix.
 
         Runs after the main crawl's rows and state are saved. Selects PRs
@@ -252,6 +259,11 @@ class GitHubCrawler(Crawler):
         writes a partial PR. A floor stop or a :class:`GitHubError` ends the
         pass without failing the crawl (what was yielded is still written);
         skipped PRs (a 502 / 504 alone) stay unsynced for the next crawl.
+
+        Parameters
+        ----------
+        private : bool
+            The repository's visibility, read once at the start of the crawl.
 
         Returns
         -------
@@ -286,12 +298,12 @@ class GitHubCrawler(Crawler):
             for result in run:
                 batch.append(result)
                 if len(batch) >= THREAD_BATCH:
-                    synced += _write_threads(batch)
+                    synced += _write_threads(batch, private)
                     batch = []
         except Exception as exc:  # noqa: BLE001 - the thread pass never fails the crawl
             error = exc
         if batch:
-            synced += _write_threads(batch)
+            synced += _write_threads(batch, private)
         suffix = f" · threads: {synced} PRs synced"
         if error is not None:
             suffix += f" · thread pass stopped: {error}"
@@ -340,6 +352,7 @@ def _upsert_prs(
     *,
     stored: dict[int, str],
     fetched_at: str,
+    private: bool,
     force: bool = False,
 ) -> tuple[int, int]:
     """Write new and changed PRs; return ``(new, updated)``.
@@ -353,12 +366,14 @@ def _upsert_prs(
     new = updated = 0
     for pr in prs:
         if pr.number not in stored:
-            session.add(_set_thread_sync(_pr_to_row(pr, fetched_at=fetched_at)))
+            session.add(
+                _set_thread_sync(_pr_to_row(pr, fetched_at=fetched_at, private=private))
+            )
             new += 1
         elif not force and stored[pr.number] == pr.updated_at:
             continue
         else:
-            row = _pr_to_row(pr, fetched_at=fetched_at)
+            row = _pr_to_row(pr, fetched_at=fetched_at, private=private)
             existing = session.get(PullRequestRow, pr.number)
             if existing is not None:
                 row.review_threads = existing.review_threads
@@ -398,7 +413,7 @@ def _set_thread_sync(row: PullRequestRow) -> PullRequestRow:
 
 
 def _write_threads(
-    results: list[tuple[int, tuple[ReviewThreadDC, ...] | None]],
+    results: list[tuple[int, tuple[ReviewThreadDC, ...] | None]], private: bool
 ) -> int:
     """Store one group of thread-pass results in one transaction; return the count.
 
@@ -411,7 +426,7 @@ def _write_threads(
             row = session.get(PullRequestRow, number)
             if row is None:
                 continue
-            row.review_threads = json.dumps(_stored_threads(threads or ()))
+            row.review_threads = json.dumps(_stored_threads(threads or (), private))
             row.review_threads_synced = 1
             session.add(row)
             written += 1
@@ -488,7 +503,7 @@ def _save_state(
     )
 
 
-def _pr_to_row(dc: PullRequestDC, *, fetched_at: str) -> PullRequestRow:
+def _pr_to_row(dc: PullRequestDC, *, fetched_at: str, private: bool) -> PullRequestRow:
     return PullRequestRow(
         number=dc.number,
         title=dc.title,
@@ -519,7 +534,7 @@ def _pr_to_row(dc: PullRequestDC, *, fetched_at: str) -> PullRequestRow:
                 for c in dc.commits
             ]
         ),
-        comments=json.dumps(_stored_comments(dc.comments)),
+        comments=json.dumps(_stored_comments(dc.comments, private)),
         milestone=dc.milestone,
         assignees=json.dumps(list(dc.assignees)),
         review_decision=dc.review_decision,
@@ -535,9 +550,12 @@ def _pr_to_row(dc: PullRequestDC, *, fetched_at: str) -> PullRequestRow:
         additions=dc.additions,
         deletions=dc.deletions,
         changed_files=dc.changed_files,
-        review_summaries=json.dumps(_stored_summaries(dc.review_summaries)),
+        review_summaries=json.dumps(_stored_summaries(dc.review_summaries, private)),
         review_threads_total=dc.review_threads_total,
         comments_total=dc.comments_total,
+        author_trusted=1
+        if not dc.author_bot and _is_trusted(dc.association, private)
+        else 0,
     )
 
 
@@ -567,42 +585,52 @@ def _is_human(c: CommentDC | ReviewDC) -> bool:
     return not c.bot and not c.minimized
 
 
-def _stored_comments(comments: tuple[CommentDC, ...]) -> list[dict]:
+def _is_trusted(association: str | None, private: bool) -> bool:
+    """Whether a human writer is trusted (plan 72, 5.3); a bot never is."""
+    return private or association in TRUSTED_ASSOCIATIONS
+
+
+def _stored_comments(
+    comments: tuple[CommentDC, ...], private: bool | None = None
+) -> list[dict]:
     """Conversation comments (PR or issue) as stored: human, non-minimized only.
 
-    Stored without ``bot`` / ``minimized`` keys (R19).
+    Stored without ``bot`` / ``minimized`` keys (R19). A PR's comments pass
+    ``private`` and carry ``trusted``; an issue's do not.
     """
     return [
         {"author": c.author, "body": c.body, "created_at": c.created_at}
+        | ({} if private is None else {"trusted": _is_trusted(c.association, private)})
         for c in comments
         if _is_human(c)
     ]
 
 
-def _stored_summaries(reviews: tuple[ReviewDC, ...]) -> list[dict]:
-    """Review summaries as stored: human, non-minimized only, without flags (R19)."""
+def _stored_summaries(reviews: tuple[ReviewDC, ...], private: bool) -> list[dict]:
+    """Review summaries as stored: human, non-minimized only, with ``trusted``."""
     return [
         {
             "author": r.author,
             "state": r.state,
             "body": r.body,
             "submitted_at": r.submitted_at,
+            "trusted": _is_trusted(r.association, private),
         }
         for r in reviews
         if _is_human(r)
     ]
 
 
-def _stored_threads(threads: tuple[ReviewThreadDC, ...]) -> list[dict]:
+def _stored_threads(threads: tuple[ReviewThreadDC, ...], private: bool) -> list[dict]:
     """Review threads as stored (R19).
 
     Bot and minimized comments are dropped except the opener, and a thread
     with no human, non-minimized comment among those fetched (the first
     10) is not stored. The opener always carries ``bot`` and ``minimized``;
     a bot or minimized opener's body is clipped to
-    :data:`BOT_OPENER_STORE_CHARS`. Other comments carry no flags. The
-    anchor is stored as ``{"lines": [...], "added": bool}`` or ``None``;
-    no raw diff hunk is stored.
+    :data:`BOT_OPENER_STORE_CHARS`. Other comments carry no flags;
+    human comments carry ``trusted``. The anchor is stored as
+    ``{"lines": [...], "added": bool}`` or ``None``; no raw diff hunk is stored.
     """
     stored: list[dict] = []
     for t in threads:
@@ -620,8 +648,13 @@ def _stored_threads(threads: tuple[ReviewThreadDC, ...]) -> list[dict]:
                 "bot": opener.bot,
                 "minimized": opener.minimized,
             }
+            | (
+                {}
+                if opener.bot
+                else {"trusted": _is_trusted(opener.association, private)}
+            )
         ]
-        comments += _stored_comments(rest)
+        comments += _stored_comments(rest, private)
         stored.append(
             {
                 "path": t.path,

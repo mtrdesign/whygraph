@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from test_services_github_pagination import CmdShell, _page
+import pytest
+from test_services_github_pagination import CmdShell, _Flaky, _gateway, _page
+
+from whygraph.services.github import GitHubError
 
 from whygraph.services.github import milestones as ms_mod
 from whygraph.services.github.client import GitHubClient
@@ -60,3 +63,29 @@ def test_iteration_paginates() -> None:
 def test_client_exposes_milestones() -> None:
     client = GitHubClient("o", "r")
     assert isinstance(client.milestones, Milestones)
+
+
+def test_is_private_asks_one_small_query() -> None:
+    shell = CmdShell([{"repository": {"isPrivate": True}}])
+    assert GitHubClient("o", "r", shell=shell).is_private() is True
+    assert "isPrivate" in shell.query(0) and "pullRequests" not in shell.query(0)
+    assert shell.args(0) == {"owner": "o", "name": "r"}
+    shell = CmdShell([{"repository": {"isPrivate": False}}])
+    assert GitHubClient("o", "r", shell=shell).is_private() is False
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"repository": {"isPrivate": "false"}},
+        {"repository": {"isPrivate": None}},
+        {"repository": {"isPrivate": 1}},
+        {"repository": None},
+        {},
+        _gateway(),
+    ],
+)
+def test_is_private_raises_on_a_failure_or_a_non_boolean(answer) -> None:
+    client = GitHubClient("o", "r", shell=_Flaky([answer]))
+    with pytest.raises(GitHubError):
+        client.is_private()

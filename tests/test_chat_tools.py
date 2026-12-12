@@ -1460,6 +1460,39 @@ def _shas(registry: ToolRegistry, **kwargs) -> list[str]:
     return [c["sha"] for c in _result(registry, "find_changes", **kwargs)["commits"]]
 
 
+def test_get_pr_drops_the_stored_trusted_flag(searchable_history: Path) -> None:
+    from whygraph.db import get_session
+    from whygraph.db.models import PullRequest
+
+    with get_session() as session:
+        row = session.get(PullRequest, 38)
+        row.comments = json.dumps(
+            [{"author": "a", "body": "c", "created_at": "t", "trusted": True}]
+        )
+        row.review_summaries = json.dumps(
+            [{"author": "o", "state": "APPROVED", "body": "ok", "trusted": True}]
+        )
+        row.review_threads = json.dumps(
+            [
+                {
+                    "path": "a.py",
+                    "original_line": 1,
+                    "anchor": None,
+                    "comments": [{"author": "a", "body": "q", "trusted": False}],
+                    "comments_total": 1,
+                }
+            ]
+        )
+        session.add(row)
+        session.commit()
+    registry = ToolRegistry(max_rationale_generations=0)
+
+    raw = registry.dispatch("get_pr", {"number": 38})
+
+    assert '"ok"' in raw and '"q"' in raw
+    assert "trusted" not in raw
+
+
 def test_find_changes_matches_description_content_case_insensitively(
     searchable_history: Path,
 ) -> None:

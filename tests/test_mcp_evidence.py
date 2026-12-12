@@ -2135,6 +2135,36 @@ def test_review_scope_reader_keeps_blame_line_numbers(tmp_path: Path) -> None:
     assert _current_file_lines(root, "../secret.py") is None
 
 
+def test_pr_dict_drops_the_stored_trusted_flag() -> None:
+    import json
+
+    from whygraph.mcp.evidence import ReviewScope
+
+    def stored(body: str) -> dict:
+        return {"author": "a", "body": body, "created_at": "t", "trusted": True}
+
+    pr = _discussed_pr(
+        comments=[stored("c")],
+        review_summaries=[{**stored("s"), "state": "APPROVED"}],
+        review_threads=[
+            {
+                "path": "src/a.py",
+                "original_line": 3,
+                "anchor": None,
+                "comments": [stored("opener"), stored("reply")],
+                "comments_total": 2,
+            }
+        ],
+        review_threads_total=1,
+    )
+
+    out = _pr_dict(pr, ReviewScope(frozenset({"src/a.py"}), ()))
+
+    assert out["comments"] == [{"author": "a", "body": "c", "created_at": "t"}]
+    assert "trusted" not in json.dumps(out)
+    assert len(out["review_threads"][0]["comments"]) == 2
+
+
 def test_pr_dict_emits_the_review_keys_in_order_without_anchor() -> None:
     from whygraph.mcp.evidence import ReviewScope
 

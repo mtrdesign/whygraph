@@ -18,6 +18,22 @@ export const KIND_LABEL: Record<NoteKind, string> = {
   purpose: "Project purpose",
 };
 
+/** A note an analysis run suggested from history (a purpose note is not one). */
+export function isSuggestedNote(note: Pick<Note, "source" | "kind">): boolean {
+  return note.source === "analysis" && note.kind !== "purpose";
+}
+
+/** The URL when it is http(s), else `null`: the quote's reference is a link only then. */
+export function safeHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 /** One line for a check, for example `must not appear: "foo" in src/**`. */
 export function checkText(check: NoteCheck): string {
   return `${check.kind === "absent" ? "must not appear" : "must appear"}: "${check.text}" in ${check.glob}`;

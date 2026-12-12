@@ -698,6 +698,7 @@ class PortalState:
         self.connect_intent_user = Throttle(120, 60 * 60)
         self.v1_token = Throttle(600, 60)
         self.v1_heavy = Throttle(60, 60)
+        self.v1_search = Throttle(60, 60)
         self.v1_in_flight = InFlight(2)
         self.agent_budget = Throttle(0, 60 * 60, max_keys=100_000)
         self.pending_connects = PendingConnects()

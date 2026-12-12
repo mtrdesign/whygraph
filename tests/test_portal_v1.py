@@ -2074,3 +2074,99 @@ def test_v1_instructions_poll_never_touches_the_token(v1: V1World) -> None:
     assert call(v1, "GET", "/notes/project").status_code == 200
     with portal_db.get_session() as session:
         assert session.exec(select(ConnectionToken)).first().last_used_at is not None
+
+
+# ---------------------------------------------------------------------------
+# History search (plan 76)
+# ---------------------------------------------------------------------------
+
+
+def test_v1_search(v1: V1World) -> None:
+    response = call(v1, "POST", "/search", json={"query": "second commit"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["query"] == "second commit"
+    assert body["count"] >= 1 and body["ranking"] == "relevance"
+    assert body["search"] == {"mode": "keyword"}
+    assert {"sha", "match", "subject"} <= set(body["commits"][0])
+    assert StatusOut.model_validate(body["project"]).slug == SLUG
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"query": ""},
+        {"query": "  "},
+        {"query": '""'},
+        {"query": "x" * 501},
+        {"query": "commit", "limit": "5"},
+        {"query": "commit", "limit": True},
+        {"query": "commit", "limit": 0},
+        {"query": "commit", "limit": 21},
+        {"query": 5},
+        {"query": "commit", "area": "x"},
+        {"query": "commit", "path": "../etc"},
+        {},
+    ],
+)
+def test_v1_search_refuses_a_bad_body(v1: V1World, payload: dict) -> None:
+    response = call(v1, "POST", "/search", json=payload)
+    assert response.status_code in (400, 422), response.text
+    assert response.json()["code"] == "bad_request"
+
+
+def test_v1_search_refuses_a_token_without_echoing_it(v1: V1World) -> None:
+    token = "ghp_" + "b" * 36
+    response = call(v1, "POST", "/search", json={"query": f"why {token}"})
+    assert (response.status_code, response.json()["code"]) == (422, "bad_request")
+    assert token not in response.text
+    assert "search query" in response.json()["error"]
+
+
+def test_v1_search_has_its_own_rate_limit(v1: V1World) -> None:
+    state = v1.state
+    assert (state.v1_search.limit, state.v1_search.window) == (60, 60)
+    for _ in range(state.v1_search.limit):
+        state.v1_search.record(_token_id(v1.token))
+    response = call(v1, "POST", "/search", json={"query": "commit"})
+    assert response.status_code == 429, response.text
+    assert response.json()["code"] == "throttled"
+    assert call(v1, "GET", "/history", params={"path": "sample.py"}).status_code == 200
+
+
+def test_v1_search_never_logs_the_query(
+    v1: V1World, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    response = call(v1, "POST", "/search", json={"query": "commit zanzibarword"})
+    assert response.status_code == 200, response.text
+    assert "zanzibarword" not in caplog.text
+
+
+def test_v1_search_by_a_viewer_never_spends(
+    v1: V1World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Semantic mode: a viewer's search makes no provider call and starts no sync."""
+    from whygraph.mcp import search as search_mod
+
+    embedded: list[str] = []
+    monkeypatch.setattr(
+        search_mod, "_embed_query", lambda text: embedded.append(text) or []
+    )
+    with portal_db.get_session() as session:
+        save_layer(
+            session,
+            v1.project_id,
+            {"search": {"mode": "semantic", "provider": "openai"}},
+            org_id=v1.org_id,
+        )
+        session.get(Organization, v1.org_id).default_project_role = "viewer"
+        session.commit()
+    v1.state.contexts.invalidate(v1.project_id)
+    viewer = _mint(v1.ids["cy"], v1.project_id)
+    response = call(v1, "POST", "/search", token=viewer, json={"query": "commit"})
+    assert response.status_code == 200, response.text
+    assert response.json()["search"] == {"mode": "keyword", "fallback": "not_permitted"}
+    assert embedded == []

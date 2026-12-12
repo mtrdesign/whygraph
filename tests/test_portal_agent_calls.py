@@ -809,6 +809,7 @@ def test_explorer_and_chat_calls_are_not_counted(local: SimpleNamespace) -> None
 def test_api_v1_data_calls_count_with_the_connection(v1: V1World) -> None:
     assert call(v1, "GET", "/overview").status_code == 200
     assert call(v1, "GET", "/history", params={"path": "sample.py"}).status_code == 200
+    assert call(v1, "POST", "/search", json={"query": "sample"}).status_code == 200
     assert call(v1, "GET", "/prs/1").status_code == 404  # a data 404 still counts
     response = call(
         v1, "POST", "/evidence", json={"target": target_body(), "hunks": []}
@@ -817,6 +818,7 @@ def test_api_v1_data_calls_count_with_the_connection(v1: V1World) -> None:
     assert _counts(v1.state) == {
         ("agent", "v1:overview"): 1,
         ("agent", "v1:history"): 1,
+        ("agent", "v1:search"): 1,
         ("agent", "v1:pr"): 1,
         ("agent", "v1:evidence"): 1,
     }

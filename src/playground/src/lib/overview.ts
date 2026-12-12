@@ -28,6 +28,7 @@ const AGENT_KINDS: Record<string, string> = {
   "v1:evidence": "Evidence lookups",
   "v1:rationale": "Rationale cards",
   "v1:history": "Area history",
+  "v1:search": "History search",
   "v1:commit": "Commit lookups",
   "v1:pr": "Pull request lookups",
   "v1:issue": "Issue lookups",

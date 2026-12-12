@@ -85,7 +85,7 @@ from whygraph.services.git import redact_tokens
 
 CONNECTIONS_REVISION = "c4e7a19b52d8"
 PREVIOUS_REVISION = "73bf248ea6fd"
-HEAD_REVISION = "5d9e2a7c3f18"
+HEAD_REVISION = "6e1c4b9a2d57"
 
 
 # ---------------------------------------------------------------------------

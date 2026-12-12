@@ -4,14 +4,15 @@ Every provider round trip must be recorded in the usage ledger. This AST
 scan of ``src/whygraph`` fails when a new call appears that the ledger
 would miss:
 
-(a) every ``.complete(`` / ``.stream_turn(`` call sits in one of the
+(a) every ``.complete(`` / ``.stream_turn(`` / ``.embed(`` call sits in one of the
     allowlisted **metered functions**, and each such call is followed by a
     ``record_usage(`` call before the next provider call and before anything
     parses the answer;
 (b) raw provider SDK calls (``messages.create`` / ``messages.stream`` /
-    ``chat.completions.create`` / Ollama's ``_client.chat``) appear only in
-    the adapters under ``services/llm/``;
-(c) the client ports expose no public method beyond the two metered ones
+    ``chat.completions.create`` / ``embeddings.create`` / Ollama's
+    ``_client.chat`` and ``_client.embed``) appear only in the adapters
+    under ``services/llm/``;
+(c) the client ports expose no public method beyond the three metered ones
     and an explicit list of unmetered ones (``preflight``, ``list_models``,
     ``from_config``), so a new spending method cannot slip past (a).
 """
@@ -25,10 +26,11 @@ from pathlib import Path
 import whygraph
 from whygraph.services.llm import LlmClient
 from whygraph.services.llm.chat import ChatClient
+from whygraph.services.llm.embedding import EmbeddingClient
 
 SRC = Path(whygraph.__file__).resolve().parent
 
-METERED_CALLS = frozenset({"complete", "stream_turn"})
+METERED_CALLS = frozenset({"complete", "stream_turn", "embed"})
 """Client methods that make a provider round trip."""
 
 METERED_FUNCTIONS = frozenset(
@@ -143,9 +145,13 @@ def _is_raw_sdk_call(call: ast.Call) -> bool:
         return False
     inner = func.value
     if func.attr in ("create", "stream") and isinstance(inner, ast.Attribute):
-        return inner.attr in ("messages", "completions")
+        return inner.attr in ("messages", "completions", "embeddings")
     if func.attr == "chat" and isinstance(inner, ast.Attribute):
         return inner.attr == "_client"  # Ollama's client.chat(...)
+    if func.attr == "embed":  # Ollama's client.embed(...), held as `_client`
+        if isinstance(inner, ast.Attribute):
+            return inner.attr == "_client"
+        return isinstance(inner, ast.Name) and inner.id == "_client"
     return False
 
 
@@ -169,7 +175,11 @@ def test_raw_sdk_calls_live_only_in_the_adapters() -> None:
 
 
 def test_client_ports_have_no_unlisted_methods() -> None:
-    for port, metered in ((LlmClient, "complete"), (ChatClient, "stream_turn")):
+    for port, metered in (
+        (LlmClient, "complete"),
+        (ChatClient, "stream_turn"),
+        (EmbeddingClient, "embed"),
+    ):
         public = {
             name
             for name, member in inspect.getmembers(port)

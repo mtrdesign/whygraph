@@ -236,8 +236,8 @@ tokens.
   revoked, and a revoked token leaves the list after 30 days. Deleting the project or the organization
   revokes its tokens before anything is deleted, and **restoring does not bring them back**. Turning the
   endpoint off revokes nothing, and refuses every token until it is on again.
-- **Bearer-only and cookie-free.** The endpoint reads the `Authorization: Bearer` header and **never a
-  cookie**, so a signed-in browser gives no access, and it opens no `/api` route. Failed lookups are
+- **Bearer-only.** The endpoint accepts the `Authorization: Bearer` header and nothing else: **a
+  session cookie gives no access**, so a signed-in browser cannot call it, and it opens no `/api` route. Failed lookups are
   throttled per address without locking out a valid token; a valid token is limited to 120 requests a
   minute and 4 calls at once, and a call is cut after 10 seconds.
 - **The token is never exposed.** It is in the answer that creates it and nowhere else: not in a list,

@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 
 import jsonschema
 
-from whygraph.core.context import ProjectContext
+from whygraph.core.context import ProjectContext, current_project
 from whygraph.core.usage import CallOutcome
 from whygraph.mcp.search import MODE_KEYWORD
 from whygraph.services.llm.chat import ToolSpec
@@ -175,6 +176,40 @@ def _error(text: str) -> str:
     return json.dumps({"error": text})
 
 
+def _server_paths() -> list[tuple[str, str]]:
+    """The bound project's absolute paths and what a caller sees in their place."""
+    ctx = current_project()
+    if ctx is None:
+        return []
+    found: dict[str, str] = {}
+    database = ctx.config.whygraph_db
+    for path, label in (
+        (ctx.root, "<repo>"),
+        (None if database is None else database.parent, "<data>"),
+    ):
+        if path is None:
+            continue
+        for spelling in (str(path), os.path.realpath(path)):
+            if len(spelling) > 1:
+                found.setdefault(spelling, label)
+    # Longest first, so a path inside another is replaced whole.
+    return sorted(found.items(), key=lambda item: len(item[0]), reverse=True)
+
+
+def _finish(text: str) -> str:
+    """Hide the server's paths in a result, then cut it to the endpoint's cap.
+
+    An error text of a tool can quote an absolute path (a missing index, an
+    unreadable file); an outside caller never needs where the server keeps
+    the repository or the project's data.
+    """
+    for path, label in _server_paths():
+        text = text.replace(path, label)
+    if len(text) > MAX_ENDPOINT_RESULT_CHARS:
+        text = text[:MAX_ENDPOINT_RESULT_CHARS] + TRUNCATION_MARKER
+    return text
+
+
 def run_endpoint_tool(
     name: str, arguments: dict, *, files: bool
 ) -> tuple[str, CallOutcome]:
@@ -193,7 +228,8 @@ def run_endpoint_tool(
     -------
     tuple of (str, CallOutcome)
         The result text (at most :data:`MAX_ENDPOINT_RESULT_CHARS` plus the
-        truncation marker) and how the call ended.
+        truncation marker, with the server's absolute paths replaced) and
+        how the call ended.
 
     Notes
     -----
@@ -201,21 +237,21 @@ def run_endpoint_tool(
     """
     spec = next((s for s in endpoint_specs(files=files) if s.name == name), None)
     if spec is None:
-        return _error(f"unknown tool '{name}'"), "error"
+        return _finish(_error(f"unknown tool '{name}'")), "error"
     arguments = {k: v for k, v in (arguments or {}).items() if v is not None}
     try:
         jsonschema.validate(arguments, spec.parameters)
     except jsonschema.ValidationError as exc:
-        return _error(f"invalid arguments for {name}: {exc.message}"), "error"
+        # The message quotes the refused value, so it is cut like a result.
+        text = _error(f"invalid arguments for {name}: {exc.message}")
+        return _finish(text), "error"
     registry = ToolRegistry(
         max_rationale_generations=0, charts=False, log_error_text=False
     )
     text, outcome = registry.dispatch_outcome(name, arguments)
     if outcome == "internal":
         text = _error(INTERNAL_ERROR_TEXT)
-    if len(text) > MAX_ENDPOINT_RESULT_CHARS:
-        text = text[:MAX_ENDPOINT_RESULT_CHARS] + TRUNCATION_MARKER
-    return text, outcome
+    return _finish(text), outcome
 
 
 __all__ = [

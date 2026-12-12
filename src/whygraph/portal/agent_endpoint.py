@@ -84,7 +84,12 @@ CALL_DEADLINE_SECONDS: float = 10
 """How long one tool call may run before the caller gets the timed-out error."""
 
 THREAD_TOKENS = 8
-"""Worker threads the agent endpoint's tool calls may occupy at once."""
+"""Tool calls the endpoint waits for at once, portal-wide.
+
+Not a bound on threads: a call abandoned at the deadline gives its place
+back while its thread still runs. The bound on such threads is the in-flight
+cap, which the thread itself holds until it ends (4 for each token).
+"""
 
 # A dedicated pool, as ``mcp/server.py``'s: slow endpoint calls must not
 # exhaust anyio's default limiter, which every sync HTTP handler shares.
@@ -144,6 +149,35 @@ def _error_text(message: str) -> str:
     return json.dumps({"error": message})
 
 
+_SDK_REQUEST_TEXT = ("Failed to validate request:", "Message that failed validation:")
+
+
+class _NoRequestText(logging.Filter):
+    """Keep a refused request's text out of the log under the agent endpoint.
+
+    The MCP SDK logs a request it cannot validate, with the offending value,
+    on the root logger; for this endpoint that value is a caller's argument,
+    which is never logged. Other MCP endpoints keep the SDK's line.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            _endpoint_scope.get() is not None
+            and isinstance(record.msg, str)
+            and record.msg.startswith(_SDK_REQUEST_TEXT)
+        ):
+            record.msg = "agent endpoint: a request failed validation"
+            record.args = ()
+        return True
+
+
+def _hide_request_text() -> None:
+    """Install :class:`_NoRequestText` on the root logger, once."""
+    root = logging.getLogger()
+    if not any(isinstance(f, _NoRequestText) for f in root.filters):
+        root.addFilter(_NoRequestText())
+
+
 class _Slot:
     """One taken in-flight slot, given back exactly once.
 
@@ -200,6 +234,7 @@ def build_agent_server(state: PortalState) -> Server:
         for the bound :class:`EndpointScope`, and a directly registered
         ``tools/call`` handler; no resources or prompts (``-32601``).
     """
+    _hide_request_text()
     server: Server = Server(SERVER_NAME, instructions=ENDPOINT_INSTRUCTIONS)
 
     @server.list_tools()

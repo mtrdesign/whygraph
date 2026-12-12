@@ -10,6 +10,7 @@ Roles and the org come from ``test_portal_access.py``'s ``acme`` fixture
 
 from __future__ import annotations
 
+import logging
 import re
 from types import SimpleNamespace
 
@@ -220,6 +221,7 @@ def test_post_returns_the_token_once_and_it_leaks_nowhere(
 ) -> None:
     t = acme
     be(t, "ben")
+    audit_log.set_level(logging.DEBUG)  # every logger, not only the audit one
     audit_log.clear()
     response = _make(t, "  Engage admin chat  ")  # endpoint is off: allowed
     assert response.status_code == 201, response.text

@@ -52,6 +52,7 @@ from test_portal_v1 import make_dated_repo
 from whygraph.core.config import ConfigError
 from whygraph.core.context import current_actor, current_project, use_project
 from whygraph.core.safe_paths import UnsafePathError
+from whygraph.core.usage import current_usage_sink
 from whygraph.chat.endpoint import ENDPOINT_TOOLS, FILE_TOOLS
 from whygraph.portal import agent_endpoint, agent_tokens, deps, orgs
 from whygraph.portal import db as portal_db
@@ -63,7 +64,14 @@ from whygraph.portal.agent_endpoint import (
 )
 from whygraph.portal.authz import ProjectRole
 from whygraph.portal.context import ProjectNotFound
-from whygraph.portal.models import AgentToken, Organization, Project, User
+from whygraph.portal.models import (
+    AgentCallDay,
+    AgentToken,
+    Organization,
+    Project,
+    UsageEvent,
+    User,
+)
 from whygraph.portal.throttle import InFlight
 from whygraph.scan.git_crawler import GitCrawler
 from whygraph.services.git import Repository
@@ -617,6 +625,42 @@ def test_the_log_line_names_the_tool_and_never_an_argument(
     assert "duration_ms=" in line
     assert "needle-xyz-417" not in caplog.text
     assert world.token not in caplog.text
+
+
+def test_a_malformed_call_puts_no_argument_into_the_log(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The SDK logs a request it cannot validate with its value; not here."""
+    body = call_body("find_changes")
+    body["params"]["arguments"] = "needle-xyz-418 is not an object"
+    with caplog.at_level(logging.DEBUG):
+        response = send(world, body)
+    assert response.status_code == 200, response.text
+    assert response.json()["error"]["code"] == types.INVALID_PARAMS
+    assert "agent endpoint: a request failed validation" in caplog.text
+    assert "needle-xyz-418" not in caplog.text
+    assert world.token not in caplog.text
+
+
+def test_a_real_call_counts_nothing_and_meters_nothing(world: World) -> None:
+    """No agent-call counter, no usage row and no usage sink (plan 77 R1)."""
+    seen: list[object] = []
+    real = agent_endpoint.run_endpoint_tool
+
+    def spy(name: str, arguments: dict, *, files: bool):  # noqa: ANN202
+        seen.append(current_usage_sink())
+        return real(name, arguments, files=files)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(agent_endpoint, "run_endpoint_tool", spy)
+        response = send(world, call_body("find_changes", {"query": "second commit"}))
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["isError"] is False
+    assert seen == [None]
+    assert len(world.state.agent_calls) == 0
+    with portal_db.get_session() as session:
+        assert session.exec(select(UsageEvent)).all() == []
+        assert session.exec(select(AgentCallDay)).all() == []
 
 
 # ---------------------------------------------------------------------------

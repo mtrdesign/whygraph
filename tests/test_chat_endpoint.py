@@ -8,6 +8,7 @@ the sync seam, even when the project chose semantic search.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -323,9 +324,6 @@ def test_an_internal_outcome_hides_the_exception_text(
     def boom(**_kwargs):  # noqa: ANN003, ANN202
         raise RuntimeError("secret path /srv/x")
 
-    monkeypatch.setitem(
-        ToolRegistry(max_rationale_generations=0)._handlers, "get_commit", boom
-    )
     monkeypatch.setattr(chat_tools, "_get_commit", boom)
     text, outcome = run_endpoint_tool("get_commit", {"sha": "abc"}, files=False)
     assert outcome == "internal"
@@ -346,3 +344,35 @@ def test_a_long_result_is_cut_at_the_endpoint_cap(
     assert outcome == "ok"
     assert len(text) == MAX_ENDPOINT_RESULT_CHARS + len(TRUNCATION_MARKER)
     assert text.endswith(TRUNCATION_MARKER)
+
+
+def test_an_error_text_never_carries_a_server_path(tmp_path: Path) -> None:
+    """A missing index names its absolute path in Chat; not for an outside caller."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    data = tmp_path / "data" / "projects" / "acme" / "demo"
+    data.mkdir(parents=True)
+    config = Config.from_dict({"whygraph_db": str(data / "wg.db")}, root)
+    ctx = endpoint_context(ProjectContext(slug="demo", root=root, config=config))
+    db_engine._reset_engine()
+    with use_project(ctx):
+        for name, arguments in (
+            ("search_symbols", {"query": "x"}),
+            ("get_symbol", {"qualified_name": "a.b"}),
+            ("get_evidence", {"qualified_name": "a.b"}),
+        ):
+            text, outcome = run_endpoint_tool(name, arguments, files=True)
+            assert outcome == "error", (name, text)
+            assert str(tmp_path) not in text, (name, text)
+            assert os.path.realpath(tmp_path) not in text, (name, text)
+        text, _ = run_endpoint_tool("search_symbols", {"query": "x"}, files=True)
+        assert "<repo>/.codegraph/codegraph.db" in text
+    db_engine._reset_engine()
+
+
+def test_an_invalid_arguments_answer_is_cut_too() -> None:
+    text, outcome = run_endpoint_tool("get_pr", {"number": "9" * 50_000}, files=False)
+    assert outcome == "error"
+    assert text.startswith('{"error": "invalid arguments for get_pr:')
+    assert text.endswith(TRUNCATION_MARKER)
+    assert len(text) == MAX_ENDPOINT_RESULT_CHARS + len(TRUNCATION_MARKER)

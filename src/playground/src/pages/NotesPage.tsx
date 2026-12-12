@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { portalApi, projectApi, projectKey, type Note } from "../api";
+import { AddNoteForm } from "../components/notes/AddNoteForm";
 import { NoteCard } from "../components/notes/NoteCard";
 import { ProjectPurposeCard } from "../components/portal/ProjectPurposeCard";
 import { SuggestNotesCard } from "../components/notes/SuggestNotesCard";
@@ -10,7 +11,7 @@ import { TableSkeleton } from "../components/state/Skeletons";
 import { Button } from "../components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { useProjectCan } from "../lib/permissions";
-import { isAgentNote } from "../lib/notes";
+import { INSTRUCTION_MAX, isAgentNote, useTeamInstructions } from "../lib/notes";
 import { useProjectQuery, useSlug } from "../lib/project";
 import { NOTE_FILTERS, type NoteFilter, type NotesSearch } from "../lib/routeSearch";
 
@@ -36,6 +37,34 @@ function listCall(filter: NoteFilter, before_id: number | undefined) {
   if (filter === "confirmed") return { ...base, status: "confirmed" as const };
   if (filter === "retired") return { ...base, status: "retired" as const };
   return { ...base, attention: true };
+}
+
+const count = (n: number) => n.toLocaleString("en-US");
+
+/** The team-instruction form (plan 74): the kind is fixed, the anchor is the project. */
+function ProposeInstruction() {
+  const used = useTeamInstructions();
+  return (
+    <section aria-label="Team instruction" data-testid="propose-instruction">
+      <AddNoteForm
+        anchor={{ kind: "project" }}
+        kind="instruction"
+        maxLength={INSTRUCTION_MAX}
+        label="Propose a team instruction"
+        placeholder="A rule for how all the team's agents work, for example: write each report as a short list"
+        hint={
+          <>
+            <p>Claude Code follows this on every teammate's machine after an admin confirms it.</p>
+            {used.data && (
+              <p data-testid="instructions-used">
+                {count(used.data.used_chars)} of {count(used.data.max_chars)} characters used
+              </p>
+            )}
+          </>
+        }
+      />
+    </section>
+  );
 }
 
 /** `/p/<slug>/notes`: review, confirm and retire the project's notes. */
@@ -89,6 +118,7 @@ export function NotesPage() {
 
       {showPurpose && <ProjectPurposeCard slug={slug} />}
       {showPurpose && <SuggestNotesCard slug={slug} />}
+      {showPurpose && canAct && <ProposeInstruction />}
 
       {search.id !== undefined && (
         <section className="flex flex-col gap-2" data-testid="linked-note" aria-label="Linked note">

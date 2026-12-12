@@ -86,7 +86,9 @@ function Card({ noteId }: { noteId: number }) {
       <div className="break-all font-mono text-xs text-muted-foreground">{anchorText(note.anchor)}</div>
       {wide && (
         <p className="text-xs text-muted-foreground" data-testid="note-card-scope">
-          Applies to the whole project: shown at the start of every agent session once confirmed.
+          {note.kind === "instruction"
+            ? "Claude Code follows this in every session"
+            : "Applies to the whole project: shown at the start of every agent session once confirmed."}
         </p>
       )}
       {own && (

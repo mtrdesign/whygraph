@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { NoteAnchor, NoteKind } from "../../api";
 import { KIND_LABEL, NOTE_BODY_MAX, NOTE_KINDS, useInvalidateNotes } from "../../lib/notes";
@@ -9,12 +9,31 @@ import { ErrorState } from "../state/ErrorState";
 import { nativeSelect } from "../portal/Field";
 import { CheckFields, NO_CHECK, checkOf, draftProblem } from "./CheckFields";
 
-/** Proposes a note on `anchor`. A human proposal still waits for a confirm (its own or another member's). */
-export function AddNoteForm({ anchor }: { anchor: NoteAnchor }) {
+/**
+ * Proposes a note on `anchor`. A human proposal still waits for a confirm (its own or another member's).
+ * `kind` fixes the kind (no kind select): the Notes page's team-instruction form passes `instruction`,
+ * with `maxLength` 500, its own button label and a `hint` under the text.
+ */
+export function AddNoteForm({
+  anchor,
+  kind: fixedKind,
+  maxLength = NOTE_BODY_MAX,
+  label = "Add note",
+  placeholder = "A decision, constraint, gotcha or convention the code does not show",
+  hint = "Everyone who can open this project can see it.",
+}: {
+  anchor: NoteAnchor;
+  kind?: NoteKind;
+  maxLength?: number;
+  label?: string;
+  placeholder?: string;
+  hint?: ReactNode;
+}) {
   const api = useProjectApi();
   const invalidate = useInvalidateNotes();
   const [body, setBody] = useState("");
-  const [kind, setKind] = useState<NoteKind>("decision");
+  const [chosenKind, setKind] = useState<NoteKind>("decision");
+  const kind = fixedKind ?? chosenKind;
   const [open, setOpen] = useState(false);
   const [check, setCheck] = useState(NO_CHECK);
   const [existing, setExisting] = useState<number | null>(null);
@@ -42,7 +61,7 @@ export function AddNoteForm({ anchor }: { anchor: NoteAnchor }) {
     return (
       <div className="flex flex-col gap-2">
         <Button size="sm" variant="outline" className="self-start" onClick={() => setOpen(true)}>
-          Add note
+          {label}
         </Button>
         {existing !== null && (
           <p className="text-xs text-muted-foreground" data-testid="note-duplicate">
@@ -63,20 +82,22 @@ export function AddNoteForm({ anchor }: { anchor: NoteAnchor }) {
     >
       <Textarea
         aria-label="Note text"
-        placeholder="A decision, constraint, gotcha or convention the code does not show"
+        placeholder={placeholder}
         value={body}
-        maxLength={NOTE_BODY_MAX}
+        maxLength={maxLength}
         onChange={(e) => setBody(e.target.value)}
       />
-      <select aria-label="Kind" className={nativeSelect("w-40")} value={kind} onChange={(e) => setKind(e.target.value as NoteKind)}>
-        {NOTE_KINDS.map((k) => (
-          <option key={k} value={k}>
-            {KIND_LABEL[k]}
-          </option>
-        ))}
-      </select>
+      {fixedKind === undefined && (
+        <select aria-label="Kind" className={nativeSelect("w-40")} value={kind} onChange={(e) => setKind(e.target.value as NoteKind)}>
+          {NOTE_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {KIND_LABEL[k]}
+            </option>
+          ))}
+        </select>
+      )}
       {kind === "constraint" && <CheckFields value={check} onChange={setCheck} />}
-      <p className="text-xs text-muted-foreground">Everyone who can open this project can see it.</p>
+      <div className="text-xs text-muted-foreground">{hint}</div>
       <div className="flex gap-2">
         <Button size="sm" type="submit" disabled={add.isPending || body.trim().length === 0 || (withCheck && problem !== null)}>
           Propose note

@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { ApiError, type Note, type NoteAnchorState, type NoteKind, type NoteRetireReason } from "../../api";
 import { formatDateTime } from "../../lib/format";
 import {
+  INSTRUCTION_MAX,
   NOTE_BODY_MAX,
   NOTE_KINDS,
   KIND_LABEL,
@@ -174,6 +175,9 @@ export function NoteCard({
   const wide = isProjectWide(note) || needsSecond;
   const mine = !!viewer && note.proposed_by === viewer;
   const blockedForMe = wide && mine && !canConfigure;
+  // A team instruction (plan 74): only a project admin confirms or retires one, and none is "still true".
+  const instruction = note.kind === "instruction";
+  const adminOnly = instruction && !canConfigure;
   // A project note's text is edited at confirm only by a project admin (the server refuses others).
   const canEditText = !isProjectWide(note) || canConfigure;
 
@@ -256,6 +260,14 @@ export function NoteCard({
     </p>
   );
 
+  const needsAdmin: ReactNode = (
+    <p className="text-xs text-muted-foreground" data-testid="needs-admin">
+      A project admin confirms instructions
+    </p>
+  );
+  // The kind select offers `instruction` only for a note on the whole project.
+  const kinds: NoteKind[] = note.anchor.kind === "project" ? [...NOTE_KINDS, "instruction"] : NOTE_KINDS;
+
   const editor = (submit: string, onSubmit: () => void, enabled: boolean, allowText: boolean, withCheck = false) => (
     <div className="flex flex-col gap-2" data-testid="note-editor">
       {allowText ? (
@@ -263,7 +275,7 @@ export function NoteCard({
           <Textarea
             aria-label="Note text"
             value={body}
-            maxLength={NOTE_BODY_MAX}
+            maxLength={kind === "instruction" ? INSTRUCTION_MAX : NOTE_BODY_MAX}
             onChange={(e) => setBody(e.target.value)}
           />
           <select
@@ -272,7 +284,7 @@ export function NoteCard({
             value={kind}
             onChange={(e) => setKind(e.target.value as NoteKind)}
           >
-            {NOTE_KINDS.map((k) => (
+            {kinds.map((k) => (
               <option key={k} value={k}>
                 {KIND_LABEL[k]}
               </option>
@@ -301,7 +313,7 @@ export function NoteCard({
     if (note.status === "proposed") {
       actions = (
         <div className="flex flex-wrap items-center gap-2">
-          {blockedForMe ? needsOther : (
+          {adminOnly ? needsAdmin : blockedForMe ? needsOther : (
             <Button size="sm" onClick={() => open("confirm")}>
               Confirm
             </Button>
@@ -319,7 +331,7 @@ export function NoteCard({
     } else if (note.status === "confirmed") {
       actions = (
         <div className="flex flex-wrap items-center gap-2">
-          {blockedForMe ? needsOther : (
+          {instruction ? null : blockedForMe ? needsOther : (
             <Button size="sm" onClick={() => open("still-true")}>
               Still true
             </Button>
@@ -327,9 +339,11 @@ export function NoteCard({
           <Button size="sm" variant="outline" onClick={() => open("revise")}>
             Revise
           </Button>
-          <Button size="sm" variant="outline" onClick={() => open("retire")}>
-            Retire
-          </Button>
+          {!adminOnly && (
+            <Button size="sm" variant="outline" onClick={() => open("retire")}>
+              Retire
+            </Button>
+          )}
         </div>
       );
     }

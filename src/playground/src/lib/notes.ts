@@ -2,13 +2,16 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type { Note, NoteAnchor, NoteCheck, NoteKind, NoteStatus } from "../api";
 import { usePortalState } from "./identity";
-import { useSlug } from "./project";
+import { useProjectQuery, useSlug } from "./project";
 import { projectKey } from "../api";
 
 export const NOTE_KINDS: NoteKind[] = ["decision", "constraint", "gotcha", "convention"];
 
 /** The most characters a note body may have (`BODY_MAX_CHARS` in `mcp/notes.py`). */
 export const NOTE_BODY_MAX = 1000;
+
+/** The longest team instruction, in characters (`mcp/notes.py` `INSTRUCTION_MAX_CHARS`). */
+export const INSTRUCTION_MAX = 500;
 
 export const KIND_LABEL: Record<NoteKind, string> = {
   decision: "Decision",
@@ -69,6 +72,11 @@ export function useInvalidateNotes(): () => Promise<void> {
   const slug = useSlug();
   const client = useQueryClient();
   return useCallback(() => client.invalidateQueries({ queryKey: projectKey(slug, "notes") }), [client, slug]);
+}
+
+/** The project's team instructions; under the notes key, so a confirm or a retire refetches it. */
+export function useTeamInstructions(enabled = true) {
+  return useProjectQuery(["notes", "instructions"], (api) => api.getInstructions(), { enabled, retry: false });
 }
 
 /** One line naming what a note is attached to. */

@@ -661,3 +661,85 @@ def test_a_linked_proposal_checks_the_rules_before_any_request(
     (sent,) = w.fake.proposals
     assert sent["body"] == "Write each report as a list."
     assert sent["fallback_to_project"] is False and sent["kind"] == "instruction"
+
+
+# ---------------------------------------------------------------------------
+# GET /api/projects/{slug}/instructions (plan 74 section 5.7, step 7)
+# ---------------------------------------------------------------------------
+
+
+def _read(p: SimpleNamespace, slug: str | None = None) -> dict:
+    answer = p.client.get(f"/api/projects/{slug or p.slug}/instructions")
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def test_the_route_lists_the_set_and_the_file_state(
+    portal_project: SimpleNamespace,
+) -> None:
+    p = portal_project
+    assert _read(p) == {
+        "instructions": [],
+        "used_chars": 0,
+        "max_chars": 4000,
+        "source": "local",
+        "platform_url": None,
+        "file": {"state": "none", "reason": None},
+    }
+    first = _team_rule(p, "Write your reports in STE.")
+    body = _read(p)
+    assert [(i["id"], i["body"]) for i in body["instructions"]] == [
+        (first, "Write your reports in STE.")
+    ]
+    assert body["used_chars"] == len("Write your reports in STE.")
+    assert body["file"] == {"state": "ok", "reason": None}
+    (p.root / RULES).unlink()
+    assert _read(p)["file"]["state"] == "pending"
+    (p.root / RULES).write_text("my own rules\n")
+    assert _read(p)["file"]["state"] == "blocked"
+    (p.root / RULES).write_text(ins.MARKER + "\nold\n")
+    _git(p.root, "add", "-f", RULES)
+    file = _read(p)["file"]
+    assert file["state"] == "blocked" and "tracks" in file["reason"]
+
+
+def test_the_route_says_off_without_claude_code(ready, env) -> None:  # noqa: F811
+    root = make_repo(env.shared, "plain")
+    seed_codegraph(root)
+    slug = add_local(ready, root)["project"]["slug"]
+    p = SimpleNamespace(client=ready, slug=slug)
+    assert _read(p)["file"] == {
+        "state": "off",
+        "reason": "the project is not initialized",
+    }
+    init_project(ready, slug, agents=["cursor"])
+    file = _read(p)["file"]
+    assert file["state"] == "off" and "Claude Code" in file["reason"]
+
+
+def test_the_route_never_creates_a_lost_database(
+    portal_project: SimpleNamespace,
+) -> None:
+    p = portal_project
+    _team_rule(p, "Write your reports in STE.")
+    ctx = p.client.app.state.portal.contexts.get(p.id)
+    db = Path(ctx.config.whygraph_db)
+    from whygraph.db.engine import dispose_engine
+
+    dispose_engine(db)
+    db.unlink()
+    p.client.app.state.portal.migrations.forget(db)
+    body = _read(p)
+    assert body["file"]["state"] == "stale" and body["instructions"] == []
+    assert not db.exists()
+    assert (p.root / RULES).is_file()
+
+
+def test_the_route_reads_a_linked_projects_platform(
+    linked_world: SimpleNamespace,
+) -> None:
+    w = linked_world
+    body = _read(SimpleNamespace(client=w.client, slug=SLUG))
+    assert body["source"] == "platform" and body["platform_url"]
+    assert [i["id"] for i in body["instructions"]] == [4]
+    assert body["file"] == {"state": "ok", "reason": None}

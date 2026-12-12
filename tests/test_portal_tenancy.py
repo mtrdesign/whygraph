@@ -859,6 +859,18 @@ def _onboarding_check(body: dict) -> None:
     assert all(set(i) == {"id", "done", "can_act"} for i in body["items"])
 
 
+def _instructions_check(body: dict, w: World, o: OrgWorld) -> None:
+    assert set(body) == {
+        "instructions",
+        "used_chars",
+        "max_chars",
+        "source",
+        "platform_url",
+        "file",
+    }
+    assert body["max_chars"] == 4000 and body["source"] == "local"
+
+
 def _overview_check(body: dict, w: World, o: OrgWorld) -> None:
     assert set(body) == {
         "coverage",
@@ -1039,6 +1051,8 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     ("GET", "/api/projects/{slug}/usage"): Call(200, check=_project_usage_check),
     # The project Overview (M2f-3 section 4.10): only its own runs and ledger
     ("GET", "/api/projects/{slug}/overview"): Call(200, check=_overview_check),
+    # Team instructions (plan 74 section 5.7): a read, both modes
+    ("GET", "/api/projects/{slug}/instructions"): Call(200, check=_instructions_check),
     # Production's GitHub App import page (swept over prod_world, whose
     # owners have not connected GitHub; test_portal_github_import.py drives it)
     ("POST", "/api/github/app/authorize"): Call(

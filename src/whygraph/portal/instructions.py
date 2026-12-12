@@ -532,7 +532,7 @@ def _apply(root: Path, items: tuple[notes.InstructionView, ...]) -> SyncResult:
 
 
 def file_state(root: Path, found: Instructions) -> tuple[str, str | None]:
-    """The file's state against a read, for the portal; reads only, never raises.
+    """The file's state against a read, for the portal; writes nothing, never raises.
 
     Returns
     -------
@@ -553,8 +553,10 @@ def file_state(root: Path, found: Instructions) -> tuple[str, str | None]:
     wanted = render(found.items)
     if current == wanted:
         return ("ok" if wanted is not None else "none"), None
-    if current is not None and not current.startswith(MARKER):
-        return "blocked", f"{RULES_REL} was not written by WhyGraph; it is left alone"
+    # Only when the file differs: an up-to-date file runs no git.
+    reason = _guard_reason(root, target, current)
+    if reason is not None:
+        return "blocked", reason
     return "pending", None
 
 
@@ -624,6 +626,18 @@ def _load_target(project_id: int) -> tuple[_Target | None, str | None]:
     if root_status(root) != "ok":
         return None, "the project folder is not mounted"
     return target, None
+
+
+def off_reason(project_id: int) -> str | None:
+    """Why the file is ``off`` for a project (not initialized, no Claude Code, not mounted).
+
+    Returns
+    -------
+    str or None
+        ``None`` when the file is kept for the project.
+    """
+    target, why = _load_target(project_id)
+    return why if target is None else None
 
 
 def sync_instructions(
@@ -807,6 +821,7 @@ __all__ = [
     "file_state",
     "forget_notice",
     "notice_path",
+    "off_reason",
     "project_lock",
     "read_instructions",
     "remove_instructions",

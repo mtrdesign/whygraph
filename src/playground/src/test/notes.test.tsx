@@ -25,6 +25,8 @@ interface Fake {
   confirmError?: { status: number; code: string };
   /** `check_state` the single-note view reports, by note id (list views never carry it). */
   checkStates?: Record<number, "holds" | "broken" | "unknown">;
+  /** Answer to GET /instructions (plan 74). */
+  instructions?: unknown;
 }
 
 let fake: Fake;
@@ -49,6 +51,18 @@ function note(over: Partial<Note> & { id: number }): Note {
     proposed_by_name: "Grace",
     proposed_at: "2026-10-01T10:00:00Z",
     refs: [],
+    ...over,
+  };
+}
+
+function teamInstructions(over: Record<string, unknown> = {}) {
+  return {
+    instructions: [],
+    used_chars: 0,
+    max_chars: 4000,
+    source: "local",
+    platform_url: null,
+    file: { state: "none", reason: null },
     ...over,
   };
 }
@@ -112,6 +126,7 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
     );
   }
   if (rest === "/notes/for-target") return Promise.resolve(json(fake.notes));
+  if (rest === "/instructions") return Promise.resolve(json(fake.instructions ?? teamInstructions()));
   if (rest === "/notes" && method === "GET") {
     const status = url.searchParams.get("status");
     const attention = url.searchParams.get("attention") === "true";
@@ -705,5 +720,110 @@ describe("Markdown images", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByRole("link", { name: "the diagram" })).toHaveAttribute("href", "https://evil.example/p.png?d=secret");
     expect(container.textContent).toContain("x");
+  });
+});
+
+describe("Team instructions (plan 74)", () => {
+  const CONTRIBUTOR = ["project.read", "project.chat"];
+
+  it("lets only an admin confirm a proposed instruction", async () => {
+    fake.notes = [note({ id: 20, kind: "instruction", anchor: { kind: "project" } })];
+    fake.permissions = CONTRIBUTOR;
+    mount("/p/alpha/notes");
+    const card = await screen.findByTestId("note-20");
+    expect(within(card).getByTestId("needs-admin")).toHaveTextContent("A project admin confirms instructions");
+    expect(within(card).queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+  });
+
+  it("hides Still true always, and Retire from a contributor", async () => {
+    fake.notes = [note({ id: 21, kind: "instruction", status: "confirmed", anchor: { kind: "project" } })];
+    fake.permissions = CONTRIBUTOR;
+    mount("/p/alpha/notes?filter=confirmed");
+    const card = await screen.findByTestId("note-21");
+    expect(within(card).queryByRole("button", { name: "Still true" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "Retire" })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Revise" })).toBeInTheDocument();
+  });
+
+  it("gives an admin Confirm and Retire, and the kind only on a project note", async () => {
+    fake.notes = [
+      note({ id: 22, kind: "instruction", status: "confirmed", anchor: { kind: "project" } }),
+      note({ id: 23, kind: "convention", anchor: { kind: "project" } }),
+      note({ id: 24 }),
+    ];
+    mount("/p/alpha/notes?filter=confirmed");
+    const card = await screen.findByTestId("note-22");
+    expect(within(card).queryByRole("button", { name: "Still true" })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Retire" })).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("filter-review"));
+    const wide = await screen.findByTestId("note-23");
+    await userEvent.click(within(wide).getByRole("button", { name: "Confirm" }));
+    const kinds = within(within(wide).getByLabelText("Kind")).getAllByRole("option").map((o) => o.textContent);
+    expect(kinds).toContain("Team instruction");
+    const narrow = screen.getByTestId("note-24");
+    await userEvent.click(within(narrow).getByRole("button", { name: "Confirm" }));
+    const narrowKinds = within(within(narrow).getByLabelText("Kind")).getAllByRole("option").map((o) => o.textContent);
+    expect(narrowKinds).not.toContain("Team instruction");
+  });
+
+  it("proposes a team instruction from the Notes page", async () => {
+    fake.instructions = teamInstructions({ used_chars: 1240 });
+    mount("/p/alpha/notes");
+    await userEvent.click(await screen.findByRole("button", { name: "Propose a team instruction" }));
+    const form = screen.getByTestId("propose-instruction");
+    expect(within(form).queryByLabelText("Kind")).toBeNull();
+    const text = within(form).getByLabelText("Note text");
+    expect(text).toHaveAttribute("maxLength", "500");
+    expect(form).toHaveTextContent("Claude Code follows this on every teammate's machine after an admin confirms it.");
+    await waitFor(() => expect(within(form).getByTestId("instructions-used")).toHaveTextContent("1,240 of 4,000 characters used"));
+    await userEvent.type(text, "Write each report as a short list.");
+    await userEvent.click(within(form).getByRole("button", { name: "Propose note" }));
+    await waitFor(() => expect(posts("/notes")).toHaveLength(1));
+    expect(posts("/notes")[0].body).toEqual({
+      body: "Write each report as a short list.",
+      kind: "instruction",
+      anchor: { kind: "project" },
+    });
+  });
+
+  it("shows the Overview card with the list and the characters used", async () => {
+    fake.instructions = teamInstructions({
+      instructions: [{ id: 12, body: "Write your reports in STE.", confirmed_at: "2026-12-01T00:00:00Z" }],
+      used_chars: 26,
+      file: { state: "pending", reason: null },
+    });
+    mount("/p/alpha");
+    const card = await screen.findByTestId("instructions-card");
+    await waitFor(() => expect(within(card).getByTestId("instructions-list")).toHaveTextContent("Write your reports in STE. (#12)"));
+    expect(within(card).getByTestId("instructions-used")).toHaveTextContent("26 of 4,000 characters used");
+    expect(within(card).getByTestId("instructions-pending")).toHaveTextContent("Claude Code gets the change at the next session start");
+    expect(within(card).queryByTestId("instructions-warning")).toBeNull();
+  });
+
+  it("warns on a blocked file and names the next step when empty", async () => {
+    fake.instructions = teamInstructions({ file: { state: "blocked", reason: "git tracks .claude/rules/whygraph-instructions.md" } });
+    mount("/p/alpha");
+    const card = await screen.findByTestId("instructions-card");
+    await waitFor(() =>
+      expect(within(card).getByTestId("instructions-warning")).toHaveTextContent(
+        "WhyGraph cannot update the instructions file: git tracks .claude/rules/whygraph-instructions.md",
+      ),
+    );
+    expect(within(card).getByTestId("instructions-empty")).toHaveTextContent("No team instructions yet. Propose one on the Notes page.");
+  });
+
+  it("says when Claude Code is not set up, and points a linked project to the platform", async () => {
+    fake.source = "platform";
+    fake.instructions = teamInstructions({
+      source: "platform",
+      platform_url: "https://acme.wg.example.com",
+      file: { state: "off", reason: "Claude Code is not set up for this project" },
+    });
+    mount("/p/alpha");
+    const card = await screen.findByTestId("instructions-card");
+    await waitFor(() => expect(within(card).getByTestId("instructions-off")).toBeInTheDocument());
+    expect(within(card).getByTestId("instructions-empty")).toHaveTextContent("Propose one from Claude Code, or on the platform");
+    expect(within(card).getByRole("link", { name: "open the platform" })).toHaveAttribute("href", "https://acme.wg.example.com");
   });
 });

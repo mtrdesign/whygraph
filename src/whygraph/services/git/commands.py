@@ -230,7 +230,8 @@ class GitLastTouchCmd(ShellCommand[str | None]):
     """``git log -1 --format=%H <ref> -- <path>`` - the last commit of ``ref`` that touched ``path``.
 
     Purely local. A path that the history of ``ref`` never names answers
-    ``None``, as does a deleted path's whole absence.
+    ``None``. ``--literal-pathspecs`` reads the path as written: without it
+    ``[ab].py`` or ``*.py`` would match a pushed ``a.py``.
 
     Parameters
     ----------
@@ -245,7 +246,16 @@ class GitLastTouchCmd(ShellCommand[str | None]):
         self.path = path
 
     def argv(self) -> list[str]:
-        return ["git", "log", "-1", "--format=%H", self.ref, "--", self.path]
+        return [
+            "git",
+            "--literal-pathspecs",
+            "log",
+            "-1",
+            "--format=%H",
+            self.ref,
+            "--",
+            self.path,
+        ]
 
     def parse(self, result: CompletedProcess[str]) -> str | None:
         return result.stdout.strip() or None

@@ -143,6 +143,18 @@ def checked_query(query: str) -> str:
     return query
 
 
+_RESULT_TYPES: dict[str, type | tuple[type, ...]] = {
+    "path": str,
+    "ranking": str,
+    "search": dict,
+    "omitted": int,
+    "withheld": list,
+    "note": str,
+    "words_dropped": int,
+}
+"""The type of each optional result key; a value of another type is dropped."""
+
+
 def _project(value: Any, keys: tuple[str, ...]) -> dict[str, Any]:
     """The listed keys of a dict whose values are not ``None``."""
     return {k: value[k] for k in keys if k in value and value[k] is not None}
@@ -162,7 +174,8 @@ def shape_result(raw: Any, limit: int) -> dict:
     Returns
     -------
     dict
-        The known keys only, without ``None`` values; each row and each
+        The known keys only, without ``None`` values or an optional value of
+        another type; each row and each
         ``withheld`` entry with its known keys only; ``count`` the length
         of ``commits``.
 
@@ -179,7 +192,11 @@ def shape_result(raw: Any, limit: int) -> dict:
         or not all(isinstance(row, dict) for row in raw["commits"])
     ):
         raise WhyGraphError("the platform's reply is not the expected shape")
-    result = _project(raw, _RESULT_KEYS)
+    result = {
+        key: value
+        for key, value in _project(raw, _RESULT_KEYS).items()
+        if isinstance(value, _RESULT_TYPES.get(key, object))
+    }
     result["commits"] = [_project(row, _ROW_KEYS) for row in raw["commits"][:limit]]
     result["count"] = len(result["commits"])
     if isinstance(result.get("withheld"), list):

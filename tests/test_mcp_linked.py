@@ -2355,3 +2355,35 @@ def test_mcp_linked_search_cuts_the_platforms_rows_to_the_limit(
     assert payload["count"] == 2
     assert [c["subject"] for c in payload["commits"]] == ["s1", "s2"]
     assert all("extra" not in c for c in payload["commits"])
+
+
+@pytest.mark.parametrize("pattern", ["[ab].py", "?.py", "*.py"])
+def test_mcp_linked_search_reads_a_path_literally(
+    linked: ProjectContext, repo: SimpleNamespace, fake: FakePlatform, pattern: str
+) -> None:
+    """A glob-like file name that only this checkout has is not matched by a pushed ``a.py``."""
+    (repo.root / pattern).write_text("x = 1\n")
+    with use_project(linked):
+        payload = whygraph_search_history("cache", path=pattern)
+    assert payload["count"] == 0 and "note" in payload
+    assert fake.requests == []
+
+
+def test_mcp_linked_search_drops_optional_keys_of_another_type(
+    linked: ProjectContext, fake: FakePlatform
+) -> None:
+    fake.responses["search"] = (
+        200,
+        {
+            "query": "cache",
+            "count": 0,
+            "commits": [],
+            "note": ["not", "text"],
+            "omitted": "3",
+            "ranking": "relevance",
+        },
+    )
+    with use_project(linked):
+        payload = whygraph_search_history("cache")
+    assert "note" not in payload and "omitted" not in payload
+    assert payload["ranking"] == "relevance"

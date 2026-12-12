@@ -108,7 +108,7 @@ from whygraph.services.github import (
     remote_identity,
 )
 
-from . import connections, instructions, sessions, updates
+from . import connections, instructions, search_index, sessions, updates
 from .agent_hook_routes import LINKED_NOTES
 from .audit import audit
 from .budgets import reload_org_budgets
@@ -3254,6 +3254,7 @@ def put_project_config(
     body: ConfigBody,
     request: Request,
     project: BoundProject = Depends(project_access(Action.PROJECT_CONFIGURE)),
+    principal: Principal = Depends(current_user),
 ) -> dict:
     """Replace the project's config layer and / or set its secrets.
 
@@ -3264,6 +3265,12 @@ def put_project_config(
     ``[scan].hooks`` on an initialized local project re-runs
     :func:`whygraph.hooks.sync_hooks` (never in production, where the
     config is saved and ``hooks`` is ``null``).
+
+    A change to the layer's ``[search]`` table (plan 75 section 5.6) starts
+    an embedding sync of this project when the resolved mode is
+    ``semantic``, charged to the caller; when the mode is now ``keyword``
+    it stops a running sync after its current batch (no vector is
+    deleted). The org defaults route starts nothing.
 
     A *linked* project is configured on its platform: everything but
     ``[scan].hooks`` - and any secret at all - is ``403
@@ -3280,8 +3287,17 @@ def put_project_config(
         row = session.get(Project, project.id)
         if row is None:
             raise ApiError(404, f"project {project.slug!r} not found")
+        search_changed = False
         if body.config is not None:
-            checked_project_layer(session, state, project, body.config, linked=linked)
+            old_search = load_layer(session, project.id, org_id=project.org_id).get(
+                "search"
+            )
+            kept = checked_project_layer(
+                session, state, project, body.config, linked=linked
+            )
+            search_changed = not linked and (kept.get("search") or {}) != (
+                old_search or {}
+            )
         if body.secrets is not None:
             _apply_secrets(session, body.secrets, project.id, org_id=project.org_id)
         try:
@@ -3291,6 +3307,15 @@ def put_project_config(
     hooks, hooks_error, plans_marker_error = finish_project_layer(
         state, project, new_ctx, old_hooks, old_plans_dir
     )
+    if search_changed:
+        # After the commit and the cache invalidation above: the sync reads
+        # the saved config.
+        if new_ctx.config.search.mode == "semantic":
+            search_index.request_sync(
+                state, project.id, reason=search_index.REASON_SAVE, user=principal
+            )
+        else:
+            search_index.stop([project.id], wait=0)
 
     with get_session() as session:
         # A linked project's secrets stay null, as on GET (BUG-21).

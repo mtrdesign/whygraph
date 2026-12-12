@@ -1362,6 +1362,7 @@ class _Job:
     usage_total: _UsageTotal = field(default_factory=_UsageTotal)
     stop_reason: str | None = None
     source: str | None = None
+    downgraded: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
     write_lock: threading.Lock = field(default_factory=threading.Lock)
     done: threading.Event = field(default_factory=threading.Event)
@@ -1716,7 +1717,14 @@ class ScanRunner:
         ProjectBusy
             If a scan or sync is queued, running or being requested, or
             another removal holds the reservation.
+
+        Notes
+        -----
+        An embedding sync of the project is stopped first, and its current
+        batch gets :attr:`org_delete_wait` seconds to end (plan 75 section
+        5.6): a batch holds the claim that would refuse this reservation.
         """
+        self._stop_embedding({project_id}, self.org_delete_wait)
         with self._claims:
             if project_id in self._removing or self._requesting.get(project_id):
                 raise ProjectBusy(
@@ -1782,6 +1790,13 @@ class ScanRunner:
         reserved: set[int] = set()
         try:
             ids = await anyio.to_thread.run_sync(_org_project_ids, org_id)
+            deadline = time.monotonic() + self.org_delete_wait
+            # Before the projects are reserved (plan 75 section 5.6): the
+            # embedding syncs end after their current batch, inside the
+            # same wait. The org is held already, so none starts a batch.
+            await anyio.to_thread.run_sync(
+                self._stop_embedding, ids, self.org_delete_wait
+            )
             with self._claims:
                 if ids & self._removing:
                     raise ProjectBusy(
@@ -1789,7 +1804,6 @@ class ScanRunner:
                     )
                 self._removing |= ids
                 reserved = set(ids)
-            deadline = time.monotonic() + self.org_delete_wait
             while not self._org_idle(org_id, ids):
                 if time.monotonic() >= deadline:
                     raise ProjectBusy("a scan is being requested; try again")
@@ -1804,6 +1818,13 @@ class ScanRunner:
             with self._claims:
                 self._deleting_orgs.pop(org_id, None)
                 self._removing -= reserved
+
+    @staticmethod
+    def _stop_embedding(ids: set[int], wait: float) -> None:
+        """Stop the embedding syncs of ``ids``; wait up to ``wait`` seconds (blocking)."""
+        from . import search_index
+
+        search_index.stop(ids, wait=wait)
 
     def _org_idle(self, org_id: int, ids: set[int]) -> bool:
         """Whether no run request for the org (or one of ``ids``) is in flight."""
@@ -2553,6 +2574,33 @@ class ScanRunner:
         with self._claims:
             return project_id in self._removing
 
+    def is_held(self, project_id: int, org_id: int | None = None) -> bool:
+        """Whether a removal holds the project, or an org operation its org.
+
+        What in-process work that claims the project for a short step at a
+        time (the embedding sync, plan 75 section 5.6) asks before each
+        step, so it ends instead of starting one more.
+
+        Parameters
+        ----------
+        project_id : int
+            ``projects.id``.
+        org_id : int, optional
+            The project's ``organizations.id``. With it, an org that is
+            being deleted, suspended, restored or purged also answers
+            ``True``, before :meth:`reserve_projects` reserved its projects.
+
+        Returns
+        -------
+        bool
+            ``True`` while :meth:`reserve_removal` or
+            :meth:`reserve_projects` holds the project or its org.
+        """
+        with self._claims:
+            return project_id in self._removing or (
+                org_id is not None and org_id in self._deleting_orgs
+            )
+
     async def _reconcile_loop(self) -> None:
         """Reconcile at start, then every :attr:`reconcile_interval` seconds."""
         while True:
@@ -2682,6 +2730,7 @@ class ScanRunner:
             self._discard_unfinished_index(job)
         try:
             _finish_run(job, status, summary, finished_at)
+            self._embed_after(job, status)
         except Exception:  # noqa: BLE001 -- e.g. the database is gone
             # The row stays "running"; the next start marks it interrupted.
             _log.exception(
@@ -2689,6 +2738,32 @@ class ScanRunner:
             )
         finally:
             job.done.set()
+
+    def _embed_after(self, job: _Job, status: str) -> None:
+        """Ask for an embedding sync after a scan that ended ``ok`` (plan 75 section 5.6).
+
+        The one stated exception to :func:`resolve_analyze`: an embedding
+        sync is the only spend a run that is not ``manual`` or ``describe``
+        may start, and only for a project whose resolved ``[search].mode``
+        is ``semantic``. :func:`embed_after_scan` names the runs that never
+        start one. The sync runs on its own thread, charged to System;
+        this call returns at once and never fails a run.
+        """
+        state = self._state
+        if state is None or not embed_after_scan(job, status):
+            return
+        try:
+            from . import search_index
+
+            search_index.request_sync(
+                state, job.spec.project_id, reason=search_index.REASON_SCAN
+            )
+        except Exception as exc:  # noqa: BLE001 -- never fails a run
+            _log.warning(
+                "scan runner: no embedding sync after run %s (%s)",
+                job.spec.run_id,
+                type(exc).__name__,
+            )
 
     def _codegraph_fingerprint(self, root: Path) -> Fingerprint | None:
         """What the child's CodeGraph step will index, taken before it starts.
@@ -2999,6 +3074,7 @@ class ScanRunner:
                 blocked = state.budgets.blocked_scope(who[0], spec.project_id, who[3])
                 if blocked is not None:
                     analyze, usage_spec, downgraded = False, None, True
+                    job.downgraded = True
                     env, _ = child_env(
                         config,
                         layer,
@@ -3991,6 +4067,44 @@ def _update_queued(pending: _Pending) -> None:
         run.requested_by = pending.requested_by
         run.summary = _queued_summary(pending)
         session.add(run)
+
+
+EMBED_SKIP_TRIGGERS: frozenset[str] = frozenset({"initial", "forge"})
+"""Scan triggers whose run never starts an embedding sync: the first scan
+(it never calls an LLM) and a forge-only run (``--github-only``)."""
+
+
+def embed_after_scan(job: _Job, status: str) -> bool:
+    """Whether the end of ``job`` may start an embedding sync (plan 75 section 5.6).
+
+    Only a run that ended ``ok`` and ran the scanner. Never the first scan
+    (trigger ``initial``), a forge-only run (trigger ``forge``,
+    ``--github-only``), a linked project's run (source ``platform``,
+    ``--codegraph-only``) or a run that was downgraded to structure-only
+    because a budget was spent.
+
+    Parameters
+    ----------
+    job : _Job
+        The job that ended.
+    status : str
+        The status its run was recorded with.
+
+    Returns
+    -------
+    bool
+        ``True`` when :meth:`ScanRunner._execute` asks for a sync. Whether
+        one starts is :func:`whygraph.portal.search_index.request_sync`'s
+        decision: only a project whose resolved ``[search].mode`` is
+        ``semantic`` embeds.
+    """
+    return (
+        status == "ok"
+        and job.scanned
+        and job.spec.trigger not in EMBED_SKIP_TRIGGERS
+        and job.source != "platform"
+        and not job.downgraded
+    )
 
 
 def _finish_run(

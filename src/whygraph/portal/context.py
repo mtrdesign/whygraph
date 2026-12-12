@@ -28,6 +28,10 @@ portal database:
    instead of any secrets - its history lives on the platform, and the
    presence of a ``remote`` is what makes :func:`whygraph.db.get_engine`
    refuse to open a local database for it.
+6. Every other project gets ``request_embed_sync`` (plan 75 section 5.6):
+   the seam through which a semantic search asks the portal for an
+   embedding sync of this project. It is bound to the project's **id**
+   and is ``None`` for a linked project.
 
 :class:`ContextCache` keeps one built context per project; a cache miss
 does its database and Fernet work on a worker thread
@@ -38,6 +42,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -88,7 +93,11 @@ def resolve_root(project: Project) -> Path:
 
 
 def build_project_context(
-    session: Session, project: Project, *, transport: Any = None
+    session: Session,
+    project: Project,
+    *,
+    transport: Any = None,
+    embed_sync: Callable[[int], None] | None = None,
 ) -> ProjectContext:
     """Assemble a project's :class:`ProjectContext` from the portal DB.
 
@@ -101,13 +110,19 @@ def build_project_context(
     transport : httpx.BaseTransport, optional
         Replaces the network of a linked project's platform client (tests
         plug a fake platform in); ``None`` in a real run.
+    embed_sync : callable, optional
+        ``(project id) -> None``: asks the portal for an embedding sync of
+        that project and returns at once. A project that is not linked
+        gets it, bound to its id, as ``request_embed_sync``. ``None``
+        (default) sets no seam.
 
     Returns
     -------
     ProjectContext
         ``slug``, the absolute ``root`` and a validated ``Config`` with
         forced DB paths and decrypted secrets injected (see the module
-        docstring). A ``platform`` project also carries its ``remote``.
+        docstring). A ``platform`` project also carries its ``remote``,
+        and every other project its ``request_embed_sync``.
 
     Raises
     ------
@@ -122,10 +137,14 @@ def build_project_context(
     project_layer, merged = _merged_layer(session, project, root)
     remote = None
     key_scopes: dict[str, str] = {}
+    request_embed_sync: Callable[[], None] | None = None
     if project.source == "platform":  # a linked project reads no secrets
         remote = _linked_remote(session, project, transport)
     else:
         key_scopes = _inject_secrets(session, project, project_layer, merged)
+        if embed_sync is not None and project.id is not None:
+            # By id, never by slug: a slug repeats across orgs.
+            request_embed_sync = partial(embed_sync, project.id)
     return ProjectContext(
         slug=project.slug,
         root=root,
@@ -133,6 +152,7 @@ def build_project_context(
         remote=remote,
         key_scopes=key_scopes,
         scanned_head=_scanned_head_reader(project.id),
+        request_embed_sync=request_embed_sync,
     )
 
 
@@ -331,13 +351,22 @@ class ContextCache:
         Returns the HTTP transport a linked project's platform client
         should use, read at build time (tests swap in a fake platform
         after start-up). ``None`` means the network.
+    embed_sync : callable, optional
+        ``(project id) -> None``, passed to every
+        :func:`build_project_context` as the embedding-sync seam (plan 75
+        section 5.6). ``None`` sets no seam.
     """
 
-    def __init__(self, transport: Callable[[], Any] | None = None) -> None:
+    def __init__(
+        self,
+        transport: Callable[[], Any] | None = None,
+        embed_sync: Callable[[int], None] | None = None,
+    ) -> None:
         self._contexts: dict[int, ProjectContext] = {}
         self._generation = 0
         self._lock = threading.Lock()
         self._transport = transport
+        self._embed_sync = embed_sync
 
     def get(self, project_id: int) -> ProjectContext:
         """Return the project's context, building it on a miss (blocking).
@@ -370,6 +399,7 @@ class ContextCache:
                 session,
                 project,
                 transport=None if self._transport is None else self._transport(),
+                embed_sync=self._embed_sync,
             )
         with self._lock:
             # An invalidate() that ran while we built makes this result stale.

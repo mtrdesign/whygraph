@@ -14,7 +14,11 @@ Local ``/mcp/<slug>/code``      mcp         :class:`~whygraph.portal.codegraph_h
 ``/api/v1`` (a linked portal)   agent       ``v1_project_access`` / ``v1_project_db_access``
 ==============================  ==========  ================================
 
-(A scan child's calls are attributed by the runner, from its own spec.)
+(A scan child's calls are attributed by the runner, from its own spec. An
+embedding sync binds its own sink on its worker thread, source ``scan``:
+:func:`system_sink_for` after a scan or a search, :func:`usage_sink_for`
+for the member who saved ``[search]`` or pressed "Update index";
+:mod:`whygraph.portal.search_index`.)
 
 The :class:`Attribution` - who, which project, which key, which connection -
 is frozen when the sink is built, so nothing is queried per call; the
@@ -45,6 +49,8 @@ from .usage_store import PriceBook, SpendBook, UsageRow, UsageWriter
 if TYPE_CHECKING:
     from .agent_calls import AgentCallBook
     from .budgets import BudgetBook
+    from whygraph.core.context import ProjectContext
+
     from .deps import BoundProject, PortalState
     from .security import Principal
 
@@ -469,6 +475,67 @@ def usage_sink_for(
     )
 
 
+def system_sink_for(
+    state: PortalState,
+    *,
+    org_id: int,
+    org_slug: str,
+    project_id: int,
+    project_slug: str,
+    project_name: str,
+    ctx: ProjectContext,
+    source: str = "scan",
+) -> PortalUsageSink:
+    """Build the sink of work that no member started.
+
+    For the portal's own background work on a project: an embedding sync
+    that a scan end or a search started (plan 75 section 5.6). Its rows
+    carry ``actor_kind`` ``"system"``, no ``user_id`` and
+    :data:`SYSTEM_LABEL`, like a hook scan's.
+
+    Parameters
+    ----------
+    state : PortalState
+        The portal state (writer, spend book, price book, budgets).
+    org_id, org_slug : int, str
+        The project's organization.
+    project_id, project_slug, project_name : int, str, str
+        The project; the slug and the name are snapshots.
+    ctx : ProjectContext
+        The project's context (its config and key scopes).
+    source : str, optional
+        The ledger source; ``"scan"`` (default).
+
+    Returns
+    -------
+    PortalUsageSink
+        A sink with a fresh :class:`~whygraph.core.usage.UsageScope`. Its
+        budget check reads the project's and the org's budgets only: no
+        member is charged.
+    """
+    attribution = Attribution(
+        org_id=org_id,
+        org_slug=org_slug,
+        project_id=project_id,
+        project_slug=project_slug,
+        project_name=project_name,
+        actor_kind="system",
+        user_id=None,
+        actor_label=SYSTEM_LABEL,
+        config=ctx.config,
+        key_scopes=ctx.key_scopes,
+    )
+    return PortalUsageSink(
+        UsageScope(source=source),
+        attribution,
+        state.usage_writer,
+        state.spend,
+        state.prices,
+        state.budgets,
+        state.agent_calls,
+    )
+
+
 __all__ = [
     "SYSTEM_LABEL",
     "Attribution",
@@ -476,5 +543,6 @@ __all__ = [
     "Priced",
     "actor_label",
     "price_usage",
+    "system_sink_for",
     "usage_sink_for",
 ]

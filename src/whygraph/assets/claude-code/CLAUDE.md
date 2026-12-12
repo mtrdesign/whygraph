@@ -27,6 +27,9 @@ Before you change existing code, use the `wg-why` skill. It reads the WhyGraph c
 - If the task conflicts with protected behaviour, stop. Tell the user.
 - After the user corrects you on protected behaviour, use the `wg-note` skill.
 
+After the user corrects how you work, offer one time to propose a team instruction with the `wg-note` skill.
+Propose it only after a yes. After a no, do not offer it again in this session.
+
 Before you correct a defect, write these lines in the chat:
 - Now: the behaviour now.
 - Correct: the correct behaviour.

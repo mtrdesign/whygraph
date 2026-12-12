@@ -420,6 +420,8 @@ Claude Code ran on Opus.
 | Full `/wg-plan` runs (3 cases, 3 runs each) | Hidden tests 9 of 9, at $1.35 to $2.07 and 4 to 6 minutes a run |
 | Continuing a plan in a new session (3 runs) | 3 of 3, after fixes for a defect that this check found: the agent ran the tests before it asked you |
 | A new page that must match the app (UI3: plain, with a convention note, and as `/wg-plan`; 3 runs each) | Hidden checks passed in 9 of 9 runs before the UI steps and in 9 of 9 after: no duplicate component, raw element, literal colour or missing state. A plain run cost $0.23 to $0.28; a `/wg-plan` run $0.82 to $0.98 without a UI lens and $1.35 to $1.67 with a second UI reviewer. The task proved too easy to tell the versions apart |
+| When the agent searches the history (10 cases, 2 runs each) | The search ran in 8 of 10 runs of tasks that add or bring back a removed behaviour, and in 0 of 10 runs of tasks that do not. Both misses were the same case: a removed behaviour asked for in a new file, where `wg-why` was not run. The 9 older trigger cases still passed |
+| A removed attempt with its reason in the removing commit (HS-1 to HS-3, plus a control task; 2 runs each, with and without the search) | Hidden tests passed in 5 of 6 runs both ways, and the control task in 4 of 4. With the search, all 6 answers named the removing commit; without it, 5 of 6 did, because the cards already show the revert. A run cost a median $0.24 with the search and $0.20 without it. Kept without a measured lift: on these fixtures the cards already lead to the reason |
 
 The full runs were small to medium tasks. A plan over several sessions has not yet been measured, and
 neither has `/wg-plan-deep`: no eval compares it with `/wg-plan`.

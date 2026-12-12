@@ -144,8 +144,9 @@ sequenceDiagram
 5. **Do the steps.** Each step has a `Model` line that says who does it. The lead runs every `Verify`
    command itself, because an agent's report proves nothing. Steps run one at a time.
 6. **Review.** One fresh `wg-reviewer` reads the diff from a file. It gets the acceptance items and
-   the constraints, but not the lead's reasons. When the diff changes a UI file, its brief adds a UI
-   lens. A second round runs only after the lead corrected a defect.
+   the constraints, but not the lead's reasons. It checks the diff against the team notes of each
+   changed file, and when the diff changes a UI file it applies a UI lens. A second round runs only
+   after the lead corrected a defect.
 7. **Finish.** The agent runs the acceptance checks and the regression tests, confirms that the
    step-1 tests did not change, and ends with the hand-off report.
 
@@ -345,7 +346,19 @@ harness asks for less trust, not more process:
   consistency checks: duplicates, raw elements, literal values, differences from the copied page and
   missing states ([D3](#src-d3), [E3](#src-e3)). A first build ran the lens as a second reviewer. The
   [independent review](#independent-review) found no measured support for a second agent here, and a
-  second reviewer is a second full read of the diff; one brief carries the same checks.
+  second reviewer is a second full read of the diff; one brief carries the same checks. Plan 71
+  moved the trigger into the reviewer: it starts the first UI checks when the diff has a UI file, with
+  or without the `Lens: UI` line. Without that change the reviewer reported the planted raw `<select>`
+  or literal colour in 1 of 5 reviewer-only runs (RV-1 of `scripts/agent_evals`), and with it in 5 of 5.
+- **A notes lens in the one review.** The reviewer reads each changed file, so the notes hook gives it
+  the file's team notes, and it reports a line that breaks a constraint or a convention note. A
+  checklist made for the code under review caught more planted flaws than an ordinary review
+  ([H1](#src-h1)), and the change, not its author, sets how much review it gets; a noisy finding
+  costs an agent a full round, so the lens reports only lines of the diff ([H3](#src-h3)). On
+  a four-file diff the reviewer already read every file, so the eval measured no lift: the note
+  finding was 5 of 5 with and without the lens, and the clean diff had no false note finding in 5 of
+  5. The lens makes the read of every changed file a rule for a large diff, adds the `Notes: <n>.`
+  count and sends a conflict with the acceptance items back to the user.
 - **An honest report.** "UI check: not checked" is an allowed answer. A screenshot is evidence for a
   person, not the agent's own verdict ([J1](#src-j1), [E3](#src-e3)).
 
@@ -451,8 +464,8 @@ These ideas have support, but no failure that we saw needs them yet. Each one wa
 failure that it would fix:
 
 - a scripted runner for the step loop ([A1](#src-a1), [G15](#src-g15));
-- more review lenses for a risky change, such as security or tests ([D3](#src-d3)); the UI lens is
-  the first one, as a line of the one reviewer's brief;
+- more review lenses for a risky change, such as security or tests ([D3](#src-d3)); the UI lens and
+  the notes lens are the first two, as rules of the one reviewer;
 - an approval gate that also needs a message from you after the proposal, so the agent cannot
   approve its own plan in the same turn ([A8](#src-a8));
 - a hook that refuses a change to the step-1 test files, also when commits are off

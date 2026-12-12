@@ -171,7 +171,9 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
    and the constraints, but not the agent's reasons. A defect it reports must name the file and line,
    the trigger, the result and the smallest correction. The agent corrects those. The reviewer runs a
    second time only after a correction, and the agent asks you about what is still open after that.
-   When the diff changes a UI file, the same reviewer also applies the [UI lens](#wg-plan-ui-lens).
+   The same reviewer checks the diff against the team notes of each changed file (the
+   [notes lens](#wg-plan-notes-lens)) and, when the diff changes a UI file, applies the
+   [UI lens](#wg-plan-ui-lens).
 6. **The agent finishes**: it runs the acceptance checks and the regression tests, checks that the
    step-1 tests did not change, sets `Status` to DONE (or STOPPED) and ends with the hand-off report
    and the plan lines.
@@ -185,19 +187,48 @@ The checker counts failed attempts and stops only after that line, so each step 
 ### The UI lens { #wg-plan-ui-lens }
 
 UI changes are where agents most often drift from the rest of an app: a new component where a shared
-one exists, a raw `<button>`, a literal colour, a page laid out unlike its neighbours. When the diff
-of a plan run changes a UI file, the agent adds the line `Lens: UI` to the reviewer's brief, with the
-`Copy from`, `Missing` and `States` lines of the UI steps, the UI rules of your project instructions
-and your [convention notes](notes.md#ui-conventions). The reviewer then also reports:
+one exists, a raw `<button>`, a literal colour, a page laid out unlike its neighbours. The reviewer
+starts the lens by itself when the diff changes a UI file: a file that ends in `.tsx`, `.jsx`, `.vue`,
+`.svelte`, `.css` or `.scss` and is not a test (the same list as the [UI check](#wg-plan-hooks) of the
+stop gate). It then always reports:
 
 - a new component or a raw element where a shared component fits, with the shared component's name;
-- a literal colour, size or spacing value where the project has a token;
+- a literal colour, size or spacing value where the project has a token.
+
+The agent also adds the line `Lens: UI` to the reviewer's brief, with the `Copy from`, `Missing` and
+`States` lines of the UI steps, the UI rules of your project instructions and your
+[convention notes](notes.md#ui-conventions). With that line the reviewer also reports:
+
 - a difference in header, layout, states or controls from the page that the step copies;
 - a state of `States` that the diff does not show;
-- a line that breaks a UI rule or a convention note.
+- a line that breaks a UI rule or a convention note of the brief.
+
+The first two checks need no brief, so a review still catches a raw element or a literal colour when
+the brief has no `Lens: UI` line.
 
 The lens is part of the one review, not a second agent. A second reviewer is a second full read of the
 diff; one reviewer with a longer brief covers the same checks.
+
+### The notes lens { #wg-plan-notes-lens }
+
+Your team's [notes](notes.md) often hold a rule that the code does not show: a limit, an order, a
+reason not to use a library. The reviewer reads each file that the diff adds, changes or renames, and
+WhyGraph's [notes hook](../portal/agents.md#claude-code-hooks) gives it the notes of that file. The
+reviewer reads only the first line of each file (the notes come with any read), at most five files at
+a time, and skips deleted and binary files. It then:
+
+- checks each added or removed line against each **constraint** and **convention** note of its file,
+  and reports a line that breaks one, with `note #<id>` in the trigger;
+- uses the other kinds of note (decision, gotcha) only to understand the code;
+- reports a note only for a line of the diff, never as a pre-existing defect;
+- reports the line with "Ask the user" as the correction when the acceptance items need it to break
+  a note;
+- writes `Notes: <n>.` after the first line of its answer: the number of notes WhyGraph showed it.
+  `Notes: 0.` tells you the review had no notes to check, for example because the portal was down.
+
+The notes of a file reach the reviewer only through the hook, so the lens needs the Claude Code hooks
+(installed by Initialize and **Update agent files**) and a running portal. See
+[Notes as review rules](notes.md#review-rules) for notes that work well here.
 
 ### Limits { #wg-plan-limits }
 

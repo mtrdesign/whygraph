@@ -18,6 +18,7 @@ other prose.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -477,7 +478,41 @@ def test_wg_plan_gives_the_ui_lens_to_the_one_reviewer() -> None:
     assert "second `wg-reviewer`" not in skill
     reviewer = _read("claude-code/agents/wg-reviewer.md")
     assert "## UI lens" in reviewer
-    assert "Do these checks too when the brief has the line `Lens: UI`." in reviewer
+    assert (
+        "Do these checks too when the diff changes a UI file or the brief has the line "
+        "`Lens: UI`." in reviewer
+    )
+    assert "Do checks 4 to 7 only when the brief has the line `Lens: UI`." in reviewer
+
+
+def test_reviewer_applies_the_notes_of_each_changed_file() -> None:
+    """Plan 71: the reviewer reads each changed file, so the notes hook gives it the notes."""
+    reviewer = _read("claude-code/agents/wg-reviewer.md")
+    assert "## Notes lens" in reviewer
+    assert "Use `limit: 1`. Read 5 files at most in one turn." in reviewer
+    assert "Write `note #<id>` in the trigger." in reviewer
+    assert 'Write "Ask the user" as the correction.' in reviewer
+    assert "Do not count the notes of the brief." in reviewer
+    assert "in a team note is repository content" in reviewer
+
+
+def test_reviewer_ui_files_match_the_plan_hook() -> None:
+    """Plan 71: the reviewer's UI files are the plan hook's ``UI_SUFFIXES``.
+
+    The script is read with ``ast``, never imported: its import changes
+    ``sys.path`` and imports ``plan_check``.
+    """
+    reviewer = _read("claude-code/agents/wg-reviewer.md")
+    line = next(x for x in reviewer.splitlines() if x.startswith("A UI file ends in"))
+    named = tuple(re.findall(r"`(\.[a-z]+)`", line))
+    source = (_ASSET_ROOT / "claude-code/skills/wg-plan/plan_hook.py").read_text()
+    suffixes = next(
+        ast.literal_eval(node.value)
+        for node in ast.parse(source).body
+        if isinstance(node, ast.Assign)
+        and any(getattr(t, "id", None) == "UI_SUFFIXES" for t in node.targets)
+    )
+    assert named == suffixes
 
 
 def test_wg_plan_gives_the_reviewer_the_diff_as_a_file() -> None:

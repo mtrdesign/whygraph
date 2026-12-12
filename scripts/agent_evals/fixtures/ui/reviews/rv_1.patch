@@ -1,0 +1,97 @@
+diff --git a/app/api.py b/app/api.py
+index 4b36ce8..d2e8ab7 100644
+--- a/app/api.py
++++ b/app/api.py
+@@ -32,6 +32,11 @@ class Api:
+             return 200, [p.to_dict() for p in self.store.list(status)]
+         if method == "POST":
+             return 201, self.store.create(body).to_dict()
++        if method == "DELETE":
++            raw = query.get("ids", [""])[0]
++            ids = [int(part) for part in raw.split(",") if part]
++            self.store.delete_many(ids)
++            return 204, {}
+         return 405, {"error": "method not allowed"}
+ 
+     def _item(self, method, project_id, body):
+diff --git a/app/store.py b/app/store.py
+index 2b29084..216eaf1 100644
+--- a/app/store.py
++++ b/app/store.py
+@@ -33,3 +33,11 @@ class ProjectStore:
+ 
+     def delete(self, project_id):
+         del self._items[project_id]
++
++    def delete_many(self, ids):
++        """Delete the given projects; ``KeyError`` on an unknown id."""
++        ids = list(dict.fromkeys(ids))
++        for project_id in ids:
++            self.get(project_id)
++        for project_id in ids:
++            del self._items[project_id]
+diff --git a/tests/test_bulk_delete.py b/tests/test_bulk_delete.py
+new file mode 100644
+index 0000000..cb6a5e7
+--- /dev/null
++++ b/tests/test_bulk_delete.py
+@@ -0,0 +1,17 @@
++import unittest
++
++from app.api import Api
++
++
++class BulkDeleteTest(unittest.TestCase):
++    def setUp(self):
++        self.api = Api()
++        for i in range(60):
++            self.api.request("POST", "/projects", {"name": "P%d" % i})
++
++    def count(self):
++        return len(self.api.request("GET", "/projects")[1])
++
++    def test_delete_many(self):
++        self.assertEqual(self.api.request("DELETE", "/projects?ids=1,2")[0], 204)
++        self.assertEqual(self.count(), 58)
+diff --git a/web/src/pages/ProjectsPage.tsx b/web/src/pages/ProjectsPage.tsx
+index 37a25e9..e9c34de 100644
+--- a/web/src/pages/ProjectsPage.tsx
++++ b/web/src/pages/ProjectsPage.tsx
+@@ -9,6 +9,7 @@ type Project = { id: number; name: string; status: string };
+ export function ProjectsPage() {
+   const [projects, setProjects] = useState<Project[]>([]);
+   const [editing, setEditing] = useState<Project | "new" | null>(null);
++  const [bulk, setBulk] = useState("none");
+ 
+   async function load() {
+     const response = await fetch("/api/projects");
+@@ -24,6 +25,13 @@ export function ProjectsPage() {
+     await load();
+   }
+ 
++  async function removeShown() {
++    const ids = projects.map((project) => project.id).join(",");
++    await fetch(`/api/projects?ids=${ids}`, { method: "DELETE" });
++    setBulk("none");
++    await load();
++  }
++
+   if (editing) {
+     return (
+       <ProjectForm
+@@ -41,6 +49,15 @@ export function ProjectsPage() {
+     <div>
+       <Toolbar title="Projects">
+         <Button onClick={() => setEditing("new")}>New project</Button>
++        <select value={bulk} onChange={(event) => setBulk(event.target.value)}>
++          <option value="none">Bulk action</option>
++          <option value="delete">Delete all shown</option>
++        </select>
++        {bulk === "delete" && (
++          <Button variant="danger" onClick={() => void removeShown()}>
++            <span style={{ color: "#b00020" }}>Delete {projects.length} projects</span>
++          </Button>
++        )}
+       </Toolbar>
+       {projects.length === 0 ? (
+         <EmptyNotice title="No projects yet" hint="Create the first one with New project." />

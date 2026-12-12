@@ -144,13 +144,14 @@ A project's **Settings** set how it uses LLMs and GitHub (the wizard's Configure
 **More settings**). A list of sections sits beside the page (a strip you can scroll sideways on a
 phone) and follows your scroll position. A section you pick there goes into the address, so a
 refresh returns to it, and a link such as `/p/<project>/settings?section=models` opens the page at that
-section. The section ids are `general`, `models`, `github`, `scanning`, `plans`, `areas`, `budgets`,
+section. The section ids are `general`, `models`, `search`, `github`, `scanning`, `plans`, `areas`, `budgets`,
 `agents`, `access`, `connections` and `danger`.
 
 | Section | What you set |
 |---|---|
 | **General** | The display name (the URL name never changes) and where the project comes from |
 | **Models and keys** | One key card per provider; a default model with optional overrides for per-commit descriptions, rationale cards and chat; a base URL for OpenAI-compatible gateways and the Ollama host. Changing an endpoint clears the key stored for it - a key must not follow you to a different server. Each model field suggests the provider's model ids, listed with the stored key; any id can still be typed. |
+| **Search** | How the Chat assistant searches the history: **Keyword (BM25)**, the default, or **Semantic (RAG)** with an embedding provider and model. It shows the state of that provider's key and how much of the history is indexed, with **Update index**. Not shown for linked projects (the platform owns the setting). See [Search modes](../guide/chat.md#search-modes) |
 | **GitHub** | Whether to crawl pull requests and issues at all, and (locally) the GitHub token card |
 | **Git hooks** | Which of `post-commit`, `post-merge`, `post-rewrite` and `post-checkout` refresh the project (local folders only) |
 | **Scanning** | One switch, **Serve CodeGraph tools to agents** (`[scan].serve_codegraph`, on by default; local folders and linked projects). Off, the project's `/mcp/<slug>/code` endpoint answers every call with a "turned off" error and the Overview says so. It stops nothing that is running: the CodeGraph server is shared by every project |

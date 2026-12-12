@@ -92,10 +92,13 @@ read-only grant to an organization cannot.
 | Symbols and the CodeGraph index | Your machine, your own index |
 | Graph tools (`codegraph_*`, at `/mcp/<slug>/code`) | Your machine, from your own index; nothing is sent to the platform |
 | Explorer, Chat, the Plans page, models, keys, descriptions | The platform. The local routes refuse and point there |
+| The chat assistant's [history search](../guide/chat.md#search-modes), its mode and its index | The platform. Chat runs there, in the mode the platform project is set to |
 
 A linked project **never opens a local WhyGraph database**: it has no `whygraph.db` anywhere (not in the
 checkout and not in the data directory), and the code that would open one refuses. It never has
-history to delete either. Its scans are **CodeGraph only**: no git
+history to delete either. So it has no search index on your machine, neither the keyword index nor
+vectors: your portal never embeds anything for it, and the `[search]` setting and the
+`search-index` routes answer `403 managed_on_platform`. Its scans are **CodeGraph only**: no git
 crawl, no LLM and no database. A scan request that asks for descriptions is refused.
 
 The only settings a linked project keeps locally are `[scan].hooks`, which git hooks rescan the

@@ -42,7 +42,7 @@ Two things differ from a `whygraph.toml`:
 - **Only some keys can be set.** The WhyGraph database is always in the portal's data directory (`projects/<org>/<slug>/whygraph.db`) and the
   CodeGraph index always at `<repo>/.codegraph/codegraph.db`. Importing a repository's `whygraph.toml` takes models, the
   `[analyze]` / `[rationale]` / `[chat]` tuning keys, the `[areas]` table, `[plans].dir`, and `[scan].forge`, `remote`, `default_branch`,
-  `hooks` and `serve_codegraph`. It never takes endpoints, database paths or the log file, drops any setting for the removed
+  `hooks` and `serve_codegraph`. It never takes endpoints, database paths, the log file or the [`[search]`](#search) table, drops any setting for the removed
   [`claude-cli` provider](llm-providers.md#claude-cli-removed), and reports what it dropped. Endpoints
   are set in the UI.
 
@@ -127,6 +127,15 @@ max_workers = 4               # parallel LLM calls in the diff-analyzer crawler;
 # mode = "engineer"          # project only: the mode a new chat starts in when you have no
                               # earlier chat here. engineer | lead
 
+[search]
+# How the chat assistant searches the commit history (see "Search" below).
+# Set in the portal only: a whygraph.toml cannot set this table on import.
+mode = "keyword"              # keyword | semantic
+# provider = "openai"         # read only in semantic mode: openai | openrouter | ollama.
+                              # No default
+# model = "text-embedding-3-small"  # the embedding model. Unset = the provider's default;
+                              # ollama has none, so name one
+
 # Named parts of the codebase, used by the chat assistant (see "Areas" below).
 # Up to 50 tables; each name is a lowercase slug.
 # [areas.billing]
@@ -168,8 +177,9 @@ timeout_sec = 120
 | `[analyze]` | The per-commit LLM diff descriptions written during a scan - provider, model, parallelism (`max_workers`), the truncation / per-file thresholds, and an [org-only agent limit](#agent-limits-organization-only). |
 | `[rationale]` | The `whygraph_rationale_brief` card - provider, model, how much of a squash-merged PR is rendered into the prompt, the [depth](#rationale-depth), and an [org-only agent limit](#agent-limits-organization-only). |
 | `[chat]` | The [chat assistant](../guide/chat.md) - default provider and model for new sessions, plus the per-turn tool, generation, and context budgets, the output limit, continuations, the default [effort](../guide/chat.md#effort), and (per project) the default [mode](../guide/chat.md#modes). |
+| `[search]` | How the chat assistant [searches the history](#search): by keyword (the default), or also by meaning with an embedding provider and model. Portal only, never imported. |
 | `[areas.<name>]` | Named [product areas](#areas): a set of paths and issue / PR labels the chat assistant can filter history by. Empty by default. |
-| `[llm.*]` | Per-provider **connection** settings - key, timeout, and `base_url` / `host` where relevant. Five adapters; only four can drive chat. See [LLM providers](llm-providers.md). |
+| `[llm.*]` | Per-provider **connection** settings - key, timeout, and `base_url` / `host` where relevant. Five adapters; only four can drive chat, and three can embed for `[search]`. See [LLM providers](llm-providers.md). |
 
 ## Plans { #plans }
 
@@ -252,6 +262,41 @@ Paths are only compared with the file paths recorded in history; nothing opens t
 !!! note "Ownership, not performance"
     `get_area_owners` describes who knows the code under an area. It is not a ranking of people, and
     the assistant is told not to present it as one.
+
+## Search { #search }
+
+`[search]` is how the chat assistant's [history search](../guide/chat.md#search-modes) finds a commit.
+
+```toml
+[search]
+mode = "semantic"
+provider = "openai"
+model = "text-embedding-3-small"
+```
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `mode` | `keyword` | `keyword`, `semantic` | `keyword` ranks commits by the words of the question; it needs no provider and sends nothing. `semantic` adds the commits nearest in meaning, with an embedding provider |
+| `provider` | none | `openai`, `openrouter`, `ollama` | The embedding provider. Read only in semantic mode. Its key and address come from that provider's `[llm.<provider>]` settings |
+| `model` | the provider's default | Any embedding model id | `text-embedding-3-small` on `openai`, `openai/text-embedding-3-small` on `openrouter`. `ollama` has no default; name one, such as `nomic-embed-text` or `mxbai-embed-large` |
+
+- **Defaults and override.** The organization's defaults (locally, the portal defaults) and a project
+  can each set the three keys, and each key inherits on its own. Owners write the defaults; project
+  admins write the project. In the portal it is the **Search** section of both Settings pages.
+- **Not importable.** A repository's `whygraph.toml` cannot set `[search]`: the table is dropped and
+  reported on import, because semantic mode spends money and sends commit text to a provider.
+- **Linked projects** have no local search. The platform owns the setting, and a change answers
+  `403 managed_on_platform`.
+- **Semantic mode without a usable provider is not an error.** With no provider, no model for Ollama
+  or no key, the save succeeds and the search answers by keyword, with the reason in its result.
+- **Values.** An unknown `mode` or `provider` is refused when you save. A stored value that a later
+  version no longer knows loads as `keyword` (or as no provider), with a warning in the log.
+- **A change of `provider`, `model`, or the provider's `base_url` / `host` builds a new vector index.**
+  A change of `mode` alone keeps the stored vectors. See
+  [What happens after the switch](../guide/chat.md#semantic-index).
+
+`[search]` is not a role like `[analyze]`: it never falls back to `[llm].model`, because a chat model
+cannot embed.
 
 ## Rationale depth { #rationale-depth }
 

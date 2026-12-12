@@ -620,6 +620,69 @@ person could write text that steers a draft, and an admin who confirms without r
 front of agents. The controls are the quote next to the text, the short checked body, the limit of ten,
 the second confirmer for a wide note, and the audit event `notes_suggested` (ids and counts only).
 
+## Semantic search { #semantic-search }
+
+A project searches its history by keyword unless an admin chooses
+[semantic mode](../guide/chat.md#search-modes). **Keyword search sends nothing.** It runs in the
+project's own database, needs no key and costs nothing.
+
+Semantic search also finds commits worded differently from the question. For that it sends text to
+the embedding provider of the project's `[search]` setting, or to the custom `base_url` or Ollama
+`host` you configured for that provider:
+
+- **each commit of the default branch, once:** its subject, the titles of up to three linked pull
+  requests, its WhyGraph description and the first 1,500 characters of its message, at most 8,000
+  bytes together. The description is written from the diff, so it names code. The message goes as it
+  was written, so a name or an address in a `Co-authored-by` line of those 1,500 characters is sent
+  too;
+- **every search's words**, as the chat assistant wrote them, at most 2,000 characters.
+
+Never sent: diffs, file contents, the working tree, notes, chats, pull request and issue bodies and
+comments, and commits that are not on the default branch.
+
+**This can be a different provider from the one that writes your descriptions.** Anthropic and
+DeepSeek offer no embeddings, so a project on one of them must name OpenAI, OpenRouter or Ollama for
+the search. Check that destination before you switch the mode on. The Search section of Settings
+says so when the two differ.
+
+**Who can switch it on, and who pays.**
+
+- **A repository cannot.** `[search]` is never imported from a `whygraph.toml`, so a committed file
+  cannot start a paid feature or send commit text anywhere.
+- **Organization owners** set the default for every project; **project admins** set it for their
+  project. A project admin may choose semantic search and so use the organization's key, as with any
+  model choice. No new kind of key exists for it, and no key takes a new path: the scan child never
+  embeds and gets no extra secret. Every embedding call is made by the portal process.
+- **The budgets cap it.** Each call is metered as
+  [Search embeddings](usage.md#search-embeddings). A used-up budget with a hard stop ends an index
+  update before its next batch and turns a search to keyword mode. It never fails a chat turn.
+- **A linked project** cannot change the mode and holds no index: the platform owns the setting.
+
+**The provider's answer is not trusted.** A `base_url` or an Ollama host is set by an admin and is
+accepted on purpose, as for the other models, so the service behind it can answer anything. Why an
+index update stopped is therefore one of seven fixed codes (`no_key`, `rejected`, `rate_limited`,
+`input_rejected`, `unreachable`, `budget`, `unexpected`), never the provider's text. The provider's
+body and address are not stored, not returned by the API, not written to the log and not given to the
+chat model.
+
+**The search itself.**
+
+- The words of a search reach SQL only as a bound parameter, with each term quoted, so no search
+  syntax of the full-text index passes through from a question.
+- A path, an area and a time window are applied before the vectors are compared. A commit outside
+  them, or off the default branch, is never a result, however close its vector is.
+- A ranked search always returns something, so a commit written to rank for many questions is shown
+  more often. The assistant is told that rows marked `some` or `semantic` are candidates, to be read
+  before they are cited.
+- The [statistics tools](../guide/chat.md#statistics-are-aggregate-only) cannot read the keyword
+  index or the vectors: neither table is on their allowlist.
+- An index update is keyed by the project's id, never by its name, so two organizations' projects
+  with the same name never share one.
+
+**What is stored.** One vector for each commit, in the project's own `whygraph.db`, with the provider,
+its address and the model that made it. Vectors are derived data: a
+[project transfer](transfer.md) leaves them out, and removing the project's history deletes them.
+
 ## What the portal writes to your repository
 
 Only when you initialize a project, only what the preview listed, and only after you confirm:

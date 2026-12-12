@@ -143,6 +143,18 @@ the pull requests and issues; no model call. It never writes a [project purpose]
 Overview (or the checkbox in the setup wizard) runs one separate model call right after the first scan
 has finished `ok`; it is a separate action, so a scan never spends on it.
 
+### After a scan: the search index { #search-index }
+
+A scan keeps the keyword index of the [history search](chat.md#searching-the-history) current as it
+writes commits, and repairs it at its end if it is damaged. That costs nothing.
+
+A project in [semantic search mode](chat.md#search-modes) also embeds its new and changed commits
+after every scan that ended `ok`, a Quick rescan and a git hook scan included. This is not a scan
+phase: it runs in the portal after the run is recorded, and the run's page does not wait for it. It
+is the one provider call that a scan without descriptions can lead to. It is recorded as **System**
+under [Search embeddings](../portal/usage.md#search-embeddings) and stops at the project's budget.
+The first scan never starts it, so the first scan still calls no model.
+
 ### The results summary
 
 A scan closes with a summary: one row per phase with a status, a one-line summary, and its timing. A

@@ -108,7 +108,7 @@ from whygraph.services.github import (
     remote_identity,
 )
 
-from . import connections, sessions, updates
+from . import connections, instructions, sessions, updates
 from .agent_hook_routes import LINKED_NOTES
 from .audit import audit
 from .budgets import reload_org_budgets
@@ -2940,7 +2940,10 @@ def _remove_project(
             else:
                 (project.root / marker).unlink(missing_ok=True)
     elif state.mode != "production":  # production installs no hooks or markers
-        warnings.append(f"{project.root} is not mounted; hooks and markers were left")
+        warnings.append(
+            f"{project.root} is not mounted; hooks, markers and "
+            f"{instructions.RULES_REL} were left"
+        )
 
     runs = run_files([project.id])
     with get_session() as session:
@@ -2950,6 +2953,12 @@ def _remove_project(
             connections.revoke_for_project(session, project.id, "project_deleted")
             session.delete(row)
     remove_run_files(state.data_dir, runs)
+    if root_ok and state.mode != "production":
+        # After the row delete, so no sync writes the file again (plan 74).
+        left = instructions.remove_instructions(project.id, project.root)
+        if left:
+            warnings.append(f"left {instructions.RULES_REL}: {left}")
+    instructions.forget_notice(project.id)
 
     checkout_deleted = False
     if project.source == "github":
@@ -3486,6 +3495,11 @@ def init_project(
                     session.add(row)
                     first = True
                 initialized = True
+        # After the ProjectAgent commit, which the sync reads (plan 74).
+        if "claude" in removed and "claude" not in result.configured_agents:
+            instructions.remove_instructions(project.id, project.root)
+        else:
+            instructions.sync_instructions(state, project.id)
 
     response = _init_dict(result, project.root)
     response["initialized"] = initialized

@@ -41,7 +41,8 @@ from . import authz
 from .audit import audit
 from .authz import Action, OrgAccess
 from .db import get_session
-from .deps import BoundProject, bound_project, current_org
+from .deps import BoundProject, bound_project, current_org, portal_state
+from .instructions import sync_instructions
 from .models import ConnectionToken, Project, User
 from .people import user_label
 from .routes import github_remote
@@ -560,6 +561,7 @@ def confirm_note(
         {"superseded_id": view["supersedes_id"]} if view.get("supersedes_id") else {}
     )
     _audit("note_confirmed", request, access, view, **superseded)
+    _sync_instructions(request)
     return _one(view)
 
 
@@ -600,4 +602,18 @@ def retire_note(
             actor_can_configure=_can_configure(request),
         )
     _audit("note_retired", request, access, view, reason=view.get("retire_reason"))
+    _sync_instructions(request)
     return _one(view)
+
+
+def _sync_instructions(request: Request) -> None:
+    """Bring the team-instructions file up to date after a confirm or a retire.
+
+    Every confirm and retire, of any kind: a confirm of another kind can
+    retire an instruction it revises (plan 74 section 5.3). Local mode only;
+    a server clone gets no file. Never raises.
+    """
+    state = portal_state(request)
+    if state.mode != "local":
+        return
+    sync_instructions(state, bound_project(request).id)

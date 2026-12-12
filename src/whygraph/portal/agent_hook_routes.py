@@ -34,6 +34,7 @@ envelope are the local path's.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -58,7 +59,8 @@ from whygraph.mcp.resources import _freshness
 from whygraph.mcp.targets import Target
 from whygraph.services.git import Repository
 
-from .deps import ApiError, BoundProject, bound_project
+from . import instructions as team_instructions
+from .deps import ApiError, BoundProject, bound_project, portal_state
 from .linked import HOOK_TIMEOUT, LinkedProject
 
 logger = logging.getLogger(__name__)
@@ -538,13 +540,18 @@ def _plans_line() -> str | None:
     return "Plans folder: " + json.dumps(plans_dir)
 
 
-def _fit(header: str, lines: list[str], extra: list[str] | None = None) -> str:
-    """``header``, ``extra`` and as many whole ``lines`` as fit the budget."""
+def _fit(
+    header: str,
+    lines: list[str],
+    extra: list[str] | None = None,
+    budget: int = TEXT_BUDGET_CHARS,
+) -> str:
+    """``header``, ``extra`` and as many whole ``lines`` as fit ``budget``."""
     head = "\n".join([header, *(extra or [])])
     used = len(head)
     kept: list[str] = []
     for line in lines:
-        if used + 1 + len(line) > TEXT_BUDGET_CHARS:
+        if used + 1 + len(line) > budget:
             break
         used += 1 + len(line)
         kept.append(line)
@@ -578,7 +585,9 @@ def _relative(root: Path, file_path: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def _start_text(project: BoundProject) -> str | None:
+def _start_text(
+    project: BoundProject, notice: Callable[[], str | None] | None = None
+) -> str | None:
     """The session-start text (notes, freshness, note paths, plans folder), or ``None``.
 
     The confirmed purpose is the first note line and, bounded by its body
@@ -586,10 +595,14 @@ def _start_text(project: BoundProject) -> str | None:
     :data:`TEXT_BUDGET_CHARS` after the header and the freshness line. A
     linked project's notes are the platform's (:data:`LINKED_NOTES`); one
     without a link row has none.
+
+    ``notice`` is called after the notes are read and before they are fitted:
+    its paragraph (the team-instructions notice, plan 74) goes first, outside
+    the notes header, and its length counts against the budget.
     """
     linked = project.source == "platform"
     if linked and _linked_remote(project) is None:
-        return None
+        return notice() if notice is not None else None
     freshness = None
     try:
         behind = _freshness().get("commits_behind")
@@ -617,14 +630,54 @@ def _start_text(project: BoundProject) -> str | None:
             if total > len(shown):
                 files_line += f" (+{total - len(shown)} more)"
     plans_line = _plans_line()
+    first = notice() if notice is not None else None
     if not lines and not stale and files_line is None and plans_line is None:
-        return None
+        return first
+    budget = TEXT_BUDGET_CHARS - (len(first) + 2 if first else 0)
     header = "WhyGraph project notes " + _HEADER
-    text = _fit(header, lines, [freshness] if freshness else None)
+    text = _fit(header, lines, [freshness] if freshness else None, budget)
     for extra in (files_line, plans_line):
-        if extra is not None and len(text) + 1 + len(extra) <= TEXT_BUDGET_CHARS:
+        if extra is not None and len(text) + 1 + len(extra) <= budget:
             text += "\n" + extra
-    return text
+    return f"{first}\n\n{text}" if first else text
+
+
+def _instructions_notice(request: Request, project_id: int) -> Callable[[], str | None]:
+    """Start the team-instructions sync in a thread; return the notice's getter.
+
+    The sync (plan 74 section 5.3) runs beside the notes read. The getter
+    waits for it until :data:`LINKED_NOTES_DEADLINE_SECONDS` after this call,
+    then gives :func:`~whygraph.portal.instructions.take_notice`'s paragraph;
+    a sync that is still running gives nothing and finishes on its own, so
+    its write reaches the session at the next prompt.
+    """
+    started = time.monotonic()
+    state = portal_state(request)
+    box: list[team_instructions.SyncResult] = []
+
+    def run() -> None:
+        box.append(
+            team_instructions.sync_instructions(
+                state, project_id, timeout=LINKED_NOTES_DEADLINE_SECONDS
+            )
+        )
+
+    worker = threading.Thread(
+        target=contextvars.copy_context().run,
+        args=(run,),
+        name=f"instructions-{project_id}",
+        daemon=True,
+    )
+    worker.start()
+
+    def notice() -> str | None:
+        left = LINKED_NOTES_DEADLINE_SECONDS - (time.monotonic() - started)
+        worker.join(max(0.0, left))
+        if not box:
+            return None
+        return team_instructions.take_notice(project_id, box[0])
+
+    return notice
 
 
 @agent_hooks_router.post("/api/projects/{slug}/agent-hooks/session-start")
@@ -639,7 +692,10 @@ def session_start(
     session = data.get("session_id")
     if data.get("source") == "compact" and session and ID_RE.fullmatch(session):
         DEDUPE.reset(_digest(session))
-    return hook_envelope("SessionStart", _start_text(bound_project(request)), host)
+    project = bound_project(request)
+    # Team instructions are Claude Code's only (plan 74): Cursor gets no sync.
+    notice = _instructions_notice(request, project.id) if host == "claude" else None
+    return hook_envelope("SessionStart", _start_text(project, notice), host)
 
 
 @agent_hooks_router.post("/api/projects/{slug}/agent-hooks/post-tool")

@@ -271,6 +271,9 @@ POLL_INTERVAL_SEC = 15 * 60
 RECONCILE_INTERVAL_SEC = 60 * 60
 """Seconds between reconcile passes (production)."""
 
+INSTRUCTIONS_INTERVAL_SEC = 15 * 60
+"""Seconds between team-instructions passes (local mode, plan 74)."""
+
 LS_REMOTE_TIMEOUT_SEC = 30
 """Seconds before a reconcile's ``git ls-remote`` is killed."""
 
@@ -1623,6 +1626,7 @@ class ScanRunner:
             _log.exception("scan runner: startup recovery failed")
         if self._local_mode():
             tg.start_soon(self._poll_loop)
+            tg.start_soon(self._instructions_loop)
         elif self._mode() == "production":
             tg.start_soon(self._reconcile_loop)
 
@@ -2427,6 +2431,42 @@ class ScanRunner:
                 return
             except Exception:  # noqa: BLE001 -- the poller must survive
                 _log.exception("scan runner: catch-up failed")
+
+    # ---- team instructions (local mode, plan 74) ---------------------------
+
+    async def sync_instructions_pass(self) -> None:
+        """Bring every initialized local project's team-instructions file up to date.
+
+        One project after the other, each in a worker thread that a shutdown
+        may abandon, so a slow platform cannot hold the portal up. A project
+        that is being removed or is not mounted is skipped; one failure does
+        not stop the pass. Not part of :meth:`catch_up`: the start awaits that
+        one, and it skips projects that were never scanned.
+        """
+        state = self._state
+        if state is None or not self._local_mode():
+            return
+        from .instructions import sync_instructions
+
+        projects = await anyio.to_thread.run_sync(_initialized_projects)
+        for project in projects:
+            if not project["root_ok"] or self._is_removing(project["id"]):
+                continue
+            try:
+                await anyio.to_thread.run_sync(
+                    sync_instructions, state, project["id"], abandon_on_cancel=True
+                )
+            except Exception:  # noqa: BLE001 -- one project never stops the pass
+                _log.exception("team instructions: pass failed for one project")
+
+    async def _instructions_loop(self) -> None:
+        """A pass at start, then every :data:`INSTRUCTIONS_INTERVAL_SEC` seconds."""
+        while True:
+            try:
+                await self.sync_instructions_pass()
+            except Exception:  # noqa: BLE001 -- the loop must survive
+                _log.exception("team instructions: pass failed")
+            await anyio.sleep(INSTRUCTIONS_INTERVAL_SEC)
 
     # ---- reconcile (production) ------------------------------------------
 

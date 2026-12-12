@@ -29,6 +29,7 @@ Local mode only: production never writes a file into a server clone.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -535,6 +536,10 @@ def sync_instructions(
         target, why = _load_target(project_id)
         if target is None:
             return SyncResult("off", why)
+        if target.link_status in GONE_STATUSES:
+            # A lost link asks the platform nothing; the delete is tried again.
+            with project_lock(project_id):
+                return _gone(target.root)
         ctx = state.contexts.get(project_id)
         # The read holds no lock: a slow platform must not block a session start.
         found = read_instructions(
@@ -571,7 +576,108 @@ def _gone(root: Path) -> SyncResult:
     return SyncResult("gone", "the link to the platform was lost")
 
 
+# ---------------------------------------------------------------------------
+# The notice
+# ---------------------------------------------------------------------------
+
+NOTICE_MAX_IDS = 10
+"""Most ids one list of the notice names; the rest are ``+N more``."""
+
+GONE_NOTICE = "Team instructions removed: this project lost its link to the platform."
+
+
+def notice_path(project_id: int) -> Path:
+    """``<data>/instructions/<project id>.json``: the ids last announced."""
+    return data_dir() / "instructions" / f"{int(project_id)}.json"
+
+
+def _announced(path: Path) -> set[int]:
+    """The ids in a notice file; a missing or invalid one announced nothing."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    ids = raw.get("ids") if isinstance(raw, dict) else None
+    if not isinstance(ids, list):
+        return set()
+    return {i for i in ids if isinstance(i, int) and not isinstance(i, bool)}
+
+
+def _save_announced(path: Path, ids: Iterable[int]) -> None:
+    """Write the notice file through a temp file; raises ``OSError``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"ids": sorted(ids)}), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _id_list(count: int, ids: list[int], word: str) -> str:
+    """``2 new (#15, #16)``, with at most :data:`NOTICE_MAX_IDS` ids."""
+    shown = ", ".join(f"#{i}" for i in ids[:NOTICE_MAX_IDS])
+    if count > NOTICE_MAX_IDS:
+        shown += f", +{count - NOTICE_MAX_IDS} more"
+    return f"{count} {word} ({shown})"
+
+
+def take_notice(project_id: int, result: SyncResult) -> str | None:
+    """The one-paragraph notice of a change since the last announcement; never raises.
+
+    Compared and saved under the project's lock, so of two sessions that
+    start together only one gets it. Only a ``written``, ``unchanged`` or
+    ``none`` result is compared; ``gone`` gives :data:`GONE_NOTICE` once,
+    when ids were announced; any other result gives nothing.
+
+    Parameters
+    ----------
+    project_id : int
+        ``projects.id``.
+    result : SyncResult
+        The session start's sync.
+
+    Returns
+    -------
+    str or None
+        For example ``Team instructions changed since the last session: 1 new
+        (#15), 1 retired (#9).`` Ids and counts only, never a body.
+    """
+    try:
+        path = notice_path(project_id)
+        with project_lock(project_id):
+            before = _announced(path)
+            if result.state == "gone":
+                if not before:
+                    return None
+                _save_announced(path, ())
+                return GONE_NOTICE
+            if result.state not in ("written", "unchanged", "none"):
+                return None
+            now = {item["id"] for item in result.items}
+            added, retired = sorted(now - before), sorted(before - now)
+            if not added and not retired:
+                return None
+            _save_announced(path, now)
+    except Exception:  # noqa: BLE001 - a notice never fails a session start
+        _log.warning("team instructions: notice failed", exc_info=True)
+        return None
+    parts = []
+    if added:
+        parts.append(_id_list(len(added), added, "new"))
+    if retired:
+        parts.append(_id_list(len(retired), retired, "retired"))
+    return "Team instructions changed since the last session: " + ", ".join(parts) + "."
+
+
+def forget_notice(project_id: int) -> None:
+    """Delete a removed project's notice file; never raises."""
+    try:
+        notice_path(project_id).unlink(missing_ok=True)
+    except OSError:
+        _log.warning("team instructions: could not delete the notice file")
+
+
 __all__ = [
+    "GONE_NOTICE",
+    "NOTICE_MAX_IDS",
     "EXCLUDE_LINE",
     "GONE_STATUSES",
     "HEADER",
@@ -582,9 +688,12 @@ __all__ = [
     "SyncResult",
     "check_items",
     "file_state",
+    "forget_notice",
+    "notice_path",
     "project_lock",
     "read_instructions",
     "remove_instructions",
     "render",
     "sync_instructions",
+    "take_notice",
 ]

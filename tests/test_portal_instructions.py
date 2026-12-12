@@ -275,3 +275,245 @@ def test_a_bad_stored_body_fails_the_whole_set(local: SimpleNamespace) -> None:
 def test_a_linked_project_without_a_remote_is_failed(local: SimpleNamespace) -> None:
     found = ins.read_instructions(local.state, 1, "platform", local.ctx)
     assert found.outcome == "failed"
+
+
+# ---------------------------------------------------------------------------
+# The triggers and the notice, through the portal (plan 74 step 4)
+# ---------------------------------------------------------------------------
+
+from test_portal_app import (  # noqa: E402, F401 -- fixtures
+    add_local,
+    client,
+    env,
+    init_project,
+    make_repo,
+    ready,
+    seed_codegraph,
+)
+from whygraph.portal import agent_hook_routes as hook_routes  # noqa: E402
+
+SESSION = "/api/projects/{slug}/agent-hooks/session-start"
+
+
+@pytest.fixture
+def portal_project(ready, env) -> SimpleNamespace:  # noqa: F811
+    root = make_repo(env.shared, "team")
+    seed_codegraph(root)
+    slug = add_local(ready, root)["project"]["slug"]
+    init_project(ready, slug, agents=["claude"])
+    from test_portal_link import project_id as id_of
+
+    project_id = id_of(slug)
+    hook_routes.DEDUPE.clear()
+    return SimpleNamespace(client=ready, root=root, slug=slug, id=project_id)
+
+
+def _api(p: SimpleNamespace, method: str, path: str = "", **kw):
+    return p.client.request(method, f"/api/projects/{p.slug}/notes{path}", **kw)
+
+
+def _team_rule(p: SimpleNamespace, body: str, **extra) -> int:
+    made = _api(
+        p,
+        "POST",
+        json={"body": body, "kind": "instruction", "anchor": {"kind": "project"}},
+    )
+    assert made.status_code == 201, made.text
+    note_id = made.json()["id"]
+    done = _api(p, "POST", f"/{note_id}/confirm", json={})
+    assert done.status_code == 200, done.text
+    return note_id
+
+
+def _start(p: SimpleNamespace, host: str | None = None) -> str:
+    url = SESSION.format(slug=p.slug) + (f"?host={host}" if host else "")
+    answer = p.client.post(url, json={"session_id": "s1", "source": "startup"})
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    if not body:
+        return ""
+    inner = body["hookSpecificOutput"]
+    return inner.get("additionalContext") or inner.get("additional_context") or ""
+
+
+def test_a_confirm_and_a_retire_write_and_delete_the_file(
+    portal_project: SimpleNamespace,
+) -> None:
+    p = portal_project
+    first = _team_rule(p, "Write your reports in STE.")
+    assert (
+        (p.root / RULES)
+        .read_text()
+        .endswith(f"- Write your reports in STE. (instruction #{first})\n")
+    )
+    assert ins.EXCLUDE_LINE in (p.root / ".git" / "info" / "exclude").read_text()
+    assert RULES not in _git(p.root, "status", "--porcelain", "--untracked-files=all")
+    retired = _api(p, "POST", f"/{first}/retire", json={"reason": "outdated"})
+    assert retired.status_code == 200
+    assert not (p.root / RULES).exists()
+
+
+def test_the_session_start_notice_comes_once_and_before_the_notes(
+    portal_project: SimpleNamespace,
+) -> None:
+    p = portal_project
+    first = _team_rule(p, "Write your reports in STE.")
+    fact = _api(
+        p,
+        "POST",
+        json={
+            "body": "A plain fact.",
+            "kind": "decision",
+            "anchor": {"kind": "project"},
+        },
+    ).json()["id"]
+    _api(p, "POST", f"/{fact}/confirm", json={})
+    text = _start(p)
+    assert text.startswith(
+        f"Team instructions changed since the last session: 1 new (#{first}).\n\n"
+        "WhyGraph project notes ("
+    )
+    again = _start(p)
+    assert again.startswith("WhyGraph project notes (")
+    assert "Team instructions" not in again
+    second = _team_rule(p, "Call the agent Bote.")
+    _api(p, "POST", f"/{first}/retire", json={"reason": "outdated"})
+    assert _start(p).startswith(
+        "Team instructions changed since the last session: "
+        f"1 new (#{second}), 1 retired (#{first})."
+    )
+    # The bodies never reach the hook answer: the file carries them.
+    assert "Bote" not in _start(p)
+
+
+def test_a_session_start_restores_a_deleted_file(
+    portal_project: SimpleNamespace,
+) -> None:
+    p = portal_project
+    _team_rule(p, "Write your reports in STE.")
+    (p.root / RULES).unlink()
+    _start(p)
+    assert (p.root / RULES).is_file()
+
+
+def test_cursor_gets_no_sync_and_no_notice(
+    portal_project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = portal_project
+    calls: list[int] = []
+    monkeypatch.setattr(
+        hook_routes.team_instructions,
+        "sync_instructions",
+        lambda state, pid, **k: calls.append(pid),
+    )
+    _start(p, host="cursor")
+    assert calls == []
+
+
+def test_a_slow_sync_does_not_hold_the_session_start(
+    portal_project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import time
+
+    p = portal_project
+    release = threading.Event()
+    real = ins.sync_instructions
+
+    def slow(state, pid, **kw):
+        release.wait(5)
+        return real(state, pid, **kw)
+
+    monkeypatch.setattr(hook_routes.team_instructions, "sync_instructions", slow)
+    _team_rule(p, "Write your reports in STE.")  # the route's own sync is not slow
+    (p.root / RULES).unlink()
+    started = time.monotonic()
+    text = _start(p)
+    assert time.monotonic() - started < 3.0
+    assert "Team instructions" not in text
+    release.set()
+    for _ in range(100):
+        if (p.root / RULES).exists():
+            break
+        time.sleep(0.05)
+    assert (p.root / RULES).is_file()
+
+
+def test_the_background_pass_writes_the_file(portal_project: SimpleNamespace) -> None:
+    p = portal_project
+    _team_rule(p, "Write your reports in STE.")
+    (p.root / RULES).unlink()
+    p.client.portal.call(p.client.app.state.portal.runner.sync_instructions_pass)
+    assert (p.root / RULES).is_file()
+
+
+def test_removing_claude_or_the_project_deletes_the_file(
+    portal_project: SimpleNamespace,
+) -> None:
+    p = portal_project
+    _team_rule(p, "Write your reports in STE.")
+    _start(p)
+    assert ins.notice_path(p.id).is_file()
+    init_project(p.client, p.slug, agents=[], agent_actions={"claude": "remove"})
+    assert not (p.root / RULES).exists()
+    init_project(p.client, p.slug, agents=["claude"])
+    assert (p.root / RULES).is_file()
+    removed = p.client.request("DELETE", f"/api/projects/{p.slug}", json={})
+    assert removed.status_code == 200, removed.text
+    assert not (p.root / RULES).exists()
+    assert not ins.notice_path(p.id).exists()
+
+
+def test_take_notice_names_ids_and_caps_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ins, "data_dir", lambda: tmp_path)
+    many = tuple(_item(n, f"Rule {n}.") for n in range(1, 14))
+    first = ins.take_notice(7, ins.SyncResult("written", items=many))
+    assert first == (
+        "Team instructions changed since the last session: 13 new "
+        "(#1, #2, #3, #4, #5, #6, #7, #8, #9, #10, +3 more)."
+    )
+    assert ins.take_notice(7, ins.SyncResult("unchanged", items=many)) is None
+    # A failed read and a blocked write announce nothing and keep the state.
+    assert ins.take_notice(7, ins.SyncResult("stale", "x")) is None
+    assert ins.take_notice(7, ins.SyncResult("blocked", "x")) is None
+    assert ins.take_notice(7, ins.SyncResult("none")) == (
+        "Team instructions changed since the last session: 13 retired "
+        "(#1, #2, #3, #4, #5, #6, #7, #8, #9, #10, +3 more)."
+    )
+    assert ins.take_notice(7, ins.SyncResult("gone")) is None  # nothing announced
+
+
+def test_take_notice_after_a_lost_link_and_a_bad_state_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ins, "data_dir", lambda: tmp_path)
+    ins.take_notice(3, ins.SyncResult("written", items=ITEMS))
+    assert ins.take_notice(3, ins.SyncResult("gone")) == ins.GONE_NOTICE
+    assert ins.take_notice(3, ins.SyncResult("gone")) is None
+    ins.notice_path(3).write_text("{not json")
+    assert "2 new" in (ins.take_notice(3, ins.SyncResult("written", items=ITEMS)) or "")
+    ins.forget_notice(3)
+    assert not ins.notice_path(3).exists()
+
+
+def test_two_sessions_at_once_get_one_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    monkeypatch.setattr(ins, "data_dir", lambda: tmp_path)
+    barrier = threading.Barrier(8)
+    got: list[str | None] = []
+
+    def run() -> None:
+        barrier.wait()
+        got.append(ins.take_notice(5, ins.SyncResult("written", items=ITEMS)))
+
+    threads = [threading.Thread(target=run) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len([g for g in got if g]) == 1

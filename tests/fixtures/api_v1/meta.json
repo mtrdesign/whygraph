@@ -9,7 +9,8 @@
       "resources",
       "plans",
       "rationale_depth",
-      "notes"
+      "notes",
+      "note_instructions"
     ],
     "min_client": "2.0.0"
   },

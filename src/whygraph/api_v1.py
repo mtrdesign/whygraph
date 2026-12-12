@@ -108,7 +108,17 @@ NOTES_CAPABILITY = "notes"
 """The ``meta`` capability of a platform that serves the four ``/notes``
 routes (plan 63)."""
 
-NoteKind = Literal["decision", "constraint", "gotcha", "convention", "purpose"]
+NOTE_INSTRUCTIONS_CAPABILITY = "note_instructions"
+"""The ``meta`` capability of a platform that serves
+``GET /notes/instructions`` and takes ``kind: instruction`` (plan 74)."""
+
+INSTRUCTIONS_MAX_ITEMS = 200
+"""Most team instructions one reply may carry; wider than the rules on purpose,
+so a long list fails the local check with a reason, not as a bad reply."""
+
+NoteKind = Literal[
+    "decision", "constraint", "gotcha", "convention", "purpose", "instruction"
+]
 """A note kind (mirrors ``mcp.notes.NOTE_KINDS``; a test keeps them equal)."""
 
 AnchorKind = Literal["project", "area", "path", "range", "symbol"]
@@ -508,7 +518,7 @@ class NoteProposeIn(_In):
     """
 
     body: StrictStr = Field(min_length=1, max_length=1000)
-    kind: Literal["decision", "constraint", "gotcha", "convention"]
+    kind: Literal["decision", "constraint", "gotcha", "convention", "instruction"]
     anchor: NoteAnchorIn
     fallback_to_project: StrictBool = True
     refs: list[Annotated[StrictStr, Field(pattern=_NOTE_REF)]] = Field(
@@ -1192,6 +1202,25 @@ class NotesForOut(_Out):
     notes: list[NoteOut]
 
 
+class InstructionOut(_Out):
+    """One confirmed team instruction on the wire (plan 74).
+
+    The limits are wider than the rules (500 characters, see
+    :func:`whygraph.mcp.notes.check_instruction`): the local portal checks
+    each body again and keeps its file when one fails.
+    """
+
+    id: int = Field(ge=1)
+    body: str = Field(max_length=1000)
+    confirmed_at: str | None = None
+
+
+class InstructionsOut(_Out):
+    """The reply of ``GET /notes/instructions``: every confirmed instruction."""
+
+    instructions: list[InstructionOut] = Field(max_length=INSTRUCTIONS_MAX_ITEMS)
+
+
 # ---------------------------------------------------------------------------
 # Conversions
 # ---------------------------------------------------------------------------
@@ -1270,7 +1299,11 @@ __all__ = [
     "MAX_PLAN_PATHS",
     "MAX_PLAN_SECTION",
     "MAX_QUALIFIED_NAME",
+    "INSTRUCTIONS_MAX_ITEMS",
+    "InstructionOut",
+    "InstructionsOut",
     "NOTES_CAPABILITY",
+    "NOTE_INSTRUCTIONS_CAPABILITY",
     "NOT_CACHED",
     "PLAN_SECTION_TEXT_MAX",
     "PLAN_STEM_PATTERN",

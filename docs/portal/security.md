@@ -477,6 +477,32 @@ your portal's link can propose notes to the platform as you, through your agent'
 the portal's own routes. It can only propose: a person on the platform still confirms, and the
 caps above apply.
 
+### Team instructions { #team-instructions }
+
+A [team instruction](../guide/notes.md#team-instructions) is the one kind of note an agent obeys, so it
+is the most valuable target for injected text. The controls:
+
+| Threat | Defence |
+|---|---|
+| A prompt-injected agent proposes an instruction | It stays a proposal, labelled as an agent's. Only a project admin's confirm makes it live; MCP, Chat and `/api/v1` cannot confirm. |
+| A non-admin gets one in by a kind change, a revision, an import or a race | One check on the final kind, text and anchor, inside each transition's lock: `403 note_needs_admin`. An import brings a confirmed instruction in as a proposal. |
+| A proposal hides text from the admin | The stored text is the line the file holds. A character that does not print is refused, by its code point. |
+| A text forges a heading, a comment, a tag or a file import | One bullet line each; `@`, a code fence, `<!--` and `</` are refused, at propose, at confirm and at import. |
+| The platform sends a crafted or oversized set | Capped on the wire (200 items), then the full check on every item before the write. One bad item keeps the old file. |
+| A commit adds the file, also in another letter case, or a symbolic link in `.claude/` | Neither is changed nor deleted, and the Overview says why. A git error counts as blocked. |
+| A commit forges or hides the session notice | What was announced is kept in the portal's data directory. |
+| An admin's platform account is taken over | Not prevented: there is no accept step on the developer's machine. It is visible in the audit log (`note_confirmed` with `kind`), on the Overview card and in the session notice. |
+
+**Residual risk in local mode** is the one of [project notes](#project-notes): an agent with a shell
+acts as the single local user and can confirm its own instruction, as it could edit `CLAUDE.md`. It
+reaches nobody else: a linked project refuses local note writes, and a platform needs a signed-in admin.
+
+**What stays on disk.** The file `.claude/rules/whygraph-instructions.md` is a copy, and Claude Code
+follows it while it is there, also when the portal cannot delete it: while a removed member's laptop is
+offline, after `whygraph down` or an uninstall, and when the project's folder was not shared with the
+portal at removal. Delete that file by hand in such a checkout. A revoked or removed link deletes it the
+next time the portal reaches the platform.
+
 ### Notes delivered to linked agents { #linked-notes-trust }
 
 A linked checkout's agent reads the platform's notes, and so its hooks inject them into sessions that
@@ -598,7 +624,9 @@ the second confirmer for a wide note, and the audit event `notes_suggested` (ids
 
 Only when you initialize a project, only what the preview listed, and only after you confirm:
 `.gitignore` entries, git hooks, agent MCP entries and assets, and the two marker files in
-`.whygraph/`. Agent files you did not name are not touched, unparseable files are refused rather than
+`.whygraph/`. The one file it writes without a preview is the generated
+[team instructions file](agents.md#team-instructions) for Claude Code, with its line in the
+repository's `info/exclude`; it never changes one it did not write or one git tracks. Agent files you did not name are not touched, unparseable files are refused rather than
 overwritten, tracked files need your confirmation, and a backup is kept under `.whygraph/backups/`.
 
 The portal also **deletes** files, and only files it wrote: when you remove an agent, or when an agent is no longer supported (VS Code and Codex), it removes that agent's MCP entries, its installed files and the block it added to a shared file such as `AGENTS.md`. The preview lists each one. A file you edited, or that git tracks, asks first; text outside WhyGraph's markers is never removed; an entry you wrote by hand is kept; and a symbolic link is never followed.

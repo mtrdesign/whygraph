@@ -362,7 +362,8 @@ class TokenIdentity(SessionIdentity):
         if raw is None:
             refusal = connections.INVALID
         else:
-            found = await anyio.to_thread.run_sync(_lookup_token, raw)
+            touch = not _is_instructions_poll(scope["path"])
+            found = await anyio.to_thread.run_sync(_lookup_token, raw, touch)
             if isinstance(found, connections.TokenPrincipal):
                 return Principal(
                     user_id=found.user_id,
@@ -389,10 +390,31 @@ class TokenIdentity(SessionIdentity):
         return None
 
 
-def _lookup_token(raw: str) -> connections.TokenPrincipal | connections.Refusal:
+def _is_instructions_poll(path: str) -> bool:
+    """Whether ``path`` is ``/api/v1/projects/<slug>/notes/instructions``.
+
+    A local portal polls it every 15 minutes, so it must not mark the token
+    used: that would keep an unused token alive past its idle expiry (plan 74).
+    """
+    parts = path.split("/")
+    return (
+        len(parts) == 7
+        and _is_under(path, V1_PREFIX)
+        and parts[3] == "projects"
+        and parts[5:] == ["notes", "instructions"]
+    )
+
+
+def _lookup_token(
+    raw: str, touch: bool = True
+) -> connections.TokenPrincipal | connections.Refusal:
     with get_session() as db:
         found = connections.lookup(db, raw)
-    if isinstance(found, connections.TokenPrincipal) and connections.is_stale(found):
+    if (
+        touch
+        and isinstance(found, connections.TokenPrincipal)
+        and connections.is_stale(found)
+    ):
         connections.touch(found.token_id)
     return found
 

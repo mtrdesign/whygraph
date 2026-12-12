@@ -123,6 +123,7 @@ class FakePlatform:
         plans_supported: bool = True,
         depth_supported: bool = True,
         notes_supported: bool = True,
+        instructions_supported: bool = True,
     ) -> None:
         self.platform_origin = platform_origin
         self.host = httpx.URL(platform_origin).netloc.decode()
@@ -131,6 +132,9 @@ class FakePlatform:
         self.plans_supported = plans_supported
         self.depth_supported = depth_supported
         self.notes_supported = notes_supported
+        # Plan 74: ``instructions`` is what ``notes/instructions`` lists.
+        self.instructions_supported = instructions_supported
+        self.instructions: list[dict] = []
         # Canned notes replies (plan 63 step 4): ``notes`` is what ``notes/for``
         # and ``notes/project`` list, ``note_status`` / ``note_error`` make the
         # propose route (or every notes route) refuse with ``(status, code)``.
@@ -251,6 +255,11 @@ class FakePlatform:
                     *(["plans"] if self.plans_supported else []),
                     *(["rationale_depth"] if self.depth_supported else []),
                     *(["notes"] if self.notes_supported else []),
+                    *(
+                        ["note_instructions"]
+                        if self.notes_supported and self.instructions_supported
+                        else []
+                    ),
                 ],
                 "base_origin": self.platform_origin,
             },
@@ -398,6 +407,15 @@ class FakePlatform:
         if method == "GET" and parts == ["notes", "project"]:
             return self._out(
                 "notes_project", 200, {"notes": self.notes, "project": project}
+            )
+        if method == "GET" and parts == ["notes", "instructions"]:
+            if not self.instructions_supported:
+                # A rolled-back platform: ``instructions`` is no note id.
+                return httpx.Response(422, json=error_body("invalid_request"))
+            return self._out(
+                "notes_instructions",
+                200,
+                {"instructions": self.instructions, "project": project},
             )
         if method == "GET" and len(parts) == 2 and parts[1].isdigit():
             known = {n["id"]: n for n in self.notes}

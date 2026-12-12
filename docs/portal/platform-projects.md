@@ -234,6 +234,17 @@ before this release needs **Update agent files** once to get the hooks.
 older one, proposing fails with `note_unsupported` without a request, reads leave `notes` out and set
 `"notes": "unsupported"` in the `platform` block, and the link stays `ok`.
 
+**Team instructions.** A linked checkout follows the platform's confirmed
+[team instructions](../guide/notes.md#team-instructions) with no step of yours: your portal reads them
+from `GET /api/v1/projects/{slug}/notes/instructions` and writes them into the
+[rules file](agents.md#team-instructions) at session start (cached for five minutes), every 15
+minutes and on a **Reconnect**. A platform sends only instructions that a project admin confirmed, and
+only a project admin there can confirm one. Your agent can propose one with `wg-note` after you say
+yes; it lands on the platform's Notes page like any proposal. Against a platform without the
+`note_instructions` capability, proposing an instruction fails with `note_unsupported` and the
+Overview shows the file as **stale**. The 15-minute read does not count as use of the connection token,
+so it never keeps an idle token alive.
+
 ### Offline
 
 When the platform cannot be reached, nothing breaks. `whygraph_evidence_for` still returns your
@@ -247,15 +258,15 @@ Each linked project shows one status, on its card, its home page and in the `pla
 tool result. It is updated by the calls your agent makes, and checked once when the portal starts and
 when you open the project list. There is no background polling.
 
-| Status | Meaning | What to do |
-|---|---|---|
-| `ok` | The platform answered | Nothing |
-| `unreachable` | The platform did not answer | Your agent still gets your blame; try again later |
-| `revoked` | The platform refused the token. The reason is shown: you or an admin revoked it, you were removed from the organization or left it, your account was disabled, or the token went unused (90 days, or one hour if never used) | **Reconnect** or remove |
-| `revoked`, reason `project_access_removed` | You lost access to this project on the platform (it became Restricted, your role was removed or the organization default dropped) | Ask a project admin on the platform for access, or remove it; reconnecting cannot help |
-| `removed` | The project, or its organization, was deleted | Remove it from this machine |
-| `access_lost` | The platform can no longer read the repository, so its history may be out of date | An admin fixes it on the platform; nothing to do locally |
-| `update_required` | The platform needs a newer WhyGraph than this portal, or the two speak different API versions (the next release moves to API version 2, because a card's constraints and risks now carry their sources) | Update with `whygraph up` |
+| Status | Meaning | What to do | Team instructions file |
+|---|---|---|---|
+| `ok` | The platform answered | Nothing | Follows the platform |
+| `unreachable` | The platform did not answer | Your agent still gets your blame; try again later | Keeps the last set |
+| `revoked` | The platform refused the token. The reason is shown: you or an admin revoked it, you were removed from the organization or left it, your account was disabled, or the token went unused (90 days, or one hour if never used) | **Reconnect** or remove | Deleted |
+| `revoked`, reason `project_access_removed` | You lost access to this project on the platform (it became Restricted, your role was removed or the organization default dropped) | Ask a project admin on the platform for access, or remove it; reconnecting cannot help | Deleted |
+| `removed` | The project, or its organization, was deleted | Remove it from this machine | Deleted |
+| `access_lost` | The platform can no longer read the repository, so its history may be out of date | An admin fixes it on the platform; nothing to do locally | Keeps following |
+| `update_required` | The platform needs a newer WhyGraph than this portal, or the two speak different API versions (the next release moves to API version 2, because a card's constraints and risks now carry their sources) | Update with `whygraph up` | Keeps the last set |
 
 ### Project roles
 

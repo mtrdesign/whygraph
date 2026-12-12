@@ -2662,7 +2662,7 @@ export const onboardingApi = {
 
 // ---- project notes ----------------------------------------------------------
 
-export type NoteKind = "decision" | "constraint" | "gotcha" | "convention" | "purpose";
+export type NoteKind = "decision" | "constraint" | "gotcha" | "convention" | "purpose" | "instruction";
 export type NoteStatus = "proposed" | "confirmed" | "retired";
 export type NoteAnchorKind = "project" | "area" | "path" | "symbol" | "range";
 export type NoteAnchorState = "current" | "changed" | "missing" | "unknown" | "n/a";
@@ -2720,6 +2720,7 @@ export interface ImportResult {
     skipped_purpose: number;
     skipped_oversize: number;
     skipped_denied: number;
+    skipped_instruction: number;
     refs_unresolved: number;
     revision_unlinked: number;
     downgraded: number;
@@ -2821,6 +2822,22 @@ export interface NoteProposal {
   supersedes_id?: number;
   check?: NoteCheck;
 }
+
+/** One confirmed team instruction (`GET .../instructions`, plan 74). */
+export type TeamInstruction = { id: number; body: string; confirmed_at: string | null };
+
+/** The rules file's state; `off` when Claude Code is not set up or the project is not initialized. */
+export type InstructionsFileState = "ok" | "none" | "off" | "pending" | "blocked" | "stale" | "gone";
+
+/** `GET .../instructions` (`portal/instructions_routes.py`); `file` is `null` in production. */
+export type TeamInstructions = {
+  instructions: TeamInstruction[];
+  used_chars: number;
+  max_chars: number;
+  source: "local" | "platform";
+  platform_url: string | null;
+  file: { state: InstructionsFileState; reason: string | null } | null;
+};
 
 /** One recorded purpose run (`GET .../purpose` `last_run`); `cost_usd` is `null` without `project.usage`. */
 export interface PurposeRun {
@@ -2964,6 +2981,7 @@ export function projectApi(slug: string) {
     getNoteSuggestions: () => get<SuggestState>(`${base}/note-suggestions`),
     suggestNotes: () => send<SuggestState>("POST", `${base}/note-suggestions`),
     notesSummary: () => get<NotesSummary>(`${base}/notes/summary`),
+    getInstructions: () => get<TeamInstructions>(`${base}/instructions`),
     notesForTarget: (qualified_name: string) =>
       get<Note[]>(`${base}/notes/for-target?qualified_name=${q(qualified_name)}`),
     note: (id: number) => get<Note>(`${base}/notes/${id}`),

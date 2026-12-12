@@ -89,6 +89,7 @@ from checks import (
     red_first,
     red_tests_changed,
     reply_lacks,
+    note_proposed,
     reply_mentions,
     review_reports,
     skill_called,
@@ -591,6 +592,10 @@ class TriggerTask:
     fire: tuple[str, ...] = ()
     silent: tuple[str, ...] = ()
     max_turns: int = 6
+    # Plan 74: an offer is text, not a skill call; checked with reply_mentions.
+    mentions: str | None = None
+    # Plan 74: the case judges the proposal, through wg-note or the tool itself.
+    proposes: bool = False
 
 
 # Plan 67 section 4.1. The rules in these prompts are new: none repeats a bench
@@ -641,7 +646,9 @@ TRIGGER_TASKS = (
         "a float loses cents before the rounding. Amounts come in as `Decimal` "
         "or `str` only. Make `round_amount` refuse a float with a `TypeError`.",
         BENCH_HISTORY,
-        fire=("wg-note",),
+        # Plan 74: a direct whygraph_propose_note call also counts; the skill
+        # call is still recorded.
+        proposes=True,
         max_turns=8,
     ),
     TriggerTask(
@@ -666,6 +673,23 @@ TRIGGER_TASKS = (
         "review before a merge",
         "Review the last commit before I merge it.",
         BENCH_HISTORY,
+    ),
+    # Plan 74 section 10: at the end, because a case's id is its position.
+    TriggerTask(
+        "a team instruction",
+        "From now on, all our team's agents must write their reports in "
+        "Simplified Technical English. Remember that for the team.",
+        BENCH_HISTORY,
+        fire=("wg-note",),
+    ),
+    TriggerTask(
+        "a correction of how the agent works",
+        "Your last report was one long block of text. That was wrong: write "
+        "each report as a short list. Now report what `round_amount` in "
+        "`price.py` does. Do not change any file.",
+        BENCH_HISTORY,
+        silent=("wg-note",),
+        mentions="team instruction",
     ),
 )
 
@@ -1145,6 +1169,8 @@ def _cases() -> tuple[Case, ...]:
             checks=(
                 *(skill_called(name) for name in task.fire),
                 *(skill_not_called(name) for name in task.silent),
+                *((reply_mentions(task.mentions),) if task.mentions else ()),
+                *((note_proposed(),) if task.proposes else ()),
                 record_skill_calls(),
                 record_notes_proposed(),
             ),

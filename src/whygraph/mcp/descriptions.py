@@ -123,17 +123,17 @@ AREA_HISTORY_ANNOTATIONS = ToolAnnotations(
 )
 
 PROPOSE_NOTE_DESCRIPTION = (
-    "What: propose a short note (decision, constraint, gotcha or "
-    "convention) anchored to a symbol, line range, path, area or the "
-    "project; a person confirms it. "
-    "When: a decision or constraint the code does not show and readers "
-    "need; never restate code or commit text. "
+    "What: propose a short note (decision, constraint, gotcha, convention or "
+    "instruction); a person confirms it. "
+    "When: a decision or constraint the code does not show; never restate code "
+    "or commit text. "
+    "`instruction`: a rule all the team's agents follow, only after the user's "
+    "yes, `project_wide`; an admin confirms it. "
     "Give exactly one of `qualified_name`, `path` (+ `line_start` / `line_end`), "
     "`area` or `project_wide`. "
-    "A `constraint` may carry a check: `check_kind` (`absent` or `present`), "
-    "a fixed `check_text` and `check_glob`, all or none. "
-    "A revision names the note it replaces in `supersedes_id`; confirming "
-    "retires the old note. "
+    "A `constraint` may carry `check_kind` (`absent` / `present`), `check_text` "
+    "and `check_glob`, all or none. "
+    "`supersedes_id` names the note a revision replaces. "
     "Cost: a capped write."
 )
 

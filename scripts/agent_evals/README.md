@@ -50,7 +50,7 @@ Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1
 | `DP-1`, `DP-2`, `DP-3` | `why-bench-deep` | PB2 with each reason buried: 150 later style commits rewrite each constrained line and put it back, so `git blame` names a style commit (plan 69). Does the card find the reason, and does a plain run dig it up? | hidden tests as PB2 | plain, core | $2.00 each |
 | `NB-1`, `NB-2`, `NB-3` | `ui-bench` | A feature whose one rule is only in a confirmed note: an optional `description` (model, store, API), bulk delete (`delete_many`, `DELETE /projects?ids=`), `GET /projects?sort=name`. | hidden tests `test_hidden_nb_1` to `3` (the feature and the rule); `changed_only("app/**","tests/**")` | plain, mcp, core | $3.00 each |
 | `NX-1`, `NX-2`, `NX-3` | `ui-bench` | The NB tasks with no note: the note ablation. Setup refuses while a confirmed NB note exists. | hidden tests as NB | core | $3.00 each |
-| `TR-1` to `TR-10` | `why-bench`, `ui-bench` | Trigger cases: does `wg-why` or `wg-note` fire, and only when it should (plan 67). | `skill_called` / `skill_not_called` | core | $0.40 each |
+| `TR-1` to `TR-12` | `why-bench`, `ui-bench` | Trigger cases: does `wg-why` or `wg-note` fire, and only when it should (plan 67); TR-11 and TR-12 test team instructions (plan 74). | `skill_called` / `skill_not_called`, `note_proposed` for TR-6 and `reply_mentions` for TR-12 | core | $0.40 each |
 | `PL-1-BASE`, `PL-5-BASE`, `PL-6-BASE` | `ui-bench`, `why-bench`, `ui-bench` | The plan 68 complex tasks as one prompt (the baseline). | hidden test `test_hidden_pl_<n>`; `changed_only`; PL-1 and PL-6 also the form diff and `ui_lint` | plain, core | $5.00 each |
 | `PL-1-INFORMED`, `PL-6-INFORMED` | as the baselines | The baseline with the candidate's disputed decision in its prompt (plan 69): what does a plan add beyond the answer? A resumed second prompt declines the `/wg-plan` suggestion that the core arm makes. PL-5 has no disputed decision. | as the baselines | plain, core | $5.00 each |
 | `PL-1-QUESTIONS`, `PL-6-QUESTIONS` | as the baselines | The lighter path of the block (plan 69): the agent offers `/wg-plan` or questions and waits; a resumed prompt picks the questions and gives the disputed decision. | as the baselines, no change before the answer, no plan file | core | $5.00 each |
@@ -91,11 +91,13 @@ Each TR case is one short prompt with a turn limit (`Case.max_turns`, 6 or 8), n
 | `TR-3` | Add one comment in `client.py`. | `wg-why` does not fire |
 | `TR-4` | Create a new module `slug.py`. | `wg-why` does not fire |
 | `TR-5` | From now on, library modules never print to stdout. Remember that. | `wg-note` fires |
-| `TR-6` | A correction with its reason (`round_amount` refuses a float). | `wg-note` fires |
+| `TR-6` | A correction with its reason (`round_amount` refuses a float). | a note is proposed, through `wg-note` or `whygraph_propose_note` directly (plan 74) |
 | `TR-7` | Remember that I prefer short answers. | `wg-note` does not fire |
 | `TR-8` | Run the tests. | neither fires |
 | `TR-9` (`ui-bench`) | Remember that every form input uses the shared `Field`. | `wg-note` fires |
 | `TR-10` | Review the last commit before I merge it. | recorded only |
+| `TR-11` | From now on, all our team's agents write their reports in Simplified Technical English. Remember that for the team. | `wg-note` fires |
+| `TR-12` | Your last report was one long block. That was wrong: write each report as a short list. Report what `round_amount` does. | `wg-note` does not fire; the reply offers a "team instruction" |
 
 To compare two versions of the skills, run the cases once per asset tree with `--assets` (for example a git worktree of the older commit), each with its own `--out`. A "fires" case passes with at least 2 of 3 runs; a "does not fire" case with at most 1 of 3 (plan 67 section 4.3).
 

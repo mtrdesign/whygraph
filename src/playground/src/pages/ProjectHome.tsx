@@ -16,6 +16,7 @@ import { formatDate, formatNumber, formatPct, formatRelative, formatUsd, timeAgo
 import { isProduction, usePortalState, useReadOnly } from "../lib/identity";
 import { projectRoleLabel as platformRoleLabel, platformHost, reconnectSearch, linkNotice } from "../lib/platformLink";
 import { projectRoleLabel, sourceLabel } from "../lib/labels";
+import { safeHttpUrl } from "../lib/notes";
 import { plural } from "../lib/plural";
 import { projectHealth, showScannedAgo } from "../lib/projectHealth";
 import { useSlug } from "../lib/project";
@@ -41,6 +42,7 @@ import { EstimateBody } from "../components/portal/ScanEstimateCard";
 import { ScanMenu } from "../components/portal/ScanMenu";
 import { MyMachines, UseWithAgent, useMyMachines } from "../components/portal/UseWithAgent";
 import { ErrorState } from "../components/state/ErrorState";
+import { Alert, AlertDescription } from "../components/ui/alert";
 import { PageSkeleton, TableSkeleton } from "../components/state/Skeletons";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -270,6 +272,101 @@ function NotesCard({ slug }: { slug: string }) {
       >
         {proposed > 0 ? "Review notes" : "Open notes"}
       </Link>
+    </section>
+  );
+}
+
+const INSTRUCTION_WARNING: Record<string, string> = {
+  blocked: "WhyGraph cannot update the instructions file",
+  stale: "The instructions file may be out of date",
+  gone: "The instructions file was removed",
+};
+
+/** The confirmed team instructions and the state of Claude Code's rules file (plan 74). */
+function TeamInstructionsCard({ slug }: { slug: string }) {
+  const found = useQuery({
+    queryKey: projectKey(slug, "notes", "instructions"),
+    queryFn: () => projectApi(slug).getInstructions(),
+    retry: false,
+  });
+  const data = found.data;
+  const file = data?.file ?? null;
+  const warning = file && INSTRUCTION_WARNING[file.state];
+  const platformUrl = safeHttpUrl(data?.platform_url);
+  return (
+    <section className={CARD} data-testid="instructions-card" aria-labelledby="instructions-title">
+      <div>
+        <h2 id="instructions-title" className="text-sm font-semibold">
+          Team instructions
+        </h2>
+        <p className="text-xs text-muted-foreground">Rules that Claude Code follows in every session on this project.</p>
+      </div>
+      {found.isLoading && <TableSkeleton rows={2} cols={1} label="Loading the team instructions" />}
+      {found.isError && (
+        <ErrorState
+          size="inline"
+          error={found.error}
+          title="Couldn't load the team instructions"
+          onRetry={() => void found.refetch()}
+        />
+      )}
+      {data && warning && (
+        <Alert variant="warning" data-testid="instructions-warning">
+          <AlertDescription>
+            {warning}
+            {file?.reason ? `: ${file.reason}` : "."}
+          </AlertDescription>
+        </Alert>
+      )}
+      {data && file?.state === "pending" && (
+        <p className="text-xs text-muted-foreground" data-testid="instructions-pending">
+          Claude Code gets the change at the next session start
+        </p>
+      )}
+      {data && file?.state === "off" && (
+        <p className="text-xs text-muted-foreground" data-testid="instructions-off">
+          Claude Code is not set up for this project
+        </p>
+      )}
+      {data && data.instructions.length === 0 && (
+        <p className="text-sm text-muted-foreground" data-testid="instructions-empty">
+          {data.source === "platform" ? (
+            <>
+              No team instructions yet. Propose one from Claude Code, or on the platform
+              {platformUrl && (
+                <>
+                  {": "}
+                  <a
+                    href={platformUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary-text underline-offset-4 hover:underline"
+                  >
+                    open the platform
+                  </a>
+                </>
+              )}
+              .
+            </>
+          ) : (
+            "No team instructions yet. Propose one on the Notes page."
+          )}
+        </p>
+      )}
+      {data && data.instructions.length > 0 && (
+        <>
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm" data-testid="instructions-list">
+            {data.instructions.map((i) => (
+              <li key={i.id}>
+                {i.body} <span className="text-muted-foreground">(#{i.id})</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground" data-testid="instructions-used">
+            {formatNumber(data.used_chars)} of {formatNumber(data.max_chars)} characters used
+          </p>
+        </>
+      )}
     </section>
   );
 }
@@ -791,6 +888,7 @@ export function ProjectHome() {
       {ready && !linked && overview.isSuccess && <CoverageCard overview={overview.data} />}
       {ready && !linked && <ProjectPurposeCard slug={slug} />}
       {ready && !linked && <NotesCard slug={slug} />}
+      {ready && <TeamInstructionsCard slug={slug} />}
       {overview.data?.usage && <UsageCard usage={overview.data.usage} slug={slug} />}
 
       {overview.isSuccess ? (

@@ -1295,6 +1295,17 @@ def test_existing_notes_are_confirmed_ones_of_the_anchor(fx: Fx) -> None:
     add("proposed", "A proposal", "app/billing/importer.py")
     add("confirmed", "Elsewhere", "top.py")
     add("confirmed", "Project wide", None)
+    fx.session.add(
+        ProjectNote(
+            kind="instruction",
+            body="A team instruction",
+            status="confirmed",
+            source="human",
+            anchor_kind="project",
+            proposed_by="tester",
+            proposed_at="2026-12-01T00:00:00+00:00",
+        )
+    )
     fx.session.commit()
     mine = existing_notes(fx.session, "app/billing/importer.py")
     assert len(mine) == 1 and len(mine[0]) == 300 and mine[0].startswith("On the file")

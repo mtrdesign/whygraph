@@ -42,6 +42,7 @@ import json
 import logging
 import re
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal, Sequence, TypeVar
@@ -59,6 +60,7 @@ from whygraph.api_v1 import (
     MAX_PLAN_PATHS,
     MAX_PLAN_SECTION,
     NOT_CACHED,
+    NOTE_INSTRUCTIONS_CAPABILITY,
     NOTES_CAPABILITY,
     RATIONALE_DEPTH_CAPABILITY,
     EvidenceIn,
@@ -71,7 +73,7 @@ from whygraph.api_v1 import (
     StatusOut,
     TargetIn,
 )
-from whygraph.core.remote import RemoteError, RemoteNotFound
+from whygraph.core.remote import RemoteError, RemoteInstructions, RemoteNotFound
 from whygraph.mcp.plans import (
     CARD_HINTS_MAX,
     CARD_PLANS_CHARS,
@@ -104,6 +106,19 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 NOT_FOUND_CODE = "not_found"
+
+META_REFRESH_SECONDS = 5 * 60
+"""Shortest time between two ``meta`` reads made only because the cached
+capabilities lack ``note_instructions`` (plan 74 section 5.5)."""
+
+INSTRUCTIONS_UNSUPPORTED_TEXT = (
+    "the platform this project is linked to cannot take team instructions yet "
+    "- ask its admin to update WhyGraph"
+)
+"""The ``note_unsupported`` text of an instruction proposal to an older platform."""
+
+GONE_LINK_STATUSES = frozenset({"revoked", "removed"})
+"""Link statuses after which the team-instructions file is deleted."""
 """The platform's code for an object it does not hold."""
 
 LOGIN_REQUIRED_CODE = "login_required"
@@ -367,6 +382,7 @@ class LinkedProject:
         self.reason = reason
         self.project_id = project_id
         self._capabilities: frozenset[str] | None = None  # ``meta``, once read
+        self._capabilities_at = 0.0  # monotonic time of the last ``meta`` read
 
     @property
     def url(self) -> str:
@@ -610,7 +626,9 @@ class LinkedProject:
         :class:`RemoteError` (``status`` ``ok``, nothing recorded about the
         link) and the next call reads it again.
         """
-        if self._capabilities is None:
+        # A local: another thread may clear the attribute (plan 74 section 5.5).
+        found = self._capabilities
+        if found is None:
             try:
                 meta = self._client.meta(timeout=timeout)
             except PlatformError as exc:
@@ -618,8 +636,28 @@ class LinkedProject:
                 raise RemoteError(
                     str(self._error(exc, status, reason)), status=status, reason=reason
                 ) from exc
-            self._capabilities = frozenset(meta.capabilities)
-        return self._capabilities
+            found = frozenset(meta.capabilities)
+            self._capabilities = found
+            self._capabilities_at = time.monotonic()
+        return found
+
+    def _instructions_capable(
+        self, timeout: float | httpx.Timeout | None = None
+    ) -> bool:
+        """Whether ``meta`` lists ``note_instructions``, read again when it may be old.
+
+        A cached set without the capability is read again at most once in
+        :data:`META_REFRESH_SECONDS`, so a platform that was updated is seen
+        without a reconnect. Raises :class:`RemoteError` as
+        :meth:`_capability_set`.
+        """
+        found = self._capability_set(timeout)
+        if NOTE_INSTRUCTIONS_CAPABILITY in found:
+            return True
+        if time.monotonic() - self._capabilities_at < META_REFRESH_SECONDS:
+            return False
+        self._capabilities = None
+        return NOTE_INSTRUCTIONS_CAPABILITY in self._capability_set(timeout)
 
     def _plans_capable(self) -> bool:
         """Whether the platform's ``meta`` lists ``plans`` (:meth:`_capability_set`).
@@ -789,6 +827,10 @@ class LinkedProject:
                 status="ok",
                 reason="note_unsupported",
             )
+        if payload.get("kind") == "instruction" and not self._instructions_capable():
+            raise RemoteError(
+                INSTRUCTIONS_UNSUPPORTED_TEXT, status="ok", reason="note_unsupported"
+            )
         body = self._body(lambda: NoteProposeIn.model_validate(payload))
         reply = self._without_project(
             self._guard(
@@ -849,6 +891,46 @@ class LinkedProject:
                 return [], False
             raise
         return list(reply.get("notes") or []), True
+
+    def instructions(
+        self, *, timeout: float | httpx.Timeout | None = None
+    ) -> RemoteInstructions:
+        """``GET /notes/instructions``: the confirmed team instructions; never raises.
+
+        The outcome comes from this call, not from the stored link status:
+        a timeout, a ``429`` or a ``503`` leaves the link ``ok`` and is
+        ``failed``. A refusal of a route the cached ``meta`` listed (a ``4xx``
+        but ``401`` and ``429``) forgets the capabilities, so the next call
+        reads ``meta`` again.
+        """
+        try:
+            if not self._instructions_capable(timeout):
+                return RemoteInstructions(
+                    "unsupported", reason=INSTRUCTIONS_UNSUPPORTED_TEXT
+                )
+        except RemoteError as exc:
+            return RemoteInstructions("failed", reason=str(exc))
+        try:
+            reply = self._guard(
+                lambda: self._client.instructions(self.slug, timeout=timeout)
+            )
+        except RemoteError as exc:
+            cause = exc.__cause__
+            if exc.status in GONE_LINK_STATUSES:
+                return RemoteInstructions("gone", reason=exc.status)
+            if (
+                isinstance(cause, PlatformRefused)
+                and 400 <= cause.status < 500
+                and cause.status not in (401, 429)
+            ):
+                self._capabilities = None
+            return RemoteInstructions("failed", reason=str(exc))
+        except Exception as exc:  # noqa: BLE001 - a bad reply keeps the file
+            return RemoteInstructions(
+                "failed", reason=f"the platform's reply was not usable ({exc})"
+            )
+        items = tuple(dict(item) for item in reply.get("instructions") or ())
+        return RemoteInstructions("items", items)
 
     def note(self, note_id: int) -> dict:
         """``GET /notes/{id}``: one confirmed note.
@@ -1015,6 +1097,7 @@ def save_status(
     """
     reason = None if status == "ok" else reason
     plans_dir = None if project is None else project.plans_dir
+    gone_root: str | None = None
     if plans_dir is not None and _synced_plans_dir.get(project_id) == plans_dir:
         plans_dir = None  # already written: no file read, no git
     marker_root: str | None = None
@@ -1022,6 +1105,10 @@ def save_status(
         row = session.get(PlatformLink, project_id)
         if row is None:  # the project was removed while a call was in flight
             return False
+        if status in GONE_LINK_STATUSES:
+            local = session.get(Project, project_id)
+            if local is not None and local.source == "platform":
+                gone_root = local.root
         if plans_dir is not None:
             local = session.get(Project, project_id)
             if (
@@ -1057,6 +1144,14 @@ def save_status(
             session.add(row)
     if marker_root is not None and plans_dir is not None:
         _sync_plans_dir(project_id, Path(marker_root), plans_dir)
+    if gone_root is not None:
+        # On each such answer, so a failed delete is tried again (plan 74).
+        # Imported here: ``instructions`` imports ``context``, which imports
+        # this module.
+        from .instructions import LINKED_INSTRUCTIONS, remove_instructions
+
+        LINKED_INSTRUCTIONS.drop_project(project_id)
+        remove_instructions(project_id, Path(gone_root))
     return changed
 
 

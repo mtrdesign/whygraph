@@ -32,7 +32,8 @@ function skippedLines(r: ImportResult): string[] {
   add(n.skipped_purpose, "purpose notes left alone");
   add(n.skipped_oversize + r.rationale.skipped_oversize + r.descriptions.skipped_oversize + r.chats.skipped_oversize, "oversize rows skipped");
   add(n.skipped_denied, "notes not allowed");
-  add(n.downgraded, "notes land as proposed (you may not confirm them)");
+  add(n.skipped_instruction, "team instructions that break the rules here");
+  add(n.downgraded, "notes land as proposed (they need a confirm here)");
   add(n.refs_unresolved, "note references not found here");
   add(r.rationale.existing, "rationale cards already here");
   add(r.rationale.inactive_model, "rationale cards from a model this project does not use");

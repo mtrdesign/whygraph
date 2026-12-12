@@ -560,9 +560,9 @@ def test_bound_project_is_set_on_every_notes_request(
         f"{N}/reject-agent-proposals",
         json={"proposed_by": "x", "origin": "mcp"},
     )
-    # confirm and reconfirm read it twice (can_configure, audit), retire and
+    # confirm, reconfirm and retire read it twice (can_configure, audit),
     # reject once (audit); a missing binding would raise RuntimeError instead.
-    assert seen == ["api"] * 6
+    assert seen == ["api"] * 7
 
 
 # ---------------------------------------------------------------------------
@@ -810,3 +810,69 @@ def test_bulk_reject_by_a_link_origin_is_per_machine(api: SimpleNamespace) -> No
     states = {n["id"]: n["status"] for n in call(t, "cy", "GET", N).json()}
     assert states[one] == states[two] == "retired"
     assert states[other_machine] == states[plain_mcp] == "proposed"
+
+
+# ---------------------------------------------------------------------------
+# Team instructions (plan 74)
+# ---------------------------------------------------------------------------
+
+
+def _instruction(t: SimpleNamespace, who: str, body: str) -> dict:
+    response = call(
+        t, who, "POST", N, json={"body": body, "kind": "instruction", "anchor": WIDE}
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_only_an_admin_confirms_or_retires_an_instruction(
+    api: SimpleNamespace, audit_log: pytest.LogCaptureFixture
+) -> None:
+    made = _instruction(api, "dee", "Call the agent Bote.")
+    nid = made["id"]
+    for who in ("dee", "finn"):
+        refused = call(api, who, "POST", f"{N}/{nid}/confirm", json={})
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "note_needs_admin"
+    audit_log.clear()
+    done = call(api, "cy", "POST", f"{N}/{nid}/confirm", json={})
+    assert done.status_code == 200 and done.json()["kind"] == "instruction"
+    (event,) = audit_of(audit_log, "note_confirmed")
+    assert event["kind"] == "instruction" and "superseded_id" not in event
+    for path, payload in (
+        (f"{N}/{nid}/retire", {"reason": "outdated"}),
+        (f"{N}/{nid}/reconfirm", {}),
+    ):
+        refused = call(api, "finn", "POST", path, json=payload)
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "note_needs_admin"
+    revision = call(
+        api,
+        "dee",
+        "POST",
+        N,
+        json={
+            "body": "Call the agent Bote, always.",
+            "kind": "instruction",
+            "anchor": WIDE,
+            "supersedes_id": nid,
+        },
+    ).json()
+    audit_log.clear()
+    call(api, "cy", "POST", f"{N}/{revision['id']}/confirm", json={})
+    (event,) = audit_of(audit_log, "note_confirmed")
+    assert event["superseded_id"] == nid
+    retired = call(
+        api, "cy", "POST", f"{N}/{revision['id']}/retire", json={"reason": "outdated"}
+    )
+    assert retired.status_code == 200
+
+
+def test_a_confirm_past_the_total_is_a_409(api: SimpleNamespace) -> None:
+    for n in range(8):
+        made = _instruction(api, "dee", f"{n}" + "a" * 499)
+        call(api, "cy", "POST", f"{N}/{made['id']}/confirm", json={})
+    extra = _instruction(api, "dee", "One more rule.")
+    refused = call(api, "cy", "POST", f"{N}/{extra['id']}/confirm", json={})
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "note_instructions_full"

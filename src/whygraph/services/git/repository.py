@@ -1565,7 +1565,7 @@ class Repository:
                 raise GitError("failed to rewrite tracked links as files") from exc
         return tuple(rewritten)
 
-    def index_paths(self, *paths: str) -> list[str]:
+    def index_paths(self, *paths: str, timeout: float | None = None) -> list[str]:
         """The files git's index tracks under ``paths`` (``git ls-files -z -- <paths>``).
 
         Purely local; read as bytes, so any file name decodes.
@@ -1574,6 +1574,8 @@ class Repository:
         ----------
         *paths : str
             Root-relative pathspecs, e.g. ``".codegraph/"``.
+        timeout : float, optional
+            Seconds git may take; the shell's default when left out.
 
         Returns
         -------
@@ -1585,16 +1587,16 @@ class Repository:
         GitError
             If ``git`` fails or times out.
         """
-        return self._ls_files_z("--", *paths)
+        return self._ls_files_z("--", *paths, timeout=timeout)
 
-    def _ls_files_z(self, *args: str) -> list[str]:
+    def _ls_files_z(self, *args: str, timeout: float | None = None) -> list[str]:
         """``git ls-files -z <args>`` as a list, read as bytes so any file name decodes."""
         try:
             result = subprocess.run(
                 ["git", "ls-files", "-z", *args],
                 cwd=self.root,
                 capture_output=True,
-                timeout=self._shell.timeout,
+                timeout=self._shell.timeout if timeout is None else timeout,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:

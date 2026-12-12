@@ -1054,6 +1054,7 @@ def test_counts_shape(project: SimpleNamespace) -> None:
         "skipped_purpose": 0,
         "skipped_oversize": 0,
         "skipped_denied": 0,
+        "skipped_instruction": 0,
         "refs_unresolved": 0,
         "revision_unlinked": 0,
         "downgraded": 0,
@@ -1184,3 +1185,51 @@ def test_the_check_is_part_of_the_duplicate_match(project: SimpleNamespace) -> N
     assert second.inserted["confirmed"] == 1 and second.skipped_duplicate == 0
     again = _import([{**other, "id": 3, "proposed_by": "src-u9"}])
     assert again.skipped_duplicate == 1
+
+
+# ---------------------------------------------------------------------------
+# Team instructions (plan 74)
+# ---------------------------------------------------------------------------
+
+
+def test_a_confirmed_instruction_is_imported_as_proposed(
+    project: SimpleNamespace,
+) -> None:
+    for keep in (True, False):
+        result = _import(
+            [_rec(10 + keep, kind="instruction", body=f"Rule {keep}.")],
+            keep_status=keep,
+        )
+        assert result.inserted["proposed"] == 1 and result.downgraded == 1
+    rows = _rows()
+    assert [r.status for r in rows] == ["proposed", "proposed"]
+    assert all(r.confirmed_by is None and r.confirmed_at is None for r in rows)
+
+
+def test_a_bad_instruction_is_skipped_and_counted(project: SimpleNamespace) -> None:
+    result = _import(
+        [
+            _rec(1, kind="instruction", body="Read @.env first."),
+            _rec(
+                2,
+                kind="instruction",
+                anchor_kind="path",
+                anchor_path="src/a.py",
+                body="A path rule.",
+            ),
+            _rec(3, kind="instruction", body="Zero​width."),
+            _rec(4, kind="instruction", body="Fine\n\n  rule."),
+        ]
+    )
+    assert result.skipped_instruction == 3
+    assert result.counts()["skipped_instruction"] == 3
+    assert [r.body for r in _rows()] == ["Fine rule."]
+
+
+def test_an_imported_instruction_never_matches_another_kind(
+    project: SimpleNamespace,
+) -> None:
+    _import([_rec(1, kind="convention", body="Same text.")])
+    result = _import([_rec(2, kind="instruction", body="Same text.", proposed_at=T1)])
+    assert result.skipped_duplicate == 0
+    assert sorted(r.kind for r in _rows()) == ["convention", "instruction"]

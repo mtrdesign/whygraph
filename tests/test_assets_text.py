@@ -256,6 +256,7 @@ def body_below_frontmatter(text: str) -> str:
 # starts at one of these lines and ends at the first blank line outside a
 # fence that does not open a fence; each start line appears exactly once in the Claude Code block.
 CLAUDE_ONLY_BLOCK_STARTS = (
+    "After the user corrects how you work, offer one time to propose a team instruction with the `wg-note` skill.",
     "Before you correct a defect, write these lines in the chat:",
     "Write that test before the correction when the project has tests.",
     "Before the first change, offer the user two paths when one of these is true:",

@@ -53,6 +53,7 @@ from whygraph.api_v1 import (
     NoteProposeOut,
     NotesForIn,
     NotesForOut,
+    InstructionsOut,
     PlanOut,
     PlanSectionOut,
     PlansForIn,
@@ -821,6 +822,15 @@ class PlatformHttp:
         """``GET .../notes/project``: the project-level notes (validated)."""
         data = self._v1("GET", f"{self._slug(slug)}/notes/project", timeout=timeout)
         return self._notes_reply(NotesForOut, data)
+
+    def instructions(
+        self, slug: str, *, timeout: float | httpx.Timeout | None = None
+    ) -> dict[str, Any]:
+        """``GET .../notes/instructions``: the confirmed team instructions (validated)."""
+        data = self._v1(
+            "GET", f"{self._slug(slug)}/notes/instructions", timeout=timeout
+        )
+        return self._notes_reply(InstructionsOut, data)
 
     def note(self, slug: str, note_id: int) -> dict[str, Any]:
         """``GET .../notes/{id}``: one confirmed note (validated)."""

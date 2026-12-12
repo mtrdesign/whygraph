@@ -20,6 +20,7 @@ result unchanged.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -72,6 +73,28 @@ class RemoteError(Exception):
         super().__init__(message)
         self.status = status
         self.reason = reason
+
+
+@dataclass(frozen=True)
+class RemoteInstructions:
+    """What one read of a platform's team instructions gave (plan 74).
+
+    Attributes
+    ----------
+    outcome : str
+        ``items`` (a ``200``, also with ``access_lost``), ``gone`` (the link
+        is ``revoked`` or ``removed``), ``unsupported`` (a fresh ``meta``
+        without ``note_instructions``) or ``failed`` (anything else).
+    items : tuple of dict
+        ``{"id", "body", "confirmed_at"}`` each, unchecked; empty unless
+        ``items``.
+    reason : str or None
+        Why it is not ``items``.
+    """
+
+    outcome: Literal["items", "gone", "unsupported", "failed"]
+    items: tuple[dict, ...] = field(default=())
+    reason: str | None = None
 
 
 class RemoteNotFound(RemoteError):
@@ -268,6 +291,10 @@ class RemoteProject(Protocol):
         """One confirmed note; :class:`RemoteNotFound` for a miss."""
         ...
 
+    def instructions(self, *, timeout: Any = None) -> RemoteInstructions:
+        """The platform's confirmed team instructions; never raises."""
+        ...
+
 
 def platform_block(remote: RemoteProject) -> dict[str, Any]:
     """The ``platform`` block a linked project's tool result carries.
@@ -288,6 +315,7 @@ def platform_block(remote: RemoteProject) -> dict[str, Any]:
 __all__ = [
     "LINK_STATUSES",
     "RemoteError",
+    "RemoteInstructions",
     "RemoteNotFound",
     "RemoteProject",
     "platform_block",

@@ -65,6 +65,7 @@ from sqlmodel import Session, col, select
 
 from whygraph.api_v1 import (
     API_VERSION,
+    NOTE_INSTRUCTIONS_CAPABILITY,
     NOTES_CAPABILITY,
     RATIONALE_DEPTH_CAPABILITY,
     MetaOut,
@@ -115,6 +116,7 @@ CAPABILITIES: tuple[str, ...] = (
     "plans",
     RATIONALE_DEPTH_CAPABILITY,
     NOTES_CAPABILITY,
+    NOTE_INSTRUCTIONS_CAPABILITY,
 )
 """The ``/api/v1`` route families this platform offers.
 
@@ -122,7 +124,10 @@ CAPABILITIES: tuple[str, ...] = (
 ``/rationale`` takes ``intent``, ``depth`` and ``cached_only`` and answers
 ``depth``, ``coverage`` and ``deeper``
 (:data:`~whygraph.api_v1.RATIONALE_DEPTH_CAPABILITY`). ``notes`` (plan 63)
-is the four ``/notes`` routes (:data:`~whygraph.api_v1.NOTES_CAPABILITY`)."""
+is the four ``/notes`` routes (:data:`~whygraph.api_v1.NOTES_CAPABILITY`).
+``note_instructions`` (plan 74) is ``GET /notes/instructions`` and the
+``instruction`` kind on ``POST /notes``
+(:data:`~whygraph.api_v1.NOTE_INSTRUCTIONS_CAPABILITY`)."""
 
 REDIRECT_URI_RE = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/connect/callback")
 """The only ``redirect_uri`` shape accepted (with a port of 1-65535).

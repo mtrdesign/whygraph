@@ -70,6 +70,7 @@ from whygraph.api_v1 import (
     NoteOut,
     NoteProposeOut,
     NotesForOut,
+    InstructionsOut,
     PlanOut,
     PlanSectionOut,
     PlansForOut,
@@ -194,6 +195,7 @@ def world(v1: V1World, generator: type[_Generator], monkeypatch) -> V1World:  # 
             "confirmed_by": ben,
         },
         {"body": "Keep the demo offline.", "proposed_by": cy, "confirmed_by": ben},
+        {"body": "Write each report as a short list.", "kind": "instruction"},
     )
     with use_project(v1.ctx()), get_session() as session:
         session.add(
@@ -320,6 +322,7 @@ def cases(w: V1World) -> list[Case]:
         ),
         Case("notes_project", "GET", "/notes/project", model=NotesForOut),
         Case("note", "GET", "/notes/1", model=NoteOut),
+        Case("notes_instructions", "GET", "/notes/instructions", model=InstructionsOut),
         Case("revoke", "DELETE", "/token"),
     ]
 

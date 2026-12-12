@@ -1467,6 +1467,7 @@ V1_ROUTES = {
     (f"{_V1}/notes", "POST"),
     (f"{_V1}/notes/for", "POST"),
     (f"{_V1}/notes/project", "GET"),
+    (f"{_V1}/notes/instructions", "GET"),
     (f"{_V1}/notes/{{note_id}}", "GET"),
 }
 """Production's bearer-only ``/api/v1`` project routes (M2e plan section 4.3):
@@ -1564,6 +1565,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     # A project's Overview (M2f-3 section 4.10): every reader; usage, people
     # and connections inside it are gated by action
     ("/api/projects/{slug}/overview", "GET"): "project.read",
+    ("/api/projects/{slug}/instructions", "GET"): "project.read",
     # Deleting a production org: org_access(ORG_OWN) (M2d-2 section 4.8)
     ("/api/org", "DELETE"): "org.own",
     # Org settings, ownership transfer and the audit log (M2f-1 4.8, 4.9)
@@ -1601,6 +1603,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     (f"{_V1}/notes", "POST"): _CHAT,
     (f"{_V1}/notes/for", "POST"): _READ,
     (f"{_V1}/notes/project", "GET"): _READ,
+    (f"{_V1}/notes/instructions", "GET"): _READ,
     (f"{_V1}/notes/{{note_id}}", "GET"): _READ,
     # Project management: project_access(...)
     (_P, "GET"): _READ,

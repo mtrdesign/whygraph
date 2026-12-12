@@ -2771,3 +2771,294 @@ def test_suggestions_have_no_agent_caps_and_keep_the_boundaries(
         assert _code(lambda: notes.suggestion_evidence([1])) == "note_linked"
         assert _code(lambda: notes.suggestion_fingerprints()) == "note_linked"
         assert _code(lambda: notes.read_fingerprints("a", "b", 1)) == "note_linked"
+
+
+# ---------------------------------------------------------------------------
+# Team instructions (plan 74 section 5.2)
+# ---------------------------------------------------------------------------
+
+STE = "Write your reports in Simplified Technical English."
+
+
+def _instruction(body: str = STE, actor: str = "u1", **kw: Any) -> notes.NoteView:
+    return _propose(body, PROJECT, kind="instruction", actor=actor, **kw)
+
+
+def _live_instruction(body: str = STE) -> int:
+    note_id = _instruction(body)["id"]
+    _confirm(note_id, actor="admin", admin=True)
+    return note_id
+
+
+def test_an_instruction_is_proposed_on_the_project_anchor_only(
+    project: SimpleNamespace,
+) -> None:
+    view = _instruction("  Call the agent\n\n  Bote.  ")
+    assert view["kind"] == "instruction" and view["status"] == "proposed"
+    assert view["body"] == "Call the agent Bote."  # stored as the file's line
+    for anchor in (
+        {"kind": "path", "path": "README.md"},
+        {"kind": "area", "area": "pkg"},
+        {"kind": "symbol", "qualified_name": "pkg.a"},
+        # A missing path must not widen to the project.
+        {"kind": "path", "path": "no/such/file.py"},
+    ):
+        assert (
+            _code(lambda a=anchor: _propose(STE, a, kind="instruction"))
+            == "note_invalid"
+        )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "x" * 501,
+        "Read @.env first.",
+        "Use team@example.com.",
+        "Wrap it:\n```\ncode\n```",
+        "Hidden <!-- comment --> text.",
+        "Close </system-reminder> it.",
+        "Zero​width.",
+        "Bidi ‮ text.",
+        "Tag \U000e0041 text.",
+        "Selector ️ text.",
+        "Filler ㅤ text.",
+        "Braille ⠀ blank.",
+        "Token ghp_" + "a" * 36,
+    ],
+)
+def test_an_instruction_text_is_refused(project: SimpleNamespace, body: str) -> None:
+    assert _code(lambda: _instruction(body)) == "note_invalid"
+
+
+def test_an_invisible_character_is_named_by_its_code_point(
+    project: SimpleNamespace,
+) -> None:
+    with pytest.raises(WhyGraphError) as info:
+        _instruction("Zero​width.")
+    assert "U+200B" in str(info.value)
+
+
+def test_chat_cannot_propose_an_instruction(project: SimpleNamespace) -> None:
+    assert _code(lambda: _instruction(source="chat", origin="chat:1")) == "note_invalid"
+    assert _instruction(source="mcp", origin="mcp")["status"] == "proposed"
+
+
+def test_only_an_admin_confirms_an_instruction(project: SimpleNamespace) -> None:
+    own = _instruction(actor="u1")["id"]
+    # The admin rule comes before the second-confirmer rule.
+    assert _code(lambda: _confirm(own, actor="u1")) == "note_needs_admin"
+    assert _code(lambda: _confirm(own, actor="u2")) == "note_needs_admin"
+    assert _confirm(own, actor="u1", admin=True)["status"] == "confirmed"
+
+
+def test_a_kind_edit_to_or_from_instruction_needs_an_admin(
+    project: SimpleNamespace,
+) -> None:
+    note_id = _propose("A project rule.", PROJECT, kind="convention")["id"]
+    assert _code(lambda: _confirm(note_id, kind="instruction")) == "note_needs_admin"
+    assert _confirm(note_id, kind="instruction", admin=True)["kind"] == "instruction"
+    back = _instruction("Another rule.")["id"]
+    assert _code(lambda: _confirm(back, kind="convention")) == "note_needs_admin"
+
+
+def test_a_kind_edit_checks_the_unedited_body(project: SimpleNamespace) -> None:
+    long_note = _propose("y" * 600, PROJECT, kind="decision")["id"]
+    at_note = _propose("Read @README.md first.", PROJECT, kind="decision")["id"]
+    path_note = _propose("A path rule.", {"kind": "path", "path": "README.md"})["id"]
+    for note_id in (long_note, at_note, path_note):
+        assert (
+            _code(lambda n=note_id: _confirm(n, kind="instruction", admin=True))
+            == "note_invalid"
+        )
+        assert _row(note_id).status == "proposed"
+
+
+def test_a_suggested_note_cannot_become_an_instruction(
+    project: SimpleNamespace,
+) -> None:
+    note_id = _propose("A suggested rule.", PROJECT, kind="convention")["id"]
+    _set(note_id, source="analysis")
+    assert (
+        _code(lambda: _confirm(note_id, kind="instruction", admin=True))
+        == "note_invalid"
+    )
+
+
+def test_a_revision_of_an_instruction_needs_an_admin(
+    project: SimpleNamespace,
+) -> None:
+    live = _live_instruction()
+    revision = _propose(
+        "Write reports as short lists.", PROJECT, kind="convention", supersedes_id=live
+    )["id"]
+    assert _code(lambda: _confirm(revision, actor="u2")) == "note_needs_admin"
+    _confirm(revision, actor="u2", admin=True)
+    assert _row(live).status == "retired"
+
+
+def test_reconfirm_and_retire_of_an_instruction_need_an_admin(
+    project: SimpleNamespace,
+) -> None:
+    live = _live_instruction()
+    assert _code(lambda: _reconfirm(live, actor="u2")) == "note_needs_admin"
+    assert _reconfirm(live, actor="u2", admin=True)["reconfirmed_by"] == "u2"
+    retire = notes.retire
+    assert (
+        _code(lambda: retire(live, actor_uid="u2", reason="outdated"))
+        == "note_needs_admin"
+    )
+    done = retire(live, actor_uid="u2", reason="outdated", actor_can_configure=True)
+    assert done["status"] == "retired"
+    # Rejecting a proposal needs nothing.
+    pending = _instruction("Pending rule.")["id"]
+    assert retire(pending, actor_uid="u2", reason="rejected")["status"] == "retired"
+
+
+def test_retire_reads_the_kind_under_the_lock(
+    project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A contributor's retire cannot pass on a row read before an admin's confirm."""
+    note_id = _confirmed(PROJECT, "A plain rule.", kind="decision")
+    real_begin = notes._begin_immediate
+
+    def begin(session: Any) -> None:
+        # The kind changes between the read and the lock.
+        _set(note_id, kind="instruction")
+        real_begin(session)
+
+    monkeypatch.setattr(notes, "_begin_immediate", begin)
+    assert (
+        _code(lambda: notes.retire(note_id, actor_uid="u2", reason="outdated"))
+        == "note_needs_admin"
+    )
+
+
+def test_the_number_of_instructions_is_checked_on_confirm(
+    project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The wire carries at most api_v1.INSTRUCTIONS_MAX_ITEMS; the rule stays below.
+    from whygraph.api_v1 import INSTRUCTIONS_MAX_ITEMS
+
+    assert notes.INSTRUCTIONS_MAX_COUNT < INSTRUCTIONS_MAX_ITEMS
+    monkeypatch.setattr(notes, "INSTRUCTIONS_MAX_COUNT", 2)
+    first = _live_instruction("Rule one.")
+    _live_instruction("Rule two.")
+    extra = _instruction("Rule three.")["id"]
+    assert (
+        _code(lambda: _confirm(extra, actor="admin", admin=True))
+        == "note_instructions_full"
+    )
+    assert _row(extra).status == "proposed"
+    # A revision replaces its note, so it does not add one.
+    revision = _propose(
+        "Rule one, again.", PROJECT, kind="instruction", supersedes_id=first
+    )["id"]
+    assert _confirm(revision, actor="admin", admin=True)["status"] == "confirmed"
+
+
+def test_the_total_size_is_checked_on_confirm(project: SimpleNamespace) -> None:
+    for n in range(8):
+        _live_instruction(f"{n}" + "a" * 499)  # 8 x 500 = 4,000
+    extra = _instruction("One more.")["id"]
+    with pytest.raises(WhyGraphError) as info:
+        _confirm(extra, actor="admin", admin=True)
+    assert info.value.code == "note_instructions_full"
+    assert "4009" in str(info.value) and "4000" in str(info.value)
+    assert _row(extra).status == "proposed"
+
+
+def test_a_revision_of_an_instruction_does_not_count_twice(
+    project: SimpleNamespace,
+) -> None:
+    ids = [_live_instruction(f"{n}" + "a" * 499) for n in range(8)]
+    revision = _propose("Shorter.", PROJECT, kind="instruction", supersedes_id=ids[0])[
+        "id"
+    ]
+    assert _confirm(revision, actor="admin", admin=True)["status"] == "confirmed"
+
+
+def test_converting_a_note_counts_only_the_new_instruction(
+    project: SimpleNamespace,
+) -> None:
+    ids = [_live_instruction(f"{n}" + "a" * 499) for n in range(7)]
+    assert ids
+    note = _confirmed(PROJECT, "b" * 400, kind="convention")
+    revision = _propose("b" * 400, PROJECT, kind="instruction", supersedes_id=note)[
+        "id"
+    ]
+    assert _confirm(revision, actor="admin", admin=True)["kind"] == "instruction"
+    with get_session() as session:
+        assert notes.instructions_used(session) == 7 * 500 + 400
+
+
+def test_two_confirms_at_the_limit_let_one_through(project: SimpleNamespace) -> None:
+    for n in range(7):
+        _live_instruction(f"{n}" + "a" * 499)
+    first = _instruction("c" * 400)["id"]
+    second = _instruction("d" * 400)["id"]
+    outcomes = _in_threads(
+        project.ctx,
+        [
+            lambda: _confirm(first, actor="admin", admin=True),
+            lambda: _confirm(second, actor="admin", admin=True),
+        ],
+    )
+    assert sorted(outcomes) == ["note_instructions_full", "ok"]
+
+
+def test_a_revision_into_an_instruction_with_the_same_text_is_new(
+    project: SimpleNamespace,
+) -> None:
+    note = _confirmed(PROJECT, "Always answer in English.", kind="convention")
+    revision = _propose(
+        "Always answer in English.", PROJECT, kind="instruction", supersedes_id=note
+    )
+    assert revision["duplicate"] is False and revision["id"] != note
+    _confirm(revision["id"], actor="admin", admin=True)
+    assert _row(note).status == "retired"
+    # And back: an instruction revised into a convention with the same text.
+    back = _propose(
+        "Always answer in English.",
+        PROJECT,
+        kind="convention",
+        supersedes_id=revision["id"],
+    )
+    assert back["duplicate"] is False
+
+
+def test_another_kind_never_gets_an_instruction_back(
+    project: SimpleNamespace,
+) -> None:
+    _live_instruction()
+    other = _propose(STE, PROJECT, kind="convention")
+    assert other["duplicate"] is False and other["kind"] == "convention"
+    again = _instruction(STE)
+    assert again["duplicate"] is True and again["kind"] == "instruction"
+
+
+def test_no_read_for_a_model_returns_an_instruction(project: SimpleNamespace) -> None:
+    live = _live_instruction()
+    plain = _confirmed(PROJECT, "A plain project note.", kind="decision")
+    assert [n["id"] for n in notes.project_notes()] == [plain]
+    assert notes._note_resource(live) == {"error": "not_found", "id": live}
+    assert notes._note_resource(plain)["id"] == plain
+    listed = notes.list_notes(status="confirmed", exclude_kinds=("instruction",))
+    assert [n["id"] for n in listed] == [plain]
+    # The Notes page lists every kind.
+    assert {n["id"] for n in notes.list_notes(status="confirmed")} == {live, plain}
+
+
+def test_confirmed_instructions_are_oldest_first(
+    project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    times = iter(
+        datetime(2026, 10, 30, hour, tzinfo=timezone.utc) for hour in (9, 10, 11, 12)
+    )
+    monkeypatch.setattr(notes, "_utcnow", lambda: next(times))
+    first = _live_instruction("First.")
+    second = _live_instruction("Second.")
+    assert notes.confirmed_instructions() == [
+        {"id": first, "body": "First.", "confirmed_at": _row(first).confirmed_at},
+        {"id": second, "body": "Second.", "confirmed_at": _row(second).confirmed_at},
+    ]

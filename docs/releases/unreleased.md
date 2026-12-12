@@ -1,12 +1,21 @@
 # Unreleased
 
-Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes and `/wg-claude-md` for a short project `CLAUDE.md`, **Suggest notes** drafts a project's first notes from its history, the UI inventory is removed, and the hook helpers close a letter-case gap.
+Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, `/wg-claude-md` for a short project `CLAUDE.md` and **team instructions** that every member's Claude Code follows, **Suggest notes** drafts a project's first notes from its history, the UI inventory is removed, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
 
 ## Changes
 
+- **Team instructions (Claude Code).** A new note kind, `instruction`: a rule that Claude Code
+  follows, like a line in `CLAUDE.md`, in every session of every member of the project. Any contributor
+  proposes one (the Notes page has **Propose a team instruction**, and the agent offers one after you
+  correct how it works); only a project admin confirms it. The portal writes the confirmed set into
+  `.claude/rules/whygraph-instructions.md`, keeps it out of git through `info/exclude`, and never
+  changes a file it did not write or one git tracks. The project's Overview shows the set and the
+  file's state, and the next session start names what changed. Linked checkouts start to follow the
+  platform's instructions **with no step**. Run **Update agent files** once before Claude Code offers or
+  proposes one. See [Team instructions](../guide/notes.md#team-instructions).
 - **`/wg-claude-md` (Claude Code).** Writes a short project `CLAUDE.md` when there is none, and shortens
   the one you have: it keeps what the code cannot show, moves a rule about some folders into a path
   rule file under `.claude/rules/`, and accounts for every rule of the old file in a ledger that you

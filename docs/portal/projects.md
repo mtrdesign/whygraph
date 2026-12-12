@@ -322,6 +322,16 @@ The **Notes** card counts the project's [notes](../guide/notes.md): how many are
 (and how many of those came from agents) and how many are confirmed, with a link to the Notes page
 ("Review notes" when something is waiting). It shows counts only. A linked project has no card.
 
+### Team instructions card { #team-instructions-card }
+
+The **Team instructions** card lists the project's confirmed
+[team instructions](../guide/notes.md#team-instructions), oldest first with their numbers, and the
+characters they use of the 4,000 allowed. Above the list it shows the state of Claude Code's
+[rules file](agents.md#team-instructions): a warning with the reason when the file is **blocked**,
+**stale** or **gone**, a quiet line when Claude Code gets a change at the next session start, and
+"Claude Code is not set up for this project" when it is not. Empty, it names the next step: the Notes
+page locally, Claude Code or the platform for a linked project. A linked project has this card too.
+
 ### Agent activity
 
 **Agent activity** counts the calls agents made to this project over the last 30 days: MCP calls

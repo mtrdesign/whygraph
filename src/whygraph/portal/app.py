@@ -157,6 +157,7 @@ from .depth_profile_routes import depth_profile_router
 from .overview_routes import overview_router
 from .notes_routes import notes_read_router, notes_write_router
 from .plans_routes import plans_read_router
+from .instructions_routes import instructions_router
 from .purpose_routes import purpose_read_router, purpose_write_router
 from .transfer_routes import transfer_router
 from .platform_routes import platform_router
@@ -337,6 +338,7 @@ def create_portal_app(
     app.include_router(usage_router)  # both modes: usage reads and CSV (M2f-2)
     app.include_router(usage_me_router)  # production-only: a member's own usage
     app.include_router(overview_router)  # both modes: a project's Overview (M2f-3)
+    app.include_router(instructions_router)  # both modes: team instructions (plan 74)
     app.include_router(key_router)  # both modes: the LLM key tests (M2f-3)
     app.include_router(key_local_router)  # local-only: the GitHub token test
     app.include_router(onboarding_router)  # both modes: first-run checklist (M2f-3)

@@ -1654,6 +1654,9 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     # The project-purpose card (plan 41): a generation is project.scan_full
     (f"{_P}/purpose", "GET"): _READ,
     (f"{_P}/purpose", "POST"): "project.scan_full",
+    # Suggested notes (plan 72): a run is project.scan_full
+    (f"{_P}/note-suggestions", "GET"): _READ,
+    (f"{_P}/note-suggestions", "POST"): "project.scan_full",
     # Project transfer (plan 42 D2, Q8): export, import and removing imported
     # rationale cards are a project admin's
     (f"{_P}/transfer", "GET"): _CONFIGURE,

@@ -170,6 +170,7 @@ from .routes import (
     public_router,
 )
 from .runner import ScanRunner
+from .suggest_routes import suggest_read_router, suggest_write_router
 from .security import (
     DEV_ORIGINS_ENV,
     PortalGuard,
@@ -441,6 +442,26 @@ def create_portal_app(
                         purpose_action,
                         guard=linked_guard("Project purpose"),
                         usage_source=purpose_usage,
+                    )
+                )
+            ],
+        )
+    # Suggested notes (plan 72): reads need project.read; a run is two LLM
+    # calls only a project admin starts (project.scan_full), charged to the
+    # caller. A linked project has none here.
+    for suggest_router, suggest_action, suggest_usage in (
+        (suggest_read_router, Action.PROJECT_READ, None),
+        (suggest_write_router, Action.PROJECT_SCAN_FULL, "explorer"),
+    ):
+        app.include_router(
+            suggest_router,
+            prefix="/api/projects/{slug}/note-suggestions",
+            dependencies=[
+                Depends(
+                    project_db_access(
+                        suggest_action,
+                        guard=linked_guard("Suggested notes"),
+                        usage_source=suggest_usage,
                     )
                 )
             ],

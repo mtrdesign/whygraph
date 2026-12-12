@@ -689,6 +689,8 @@ class PortalState:
         self.key_test = Throttle(60, 60 * 60)
         # Project-purpose generations (plan 41): per member and per project.
         self.purpose_generate = Throttle(30, 60 * 60)
+        # Suggested-note runs (plan 72): per member and per project.
+        self.note_suggest = Throttle(30, 60 * 60)
         # Project transfer (plan 42 D5): bundle exports and imports.
         self.transfer_export = Throttle(10, 60 * 60)
         self.transfer_import = Throttle(20, 60 * 60)

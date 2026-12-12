@@ -68,6 +68,7 @@ from whygraph.core.context import (
 from whygraph.db import get_engine, get_session
 from whygraph.mcp import targets as targets_module
 from whygraph.mcp.area_history import whygraph_area_history
+from whygraph.mcp.history_search import whygraph_search_history
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.evidence import (
     PUSH_NOT_ON_DEFAULT,
@@ -2189,3 +2190,168 @@ def test_mcp_linked_note_resource_reads_from_the_platform(
         refused = _note_resource("abc")  # type: ignore[arg-type]
         assert refused["error"] == "not_found"
         assert len(notes_fake.requests) == before
+
+
+# ---------------------------------------------------------------------------
+# History search (plan 76)
+# ---------------------------------------------------------------------------
+
+
+def search_requests(fake: FakePlatform) -> list[httpx.Request]:
+    return [r for r in fake.requests if r.url.path.endswith("/search")]
+
+
+def test_mcp_linked_search_comes_from_the_platform(
+    linked: ProjectContext, fake: FakePlatform
+) -> None:
+    with use_project(linked):
+        payload = whygraph_search_history("drop the cache", limit=5)
+    assert payload["query"] == "drop the cache"
+    assert payload["count"] == 1
+    assert payload["commits"][0]["subject"] == "fix: drop the cache"
+    assert payload["search"] == {"mode": "keyword"}
+    assert payload["platform"] == {"status": "ok", "url": API_ORIGIN}
+    assert "project" not in payload
+    (sent,) = search_requests(fake)
+    assert sent.method == "POST"
+    assert "cache" not in str(sent.url)  # the words travel in the body only
+    assert json.loads(sent.content) == {"query": "drop the cache", "limit": 5}
+
+
+def test_mcp_linked_search_sends_a_pushed_path(
+    linked: ProjectContext, fake: FakePlatform
+) -> None:
+    with use_project(linked):
+        whygraph_search_history("cache", path="./a.py/")
+    assert json.loads(search_requests(fake)[0].content)["path"] == "a.py"
+
+
+def test_mcp_linked_search_sends_a_pushed_path_that_was_deleted(
+    linked: ProjectContext, repo: SimpleNamespace, fake: FakePlatform
+) -> None:
+    """A path the pushed history once held is named in commits the platform has."""
+    (repo.root / "old.py").write_text("x = 1\n")
+    _git(repo.root, "add", "old.py")
+    _git(repo.root, "commit", "-q", "-m", "add old", date=C3_DATE)
+    _git(repo.root, "rm", "-q", "old.py")
+    _git(repo.root, "commit", "-q", "-m", "remove old", date=C3_DATE)
+    _git(repo.root, "update-ref", "refs/remotes/origin/main", _head(repo.root))
+    with use_project(linked):
+        whygraph_search_history("cache", path="old.py")
+    assert json.loads(search_requests(fake)[0].content)["path"] == "old.py"
+
+
+@pytest.mark.parametrize("unpushed", ["secret.py", "later.py"])
+def test_mcp_linked_search_never_names_an_unpushed_path(
+    linked: ProjectContext, repo: SimpleNamespace, fake: FakePlatform, unpushed: str
+) -> None:
+    """Untracked, or only in a commit that was not pushed: nothing is sent."""
+    (repo.root / unpushed).write_text("x = 1\n")
+    if unpushed == "later.py":
+        _git(repo.root, "add", "later.py")
+        _git(repo.root, "commit", "-q", "-m", "later", date=C3_DATE)
+    with use_project(linked):
+        payload = whygraph_search_history("cache", path=unpushed)
+    assert payload == {
+        "query": "cache",
+        "path": unpushed,
+        "count": 0,
+        "commits": [],
+        "note": (
+            "the path is not in the pushed default branch or its history; "
+            "nothing was sent. Search again without `path`."
+        ),
+        "platform": {"status": "ok", "url": API_ORIGIN},
+    }
+    assert fake.requests == []
+
+
+def test_mcp_linked_search_refuses_a_token_and_sends_nothing(
+    linked: ProjectContext, fake: FakePlatform
+) -> None:
+    token = "ghp_" + "c" * 36
+    with use_project(linked), pytest.raises(WhyGraphError) as caught:
+        whygraph_search_history(f"why {token}")
+    assert token not in str(caught.value)
+    assert fake.requests == []
+
+
+def test_mcp_linked_search_on_an_older_platform_sends_no_search(
+    repo: SimpleNamespace,
+) -> None:
+    fake = FakePlatform(search_supported=False)
+    with use_project(linked_over(repo, fake)), pytest.raises(WhyGraphError) as caught:
+        whygraph_search_history("cache")
+    assert "does not serve history search yet" in str(caught.value)
+    assert search_requests(fake) == []
+    assert len(meta_requests(fake)) == 1
+
+
+def test_mcp_linked_search_sees_an_updated_platform_after_the_refresh(
+    repo: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cached ``meta`` without ``search`` is read again once it may be old."""
+    from whygraph.portal import linked as linked_mod
+
+    fake = FakePlatform(search_supported=False)
+    ctx = linked_over(repo, fake)
+    with use_project(ctx), pytest.raises(WhyGraphError):
+        whygraph_search_history("cache")
+    fake.search_supported = True
+    with use_project(ctx), pytest.raises(WhyGraphError):
+        whygraph_search_history("cache")  # inside the refresh window: no re-read
+    assert len(meta_requests(fake)) == 1
+    now = linked_mod.time.monotonic()
+    monkeypatch.setattr(
+        linked_mod.time,
+        "monotonic",
+        lambda: now + linked_mod.META_REFRESH_SECONDS + 1,
+    )
+    with use_project(ctx):
+        assert whygraph_search_history("cache")["count"] == 1
+    assert len(meta_requests(fake)) == 2
+    assert len(search_requests(fake)) == 1
+
+
+def test_mcp_linked_search_offline_fails_with_the_link_error(
+    linked: ProjectContext, fake: FakePlatform
+) -> None:
+    fake.failure = "timeout"
+    with use_project(linked), pytest.raises(WhyGraphError) as caught:
+        whygraph_search_history("cache")
+    assert "platform unreachable" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"query": "cache", "count": 1},
+        {"query": "cache", "count": "1", "commits": []},
+        {"query": "cache", "count": 1, "commits": "rows"},
+    ],
+)
+def test_mcp_linked_search_refuses_a_reply_of_another_shape(
+    linked: ProjectContext, fake: FakePlatform, reply: dict
+) -> None:
+    fake.responses["search"] = (200, reply)
+    with use_project(linked), pytest.raises(WhyGraphError) as caught:
+        whygraph_search_history("cache")
+    assert "not the expected shape" in str(caught.value)
+
+
+def test_mcp_linked_search_cuts_the_platforms_rows_to_the_limit(
+    linked: ProjectContext, fake: FakePlatform
+) -> None:
+    rows = [
+        {"sha": f"{i:040x}", "match": "all", "subject": f"s{i}", "extra": "x"}
+        for i in range(1, 6)
+    ]
+    fake.responses["search"] = (
+        200,
+        {"query": "cache", "count": 5, "commits": rows, "project": {}},
+    )
+    with use_project(linked):
+        payload = whygraph_search_history("cache", limit=2)
+    assert payload["count"] == 2
+    assert [c["subject"] for c in payload["commits"]] == ["s1", "s2"]
+    assert all("extra" not in c for c in payload["commits"])

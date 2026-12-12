@@ -13,12 +13,13 @@ function, which pytest plugs into ``httpx.MockTransport`` (the shape of
   as a platform serves it on every host, then, bearer only:
   ``GET /api/v1/projects/{slug}``,
   ``POST .../evidence`` and ``.../rationale``, ``GET .../history``,
+  ``POST .../search``,
   ``.../commits/{sha}``, ``.../prs/{n}``, ``.../issues/{n}``, ``.../overview``,
   the notes routes (``POST .../notes``, ``POST .../notes/for``,
   ``GET .../notes/project``, ``GET .../notes/{id}``) and ``DELETE .../token``.
 
 Replies are **table-driven**: :attr:`FakePlatform.responses` maps a route name
-(``meta``, ``org_meta``, ``token``, ``status``, ``evidence``, ``rationale``, ``history``,
+(``meta``, ``org_meta``, ``token``, ``status``, ``evidence``, ``rationale``, ``history``, ``search``,
 ``commit``, ``pr``, ``issue``, ``overview``, ``revoke``, ``notes_propose``, ``notes_for``,
 ``notes_project``, ``note``) to a
 ``(status, body)`` pair that replaces the hand-written default, so step 4's
@@ -124,6 +125,7 @@ class FakePlatform:
         depth_supported: bool = True,
         notes_supported: bool = True,
         instructions_supported: bool = True,
+        search_supported: bool = True,
     ) -> None:
         self.platform_origin = platform_origin
         self.host = httpx.URL(platform_origin).netloc.decode()
@@ -134,6 +136,8 @@ class FakePlatform:
         self.notes_supported = notes_supported
         # Plan 74: ``instructions`` is what ``notes/instructions`` lists.
         self.instructions_supported = instructions_supported
+        # Plan 76: whether ``meta`` lists ``search``.
+        self.search_supported = search_supported
         self.instructions: list[dict] = []
         # Canned notes replies (plan 63 step 4): ``notes`` is what ``notes/for``
         # and ``notes/project`` list, ``note_status`` / ``note_error`` make the
@@ -260,6 +264,7 @@ class FakePlatform:
                         if self.notes_supported and self.instructions_supported
                         else []
                     ),
+                    *(["search"] if self.search_supported else []),
                 ],
                 "base_origin": self.platform_origin,
             },
@@ -332,6 +337,28 @@ class FakePlatform:
             return self._out("rationale", 200, _rationale_body(project))
         if method == "GET" and tail == "history":
             return self._out("history", 200, {"commits": [], "project": project})
+        if method == "POST" and tail == "search":
+            body = json.loads(request.content or b"{}")
+            return self._out(
+                "search",
+                200,
+                {
+                    "query": body.get("query"),
+                    "count": 1,
+                    "commits": [
+                        {
+                            "sha": "a" * 40,
+                            "match": "all",
+                            "subject": "fix: drop the cache",
+                            "authored_at": "2026-01-01T00:00:00+00:00",
+                            "linked_prs": [],
+                        }
+                    ],
+                    "ranking": "relevance",
+                    "search": {"mode": "keyword"},
+                    "project": project,
+                },
+            )
         if method == "GET" and tail == "overview":
             return self._out("overview", 200, {"name": "Demo", "project": project})
         if tail == "plans/for" or tail.startswith("plans/"):

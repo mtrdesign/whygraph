@@ -226,6 +226,31 @@ class GitLsTreeNamesCmd(ShellCommand[tuple[str, ...]]):
         return tuple(line for line in result.stdout.splitlines() if line)
 
 
+class GitLastTouchCmd(ShellCommand[str | None]):
+    """``git log -1 --format=%H <ref> -- <path>`` - the last commit of ``ref`` that touched ``path``.
+
+    Purely local. A path that the history of ``ref`` never names answers
+    ``None``, as does a deleted path's whole absence.
+
+    Parameters
+    ----------
+    ref : str
+        The commit-ish whose history is read (``origin/main``).
+    path : str
+        A repository-relative path (a file or a directory).
+    """
+
+    def __init__(self, ref: str, path: str) -> None:
+        self.ref = ref
+        self.path = path
+
+    def argv(self) -> list[str]:
+        return ["git", "log", "-1", "--format=%H", self.ref, "--", self.path]
+
+    def parse(self, result: CompletedProcess[str]) -> str | None:
+        return result.stdout.strip() or None
+
+
 @dataclass(frozen=True)
 class TreeEntry:
     """One entry of ``git ls-tree -l`` output.

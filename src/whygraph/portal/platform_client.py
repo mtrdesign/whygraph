@@ -60,6 +60,7 @@ from whygraph.api_v1 import (
     PlansTargetIn,
     RationaleIn,
     RationaleOut,
+    SearchIn,
     StatusOut,
     TokenReply,
 )
@@ -716,6 +717,23 @@ class PlatformHttp:
                 "limit": limit,
                 "include_renames": "true" if include_renames else "false",
             },
+        )
+        return self._object(data)
+
+    def search(
+        self, slug: str, query: str, path: str | None, limit: int
+    ) -> dict[str, Any]:
+        """``POST .../search``: a history search (plan 76; parsed JSON).
+
+        The body is built with :class:`~whygraph.api_v1.SearchIn`, so a value
+        the contract refuses raises ``ValidationError`` before anything is
+        sent. A POST, so the search words are never in a URL.
+        """
+        body = SearchIn(query=query, path=path, limit=limit)
+        data = self._v1(
+            "POST",
+            f"{self._slug(slug)}/search",
+            body=body.model_dump(mode="json", exclude_none=True),
         )
         return self._object(data)
 

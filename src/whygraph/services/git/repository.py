@@ -46,6 +46,7 @@ from .commands import (
     GitLsRemoteBranchCmd,
     GitLsRemoteRefsCmd,
     GitLsTreeLongCmd,
+    GitLastTouchCmd,
     GitLsTreeNamesCmd,
     GitRefExistsCmd,
     GitRemoteRefsContainingCmd,
@@ -508,6 +509,36 @@ class Repository:
             return self._shell.run(GitLsTreeNamesCmd(ref, paths), cwd=self.root)
         except ShellError as exc:
             raise GitError(f"failed to list the files {ref} tracks") from exc
+
+    def touched(self, ref: str, path: str) -> bool:
+        """Whether a commit in the history of ``ref`` touched ``path`` (purely local).
+
+        A path that was deleted is no longer tracked at ``ref`` but is still
+        named by the commits that held it.
+
+        Parameters
+        ----------
+        ref : str
+            The commit-ish whose history is read, e.g. ``"origin/main"``.
+        path : str
+            A repository-relative path.
+
+        Returns
+        -------
+        bool
+            ``True`` when such a commit exists; ``False`` otherwise.
+
+        Raises
+        ------
+        GitError
+            If ``git`` fails (an unknown ``ref``, not a repository).
+        """
+        try:
+            return (
+                self._shell.run(GitLastTouchCmd(ref, path), cwd=self.root) is not None
+            )
+        except ShellError as exc:
+            raise GitError(f"failed to read the history of {ref}") from exc
 
     def head_commit(self) -> str | None:
         """The commit ``HEAD`` names, or ``None`` (an unborn branch, or git fails).

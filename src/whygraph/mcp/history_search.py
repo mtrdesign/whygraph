@@ -23,14 +23,17 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from whygraph.core.context import current_project
-from whygraph.core.remote import RemoteProject
+from whygraph.core.remote import RemoteError, RemoteProject, platform_block
+from whygraph.services.git import GitError, Repository
 
 from .descriptions import SEARCH_HISTORY_ANNOTATIONS, SEARCH_HISTORY_DESCRIPTION
 from .errors import WhyGraphError, log_tool_errors
+from .evidence import default_remote_refs, path_tracked_at
 from .notes import refuse_secret_text
 from .resources import _find_changes_resource
 from .search import parse_query
 from .structured import structured
+from .targets import repo_root
 
 _log = logging.getLogger(__name__)
 
@@ -232,9 +235,74 @@ def search_history_payload(query: str, path: str | None, limit: int) -> dict:
 def linked_search_history(
     remote: RemoteProject, query: str, path: str | None, limit: int
 ) -> dict:
-    """The answer for a project linked to a platform (plan 76 step 9)."""
-    checked_query(query)
-    raise WhyGraphError("history search is not available for a linked project yet")
+    """``whygraph_search_history``'s answer for a project linked to a platform.
+
+    A search is a database question, as area history: there is no local
+    half, and offline the tool fails with the link error. ``path`` is sent
+    only when it is **pushed** - tracked at a remote-tracking ref of the
+    default branch, or named by a commit in its history - so a file that
+    exists only in this checkout is never named to the platform.
+
+    Parameters
+    ----------
+    remote : RemoteProject
+        The project's platform.
+    query, path, limit
+        The tool's arguments.
+
+    Returns
+    -------
+    dict
+        The platform's result in the local shape (:func:`shape_result`)
+        plus a ``platform`` block; for a path that is not pushed, an empty
+        result with a ``note`` and nothing sent.
+
+    Raises
+    ------
+    WhyGraphError
+        A refused query (nothing sent), an unreachable or refusing
+        platform, or a reply that is not the expected shape.
+    """
+    query = checked_query(query)
+    path = (path or "").strip().removeprefix("./").rstrip("/") or None
+    if path is not None and not _pushed(path):
+        return {
+            "query": query,
+            "path": path,
+            "count": 0,
+            "commits": [],
+            "note": NOT_PUSHED_NOTE,
+            "platform": platform_block(remote),
+        }
+    try:
+        reply = remote.search(query, path, limit)
+    except RemoteError as exc:
+        raise WhyGraphError(str(exc)) from exc
+    result = shape_result(reply, limit)
+    result["platform"] = platform_block(remote)
+    return result
+
+
+NOT_PUSHED_NOTE = (
+    "the path is not in the pushed default branch or its history; nothing was "
+    "sent. Search again without `path`."
+)
+"""The ``note`` of a linked search whose path the platform cannot know."""
+
+
+def _pushed(path: str) -> bool:
+    """Whether the default branch's remote-tracking refs track or once named ``path``."""
+    repo = Repository(repo_root())
+    refs = default_remote_refs(repo)
+    if path_tracked_at(repo, path, refs):
+        return True
+    for ref in refs:
+        try:
+            if repo.touched(ref, path):
+                return True
+        except GitError:
+            return False
+    return False
 
 
 def whygraph_search_history(

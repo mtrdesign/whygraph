@@ -1087,6 +1087,18 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     ("DELETE", "/api/projects/{slug}/access/{user_uid}"): Call(
         404, shows=lambda o: ["no_grant"]
     ),
+    # A project's agent endpoint settings (plan 77 section 5.5;
+    # test_portal_agent_endpoint_routes.py drives them)
+    ("GET", "/api/projects/{slug}/agent-endpoint"): Call(200),
+    ("PATCH", "/api/projects/{slug}/agent-endpoint"): Call(
+        200, body=lambda w, o: {"enabled": False}
+    ),
+    ("POST", "/api/projects/{slug}/agent-endpoint/tokens"): Call(
+        201, body=lambda w, o: {"name": "sweep"}
+    ),
+    ("DELETE", "/api/projects/{slug}/agent-endpoint/tokens/{uid}"): Call(
+        404, shows=lambda o: ["no such agent token"]
+    ),
     ("POST", "/api/projects"): Call(
         201,
         body=lambda w, o: {

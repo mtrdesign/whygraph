@@ -274,6 +274,10 @@ ORG_HOST_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("/api/projects/{slug}/access", "PATCH"),
         ("/api/projects/{slug}/access/{user_uid}", "PUT"),
         ("/api/projects/{slug}/access/{user_uid}", "DELETE"),
+        ("/api/projects/{slug}/agent-endpoint", "GET"),
+        ("/api/projects/{slug}/agent-endpoint", "PATCH"),
+        ("/api/projects/{slug}/agent-endpoint/tokens", "POST"),
+        ("/api/projects/{slug}/agent-endpoint/tokens/{uid}", "DELETE"),
         # Per-member budgets (M2f-2 section 4.11)
         ("/api/budgets/member-default", "PUT"),
         ("/api/budgets/member-default", "DELETE"),

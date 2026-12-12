@@ -1538,6 +1538,11 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("/api/projects/{slug}/access", "PATCH"): "project.access",
     ("/api/projects/{slug}/access/{user_uid}", "PUT"): "project.access",
     ("/api/projects/{slug}/access/{user_uid}", "DELETE"): "project.access",
+    # Production's agent endpoint settings (plan 77 section 5.5)
+    (f"{_P}/agent-endpoint", "GET"): _CONFIGURE,
+    (f"{_P}/agent-endpoint", "PATCH"): _CONFIGURE,
+    (f"{_P}/agent-endpoint/tokens", "POST"): _CONFIGURE,
+    (f"{_P}/agent-endpoint/tokens/{{uid}}", "DELETE"): _CONFIGURE,
     # Monthly budgets (M2f-2 section 4.11): read with org.usage, written with
     # org.budgets; the project budget is an org action on a bound project
     ("/api/budgets", "GET"): "org.usage",
@@ -1929,6 +1934,10 @@ PRODUCTION_ORG_ROUTES = {
     ("/api/projects/{slug}/access", "PATCH"),
     ("/api/projects/{slug}/access/{user_uid}", "PUT"),
     ("/api/projects/{slug}/access/{user_uid}", "DELETE"),
+    ("/api/projects/{slug}/agent-endpoint", "GET"),
+    ("/api/projects/{slug}/agent-endpoint", "PATCH"),
+    ("/api/projects/{slug}/agent-endpoint/tokens", "POST"),
+    ("/api/projects/{slug}/agent-endpoint/tokens/{uid}", "DELETE"),
     ("/api/budgets/member-default", "PUT"),
     ("/api/budgets/member-default", "DELETE"),
     ("/api/budgets/members/{uid}", "PUT"),

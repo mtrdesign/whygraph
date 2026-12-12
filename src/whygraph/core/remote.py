@@ -10,7 +10,7 @@ The protocol is what keeps :mod:`whygraph.core` free of
 :mod:`whygraph.portal`: the only implementation,
 :class:`whygraph.portal.linked.LinkedProject`, lives on the portal side
 with the HTTP client, the connection token and the link row, while
-:mod:`whygraph.mcp` sees nothing but these fourteen calls, two exception
+:mod:`whygraph.mcp` sees nothing but these fifteen calls, two exception
 types and the two display fields.
 
 Every method returns JSON-ready data (plain ``dict`` / ``list``), already
@@ -175,6 +175,31 @@ class RemoteProject(Protocol):
 
     def history(self, path: str, limit: int, include_renames: bool) -> list[dict]:
         """The area-history evidence items for ``path``."""
+        ...
+
+    def search(self, query: str, path: str | None, limit: int) -> dict:
+        """A history search on the platform (plan 76).
+
+        Parameters
+        ----------
+        query : str
+            The checked query.
+        path : str or None
+            A pushed path to search inside, or ``None``.
+        limit : int
+            The most rows.
+
+        Returns
+        -------
+        dict
+            The platform's reply without its ``project`` block.
+
+        Raises
+        ------
+        RemoteError
+            ``reason`` ``search_unsupported`` (no request made) for a
+            platform without the search route, or the platform's error.
+        """
         ...
 
     def commit(self, sha: str) -> dict:

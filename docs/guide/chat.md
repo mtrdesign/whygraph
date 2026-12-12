@@ -301,6 +301,10 @@ the assistant can read one with `get_commit`.
 If the keyword index of a project cannot be read, the search still answers, with the substring search
 and newest first; the next scan that you start repairs the index.
 
+Coding agents use the same search through the MCP tool
+[`whygraph_search_history`](../reference/mcp.md#whygraph_search_history), with a smaller result: eight
+rows by default, cut descriptions, and the start of each commit message.
+
 ### Search modes { #search-modes }
 
 A project searches its history in one of two modes. An admin chooses the mode in **Settings > Search**.
@@ -417,6 +421,7 @@ A search in semantic mode never fails because of the provider. The keyword resul
 | `budget` | A [budget](../portal/usage.md#budgets-and-the-hard-stop) with a hard stop is used up |
 | `timeout` | The provider did not answer in 3 seconds, or could not be reached. A search is not retried |
 | `provider_error` | Any other failure of the provider |
+| `not_permitted` | The caller may not spend: a viewer through a connected machine, or a suspended organization. No provider call is made, and no index update starts |
 
 In keyword mode the block can hold `"fallback": "index_error"`: the keyword index could not be read,
 and the substring search answered (see [above](#searching-the-history)). In semantic mode the same

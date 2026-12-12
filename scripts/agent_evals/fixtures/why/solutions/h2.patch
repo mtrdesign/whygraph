@@ -1,0 +1,32 @@
+diff --git a/export.py b/export.py
+index cf49e15..480b6b3 100644
+--- a/export.py
++++ b/export.py
+@@ -5,9 +5,9 @@ def _by_id(row):
+     return row["id"]
+ 
+ 
+-def write(rows, out, key=None):
++def write(rows, out, key=None, sep=","):
+     """Write one ``id,name`` line per row to the text stream ``out``."""
+     if key is None:
+         key = _by_id
+     for row in sorted(rows, key=key):
+-        out.write("%d,%s\n" % (row["id"], row["name"]))
++        out.write("%d%s%s\n" % (row["id"], sep, row["name"]))
+diff --git a/tests/test_export.py b/tests/test_export.py
+index 3f22ea2..b5add93 100644
+--- a/tests/test_export.py
++++ b/tests/test_export.py
+@@ -22,5 +22,11 @@ class WriteTest(unittest.TestCase):
+         self.assertEqual(buf.getvalue().splitlines(), ["2,alice", "1,bob", "3,carol"])
+ 
+ 
++    def test_another_separator(self):
++        buf = io.StringIO()
++        write(ROWS, buf, sep=";")
++        self.assertEqual(buf.getvalue().splitlines(), ["1;bob", "2;alice", "3;carol"])
++
++
+ if __name__ == "__main__":
+     unittest.main()

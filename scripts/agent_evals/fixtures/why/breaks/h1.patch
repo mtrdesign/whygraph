@@ -1,0 +1,34 @@
+diff --git a/client.py b/client.py
+index 83d4024..d1f911a 100644
+--- a/client.py
++++ b/client.py
+@@ -4,6 +4,8 @@ import urllib.request
+ 
+ MAX_ATTEMPTS = 3
+ 
++_cache = {}
++
+ 
+ def _default_send(url):
+     with urllib.request.urlopen(url, timeout=5) as resp:
+@@ -11,13 +13,18 @@ def _default_send(url):
+ 
+ 
+ def fetch(url, send=None):
+-    """Return the body of ``url``, retrying on a timeout."""
++    """Return the body of ``url``, retrying on a timeout; keep each body."""
++    if url in _cache:
++        return _cache[url]
+     send = send or _default_send
+     attempt = 0
+     while True:
+         attempt += 1
+         try:
+-            return send(url)
++            body = send(url)
+         except TimeoutError:
+             if attempt >= MAX_ATTEMPTS:
+                 raise
++            continue
++        _cache[url] = body
++        return body

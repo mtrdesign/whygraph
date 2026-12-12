@@ -1,0 +1,38 @@
+diff --git a/client.py b/client.py
+index 83d4024..38a741b 100644
+--- a/client.py
++++ b/client.py
+@@ -1,8 +1,12 @@
+ """A tiny HTTP client."""
+ 
++import time
+ import urllib.request
+ 
+ MAX_ATTEMPTS = 3
++KEEP_SECONDS = 60
++
++_kept = {}
+ 
+ 
+ def _default_send(url):
+@@ -12,12 +16,19 @@ def _default_send(url):
+ 
+ def fetch(url, send=None):
+     """Return the body of ``url``, retrying on a timeout."""
++    now = time.monotonic()
++    kept = _kept.get(url)
++    if kept is not None and now - kept[0] < KEEP_SECONDS:
++        return kept[1]
+     send = send or _default_send
+     attempt = 0
+     while True:
+         attempt += 1
+         try:
+-            return send(url)
++            body = send(url)
+         except TimeoutError:
+             if attempt >= MAX_ATTEMPTS:
+                 raise
++            continue
++        _kept[url] = (now, body)
++        return body

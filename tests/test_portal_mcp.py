@@ -41,6 +41,7 @@ from whygraph.db.models import Commit
 from whygraph.mcp import (
     area_history,
     evidence,
+    history_search,
     notes,
     plans,
     prompts,
@@ -179,6 +180,7 @@ def test_list_tools_schemas_are_unchanged_by_the_adapter() -> None:
         evidence,
         rationale,
         area_history,
+        history_search,
         notes,
         plans,
         resources,
@@ -502,6 +504,7 @@ def test_tools_declare_an_output_schema() -> None:
         "whygraph_rationale_brief": {"target"},
         "whygraph_evidence_for": {"target", "evidence", "describing"},
         "whygraph_area_history": {"path", "include_renames", "evidence", "describing"},
+        "whygraph_search_history": {"query", "count", "commits"},
         "whygraph_propose_note": {"note_id", "status", "duplicate", "review"},
     }.items():
         schema = tools[name].outputSchema
@@ -578,6 +581,7 @@ def test_tools_carry_titles_annotations_and_server_instructions() -> None:
         "whygraph_rationale_brief": ("Rationale card", True, True),
         "whygraph_evidence_for": ("Evidence for a target", True, False),
         "whygraph_area_history": ("Area history", True, False),
+        "whygraph_search_history": ("Search history", True, True),
         "whygraph_propose_note": ("Propose a note", False, False),
     }
     for name, (title, read_only, open_world) in expected.items():

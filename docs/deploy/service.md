@@ -40,7 +40,7 @@ own, so there is no session to keep open or expire.
 The consuming app gets the full read surface over MCP:
 
 - **Evidence** - `whygraph_evidence_for` and `whygraph_area_history` for the commits, PRs, and issues
-  behind a path or symbol.
+  behind a path or symbol, and `whygraph_search_history` for the commits that answer a topic.
 - **Rationale** - `whygraph_rationale_brief` for a structured why-this-exists card.
 - **Resources** - `whygraph://commit/{sha}`, `whygraph://pr/{number}`, `whygraph://issue/{number}`,
   and `whygraph://repo/overview`.

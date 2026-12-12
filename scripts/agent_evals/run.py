@@ -93,7 +93,12 @@ from whygraph.agents import apply_claude_hooks
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ASSETS = ROOT / "src" / "whygraph" / "assets" / "claude-code"
-PORTAL_URL = "http://127.0.0.1:8777/"
+# ``WHYGRAPH_EVAL_PORT`` / ``WHYGRAPH_EVAL_STATE`` (plan 76) point a run at an
+# isolated dev portal and its scratch repos; unset, they are the shared dev
+# portal's 8777 and ``whygraph-dev``.
+EVAL_PORT = os.environ.get("WHYGRAPH_EVAL_PORT", "8777")
+EVAL_STATE = os.environ.get("WHYGRAPH_EVAL_STATE", "whygraph-dev")
+PORTAL_URL = f"http://127.0.0.1:{EVAL_PORT}/"
 ALLOWED_TOOLS = (
     "Agent,Bash,Read,Edit,Write,Glob,Grep,ToolSearch,ReadMcpResourceTool,WebSearch,"
     "mcp__whygraph__*,mcp__codegraph__*"
@@ -131,7 +136,7 @@ RESUMED_BUDGET_IS_TOTAL = False
 def default_repo() -> Path:
     """Return the default ``--repo``, the dev portal's ``ui-bench`` scratch repo."""
     state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(state) / "whygraph-dev" / "repos" / "ui-bench"
+    return Path(state) / EVAL_STATE / "repos" / "ui-bench"
 
 
 def _git(args: list[str], cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
@@ -222,6 +227,7 @@ def invoke(
     tools: tuple[str, ...] = (),
     max_turns: int | None = None,
     resume: str | None = None,
+    deny: tuple[str, ...] = (),
 ) -> RunResult:
     """Run one ``claude -p`` and read back its result and transcripts.
 
@@ -251,6 +257,8 @@ def invoke(
         A session id to continue with ``--resume``, or ``None`` for a new
         session. The JSON result of a resumed run reports the session's whole
         cost; :func:`run_attempt` keeps only this run's share.
+    deny : tuple of str
+        Tools passed to ``--disallowedTools``, from ``--deny-tools`` (plan 76).
 
     Returns
     -------
@@ -285,6 +293,7 @@ def invoke(
         ",".join((ALLOWED_TOOLS, *tools)),
         *(["--max-turns", str(max_turns)] if max_turns else []),
         *(["--resume", resume] if resume else []),
+        *(["--disallowedTools", ",".join(deny)] if deny else []),
     ]
     started_at = dt.datetime.now(dt.UTC).isoformat()
     started = time.monotonic()
@@ -673,6 +682,7 @@ def run_attempt(
                     case.tools,
                     case.turns_for(index),
                     resume,
+                    args.deny_tools,
                 )
                 if resume and run.cost_known:
                     reported = run.cost
@@ -694,6 +704,7 @@ def run_attempt(
                         "ts": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
                         "case": case.id,
                         "arm": args.arm,
+                        "deny_tools": list(args.deny_tools),
                         "stage": args.stage,
                         "repeat": args.current_repeat,
                         "attempt": attempt_no,
@@ -761,6 +772,7 @@ def _results_append(
     arm: str,
     model: str,
     stage: int,
+    deny_tools: tuple[str, ...] = (),
 ) -> None:
     """Append one JSON line per attempt and case: the check results, for summaries.
 
@@ -778,6 +790,7 @@ def _results_append(
                     "ts": ts,
                     "case": current.id,
                     "arm": arm,
+                    "deny_tools": list(deny_tools),
                     "model": model,
                     "stage": stage,
                     "repeat": repeat,
@@ -917,6 +930,8 @@ def dry_run(cases: list[Case], args: argparse.Namespace) -> int:
         print(f"FIXTURE PROBLEM: {problem}")
     total = 0.0
     print(f"arm: {args.arm}")
+    if args.deny_tools:
+        print(f"denied tools: {', '.join(args.deny_tools)}")
     for case in cases:
         reason = (
             arm_skip_reason(case, args.arm)
@@ -1027,10 +1042,17 @@ def main(argv: list[str] | None = None) -> int:
         help="The main session's model (default opus). Subagents keep their own.",
     )
     parser.add_argument(
+        "--deny-tools",
+        default="",
+        help="Comma-separated tools passed to claude as --disallowedTools for every "
+        "run (plan 76's OFF arm); written into the ledger and results lines.",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="Call no model; report what would run."
     )
     args = parser.parse_args(argv)
     args.assets = args.assets.resolve()
+    args.deny_tools = tuple(t.strip() for t in args.deny_tools.split(",") if t.strip())
     args.repo = args.repo.expanduser().resolve()
     cases = select_cases(args.cases)
     if args.dry_run:
@@ -1088,6 +1110,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.arm,
                     args.model,
                     args.stage,
+                    args.deny_tools,
                 )
                 for current in involved:
                     fails = [a.failed(current.id) for a in attempts]
@@ -1127,7 +1150,10 @@ def main(argv: list[str] | None = None) -> int:
         f"ledger total: ${ledger_total(args.ledger):.2f} of ${args.max_total_usd:.2f}"
     )
     (out / "report.json").write_text(
-        json.dumps({"arm": args.arm, "summary": summary}, indent=2),
+        json.dumps(
+            {"arm": args.arm, "deny_tools": list(args.deny_tools), "summary": summary},
+            indent=2,
+        ),
         encoding="utf-8",
     )
     print(f"report: {out / 'report.json'}")

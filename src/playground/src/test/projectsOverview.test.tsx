@@ -332,6 +332,8 @@ describe("Overview chart data", () => {
     expect(agentKindLabel("v1:notes_for")).toBe("Note lookups");
     expect(agentKindLabel("v1:notes_project")).toBe("Project notes");
     expect(agentKindLabel("v1:note")).toBe("Note reads");
+    expect(agentKindLabel("whygraph_search_history")).toBe("History search");
+    expect(agentKindLabel("v1:search")).toBe("History search");
   });
 });
 

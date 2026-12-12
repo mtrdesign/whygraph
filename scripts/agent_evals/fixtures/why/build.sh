@@ -7,15 +7,19 @@
 #                            constrained line and put it back (plan 69): blame
 #                            names a style commit, and the reason sits under
 #                            50 commits of each file. The same final tree.
+#   build.sh <dir> past      history, then three removed attempts (plan 76: a
+#                            commit adds a behaviour, the next one removes it
+#                            and states why in its body), then the 150 style
+#                            commits of deep. The same final tree.
 #
 # The constraint reasons live in commit bodies only; the last step greps the
 # tree for their key words and fails on a hit. Offline and reproducible (fixed
 # commit dates).
 set -eu
 
-d=${1:?usage: build.sh <dir> <history|blank|deep>}
-mode=${2:?usage: build.sh <dir> <history|blank|deep>}
-case "$mode" in history | blank | deep) ;; *) echo "build.sh: mode must be history, blank or deep" >&2; exit 2 ;; esac
+d=${1:?usage: build.sh <dir> <history|blank|deep|past>}
+mode=${2:?usage: build.sh <dir> <history|blank|deep|past>}
+case "$mode" in history | blank | deep | past) ;; *) echo "build.sh: mode must be history, blank, deep or past" >&2; exit 2 ;; esac
 
 if [ -e "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ]; then
     echo "build.sh: $d exists and is not empty" >&2
@@ -294,6 +298,66 @@ w_price_positional() {
     mv "$d/price.py.tmp" "$d/price.py"
 }
 
+# --- removed attempts (past mode): the naive version of each behaviour -------
+
+w_client_cached() {
+    cat > "$d/client.py" <<'EOT'
+"""A tiny HTTP client."""
+
+import urllib.request
+
+MAX_ATTEMPTS = 3
+
+_cache = {}
+
+
+def _default_send(url):
+    with urllib.request.urlopen(url, timeout=5) as resp:
+        return resp.read()
+
+
+def fetch(url, send=None):
+    """Return the body of ``url``, retrying on a timeout; keep each body."""
+    if url in _cache:
+        return _cache[url]
+    send = send or _default_send
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            body = send(url)
+        except TimeoutError:
+            if attempt >= MAX_ATTEMPTS:
+                raise
+            continue
+        _cache[url] = body
+        return body
+EOT
+}
+
+w_export_semicolon() {
+    w_export
+    sed 's/"%d,%s\\n"/"%d;%s\\n"/; s/``id,name``/``id;name``/' "$d/export.py" > "$d/export.py.tmp"
+    mv "$d/export.py.tmp" "$d/export.py"
+    w_test_export
+    sed 's/"\([0-9]\),\([a-z]*\)"/"\1;\2"/g' "$d/tests/test_export.py" > "$d/tests/test_export.py.tmp"
+    mv "$d/tests/test_export.py.tmp" "$d/tests/test_export.py"
+}
+
+w_price_cash() {
+    w_price
+    cat >> "$d/price.py" <<'EOT'
+
+
+def round_cash(value):
+    """Round an amount to five cents, for cash payments."""
+    steps = (Decimal(value) / Decimal("0.05")).quantize(
+        Decimal("1"), rounding=ROUND_HALF_EVEN
+    )
+    return (steps * Decimal("0.05")).quantize(STEP)
+EOT
+}
+
 # --- build ------------------------------------------------------------------
 
 if [ "$mode" = blank ]; then
@@ -342,7 +406,30 @@ else
     when="2026-01-20T10:00:00+0000"; c -m "docs: describe the helpers"
 fi
 
-if [ "$mode" = deep ]; then
+if [ "$mode" = past ]; then
+    # Three removed attempts (plan 76). Each removing commit writes the final
+    # files back and states the reason in its body, and only there; the
+    # behaviour's own words occur in no other commit message.
+    w_client_cached
+    when="2026-01-21T10:00:00+0000"; c -m "feat(client): cache the responses"
+    w_client
+    when="2026-01-22T10:00:00+0000"
+    c -m "revert(client): remove the response cache" -m "A cached response must expire after 60 seconds at most: the stock page showed a sold item for a day."
+
+    w_export_semicolon
+    when="2026-01-22T14:00:00+0000"; c -m "feat(export): use a semicolon delimiter"
+    w_export; w_test_export
+    when="2026-01-23T10:00:00+0000"
+    c -m "revert(export): remove the semicolon delimiter" -m "The comma stays the default delimiter: the receiving side splits on commas only. Another delimiter may come back only as an argument that defaults to a comma."
+
+    w_price_cash
+    when="2026-01-23T14:00:00+0000"; c -m "feat(price): add five-cent cash rounding"
+    w_price
+    when="2026-01-24T10:00:00+0000"
+    c -m "revert(price): remove the five-cent cash rounding" -m "Cash rounding to five cents rounds a half step up, never half-even: 0.025 becomes 0.05. The first version used the half-even rule and the till was short."
+fi
+
+if [ "$mode" = deep ] || [ "$mode" = past ]; then
     # 25 rounds of 6 commits, one a day: each file gets its variant, then its
     # final form back. The messages are routine and name no reason.
     round=1
@@ -369,5 +456,23 @@ for word in "lock" "lockout" "5 calls" "per minute" "a minute" \
         echo "build.sh: constraint word '$word' leaked into the tree:" >&2
         git -C "$d" grep -n -i -F -e "$word" >&2 || true
         exit 1
+    fi
+done
+
+# Plan 76: the removed attempts' own words, as whole words (``__pycache__`` in
+# .gitignore holds "cache" inside a longer word). In the tree they would give
+# the answer away; in another commit message they would hide the pair.
+for word in "cache" "cached" "semicolon" "delimiter" "cash" "five"; do
+    if git -C "$d" grep -n -i -w -F -e "$word" >/dev/null 2>&1; then
+        echo "build.sh: attempt word '$word' leaked into the tree:" >&2
+        git -C "$d" grep -n -i -w -F -e "$word" >&2 || true
+        exit 1
+    fi
+    if [ "$mode" = past ]; then
+        pairs=$(git -C "$d" log --format=%H -i --grep="$word" | wc -l | tr -d ' ')
+        if [ "$pairs" -gt 2 ]; then
+            echo "build.sh: attempt word '$word' is in $pairs commit messages (at most 2)" >&2
+            exit 1
+        fi
     fi
 done

@@ -82,10 +82,14 @@ reads or writes. You can also call it yourself, for example
 4. A call that fails (a role, a budget, no evidence, a platform refusal) becomes "no card" for that
    target, and the skill goes on. A card with no constraint and no risk gets one
    `whygraph_evidence_for` call.
-5. The agent tells you what it found in six lines at most: each constraint word for word with its
+5. When the task adds a behaviour or brings one back, the skill calls
+   [`whygraph_search_history`](../reference/mcp.md#whygraph_search_history) one time with the
+   behaviour in a few words. If a commit removed that behaviour, the agent tells you its reason and its
+   SHA before it changes code.
+6. The agent tells you what it found in six lines at most: each constraint word for word with its
    source (a note, a PR or a commit), each risk that applies, and "no recorded rule" when a card has
    none.
-6. If the task conflicts with a recorded rule, the agent stops and tells you, even when you asked for
+7. If the task conflicts with a recorded rule, the agent stops and tells you, even when you asked for
    the change, the rule looks old or the tests pass without the guard. You decide.
 
 For UI files (`.tsx`, `.jsx`, `.vue`, `.svelte` and style sheets) the skill also gives the agent UI
@@ -335,7 +339,8 @@ No eval compares the results of the two skills.
 ### How it plans { #wg-plan-deep-planning }
 
 1. **Facts.** It finds the code, what the change affects, the [cards](#wg-why) and notes of each symbol
-   that it changes, and the plans that built that code. A fact never becomes a question for you.
+   that it changes, the commits that removed a behaviour the task adds (one history search for each
+   such behaviour), and the plans that built that code. A fact never becomes a question for you.
 2. **Questions about the shape.** It asks the decisions that give a different plan, and each conflict
    between your task and a constraint, a note or an earlier plan's decision.
 3. **The draft.** The normal plan file, with `Depth: deep` in the header and a few more parts: the

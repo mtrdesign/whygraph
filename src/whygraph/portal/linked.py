@@ -70,6 +70,8 @@ from whygraph.api_v1 import (
     PlansForIn,
     PlansTargetIn,
     RationaleIn,
+    SEARCH_CAPABILITY,
+    SearchIn,
     StatusOut,
     TargetIn,
 )
@@ -109,7 +111,11 @@ NOT_FOUND_CODE = "not_found"
 
 META_REFRESH_SECONDS = 5 * 60
 """Shortest time between two ``meta`` reads made only because the cached
-capabilities lack ``note_instructions`` (plan 74 section 5.5)."""
+capabilities lack ``note_instructions`` (plan 74 section 5.5) or ``search``
+(plan 76)."""
+
+SEARCH_UNSUPPORTED_TEXT = "this platform does not serve history search yet"
+"""The ``search_unsupported`` text of a search on an older platform."""
 
 INSTRUCTIONS_UNSUPPORTED_TEXT = (
     "the platform this project is linked to cannot take team instructions yet "
@@ -590,6 +596,44 @@ class LinkedProject:
         if not isinstance(items, list):
             return []
         return [item for item in items if isinstance(item, dict)]
+
+    def _search_capable(self) -> bool:
+        """Whether ``meta`` lists ``search``, read again when it may be old.
+
+        As :meth:`_instructions_capable`: a cached set without the
+        capability is read again at most once in
+        :data:`META_REFRESH_SECONDS`.
+        """
+        found = self._capability_set()
+        if SEARCH_CAPABILITY in found:
+            return True
+        if time.monotonic() - self._capabilities_at < META_REFRESH_SECONDS:
+            return False
+        self._capabilities = None
+        return SEARCH_CAPABILITY in self._capability_set()
+
+    def search(self, query: str, path: str | None, limit: int) -> dict:
+        """``POST /search``: the platform's history search (plan 76).
+
+        Raises
+        ------
+        RemoteError
+            ``reason`` ``search_unsupported`` (``status`` ``ok``, no request
+            beyond ``meta``) for a platform without the route; otherwise the
+            platform's code with the link's status.
+        """
+        if not self._search_capable():
+            raise RemoteError(
+                SEARCH_UNSUPPORTED_TEXT, status="ok", reason="search_unsupported"
+            )
+        body = self._body(lambda: SearchIn(query=query, path=path, limit=limit))
+        return self._without_project(
+            self._guard(
+                lambda: self._client.search(
+                    self.slug, body.query, body.path, body.limit
+                )
+            )
+        )
 
     def commit(self, sha: str) -> dict:
         """``GET /commits/{sha}``."""

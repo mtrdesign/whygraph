@@ -10,7 +10,8 @@
       "plans",
       "rationale_depth",
       "notes",
-      "note_instructions"
+      "note_instructions",
+      "search"
     ],
     "min_client": "2.0.0"
   },

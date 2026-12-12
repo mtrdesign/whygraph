@@ -45,6 +45,7 @@ from whygraph.core.usage import UsageScope, count_agent_call, use_usage_sink
 from whygraph.mcp import (
     area_history,
     evidence,
+    history_search,
     notes,
     plans,
     prompts,
@@ -70,6 +71,7 @@ MCP_KINDS = sorted(
         "whygraph_evidence_for",
         "whygraph_rationale_brief",
         "whygraph_area_history",
+        "whygraph_search_history",
         "whygraph_propose_note",
         # resources
         "whygraph_commit",
@@ -176,7 +178,7 @@ def test_count_agent_call_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     assert logged == ["could not count an agent call of kind whygraph_issue"]
 
 
-def test_the_mcp_kinds_are_the_fourteen_registered_names(
+def test_the_mcp_kinds_are_the_fifteen_registered_names(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[tuple[str, str]] = []
@@ -191,6 +193,7 @@ def test_the_mcp_kinds_are_the_fourteen_registered_names(
         evidence,
         rationale,
         area_history,
+        history_search,
         notes,
         plans,
         resources,
@@ -806,6 +809,7 @@ def test_explorer_and_chat_calls_are_not_counted(local: SimpleNamespace) -> None
 def test_api_v1_data_calls_count_with_the_connection(v1: V1World) -> None:
     assert call(v1, "GET", "/overview").status_code == 200
     assert call(v1, "GET", "/history", params={"path": "sample.py"}).status_code == 200
+    assert call(v1, "POST", "/search", json={"query": "sample"}).status_code == 200
     assert call(v1, "GET", "/prs/1").status_code == 404  # a data 404 still counts
     response = call(
         v1, "POST", "/evidence", json={"target": target_body(), "hunks": []}
@@ -814,6 +818,7 @@ def test_api_v1_data_calls_count_with_the_connection(v1: V1World) -> None:
     assert _counts(v1.state) == {
         ("agent", "v1:overview"): 1,
         ("agent", "v1:history"): 1,
+        ("agent", "v1:search"): 1,
         ("agent", "v1:pr"): 1,
         ("agent", "v1:evidence"): 1,
     }

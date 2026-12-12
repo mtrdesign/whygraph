@@ -709,6 +709,7 @@ class PortalState:
         self.connect_intent_user = Throttle(120, 60 * 60)
         self.v1_token = Throttle(600, 60)
         self.v1_heavy = Throttle(60, 60)
+        self.v1_search = Throttle(60, 60)
         self.v1_in_flight = InFlight(2)
         self.endpoint_token = Throttle(120, 60)
         self.endpoint_in_flight = InFlight(4)

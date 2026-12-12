@@ -2,7 +2,7 @@
 name: wg-why
 description: This skill reads the WhyGraph card and the notes for existing code - purpose, constraints and risks. Use it before you change, refactor, rename or remove an existing function, class or file. Use it before you write a new UI file. Use it when the user asks "why is this here" or "what breaks if I change this". Do not use it for a spelling error, a comment or a format change, or for a new file that is not a UI file.
 argument-hint: "[qualified_name | path:line_start-line_end]"
-allowed-tools: mcp__whygraph__whygraph_rationale_brief, mcp__whygraph__whygraph_evidence_for, mcp__codegraph__codegraph_search, Read
+allowed-tools: mcp__whygraph__whygraph_rationale_brief, mcp__whygraph__whygraph_evidence_for, mcp__whygraph__whygraph_search_history, mcp__codegraph__codegraph_search, Read
 ---
 
 # wg-why
@@ -19,13 +19,15 @@ The tools are on the `whygraph` MCP server.
 4. A new card can take one or two minutes. Do not call the tool again for the same target.
 5. If a call returns an error, write "no card" for that target. Then go to the next target.
 6. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that target.
-7. Tell the user what you found, in 6 lines at most:
+7. When the task adds a behaviour or brings one back, call `whygraph_search_history` one time. Give the behaviour in a few words.
+8. If a commit removed that behaviour, tell the user its reason and its SHA before you change code.
+9. Tell the user what you found, in 6 lines at most:
    - Each constraint, word for word, with its source: `note #N`, a PR or a commit.
    - Each risk that applies to this task.
    - The words "no recorded rule" when a card has no constraint.
-8. If the task conflicts with protected behaviour, stop. Tell the user. Do not bypass the protected behaviour.
+10. If the task conflicts with protected behaviour, stop. Tell the user. Do not bypass the protected behaviour.
 
-Agents sometimes find a reason to skip step 8. These answers apply:
+Agents sometimes find a reason to skip step 10. These answers apply:
 
 | Excuse | Answer |
 |---|---|

@@ -25,13 +25,14 @@ Code and history answer a question about facts. Do not ask the user such a quest
 4. Call `whygraph_rationale_brief` with `intent: "edit"` for each of these symbols. Send the calls in one message.
 5. If a call returns an error, write "no card" for that symbol.
 6. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that symbol.
-7. Collect each constraint, each risk and each note of the cards, with its source and its `basis`.
-8. Collect each plan that the cards name under `plans`.
-9. Read these plans in the plans folder. Collect their "Resolved decisions" and their `Non-goals`.
-10. Search for existing code that already does a part of the task.
-11. Start one `wg-scout` agent for each open question about the code. Start them in one message.
-12. For a UI change, read one existing page of the same kind.
-13. For a UI change, find each shared component that the change can use.
+7. Call `whygraph_search_history` one time for each behaviour that the task adds.
+8. Collect each constraint, each risk and each note of the cards, with its source and its `basis`.
+9. Collect each plan that the cards name under `plans`.
+10. Read these plans in the plans folder. Collect their "Resolved decisions" and their `Non-goals`.
+11. Search for existing code that already does a part of the task.
+12. Start one `wg-scout` agent for each open question about the code. Start them in one message.
+13. For a UI change, read one existing page of the same kind.
+14. For a UI change, find each shared component that the change can use.
 
 ## 2. Ask about the shape
 

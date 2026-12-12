@@ -34,6 +34,14 @@ def _usage(**counts: int | None) -> SimpleNamespace:
     return SimpleNamespace(**{**base, **counts})
 
 
+# Embedding models take input tokens only, so their output price is 0.
+EMBEDDING_MODELS = {
+    ("openai", "text-embedding-3-small"),
+    ("openai", "text-embedding-3-large"),
+    ("openrouter", "openai/text-embedding-3-small"),
+}
+
+
 def test_bundled_table_shape() -> None:
     table = bundled_prices()
     assert table.currency == "USD"
@@ -42,7 +50,10 @@ def test_bundled_table_shape() -> None:
     assert table.rows
     for (provider, model), price in table.rows.items():
         assert provider and model
-        assert price.input > 0 and price.output > 0, (provider, model)
+        if (provider, model) in EMBEDDING_MODELS:
+            assert price.input > 0 and price.output == 0, (provider, model)
+        else:
+            assert price.input > 0 and price.output > 0, (provider, model)
         for rate in (price.cache_read, price.cache_write):
             assert rate is None or rate >= 0
         assert isinstance(price.input, Decimal)

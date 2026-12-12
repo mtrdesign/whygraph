@@ -2257,7 +2257,7 @@ export const auditApi = {
 // `null` when no row in it reported that kind of token.
 
 export type UsageGroup = "project" | "member" | "task" | "model" | "source" | "machine" | "day";
-export type UsageTask = "analyze" | "rationale" | "chat";
+export type UsageTask = "analyze" | "rationale" | "chat" | "embed";
 export type UsageSource = "scan" | "explorer" | "chat" | "mcp" | "agent";
 export type CostSource = "provider" | "estimated" | "unpriced";
 export type KeyScope = "project" | "org" | "environment" | "none";

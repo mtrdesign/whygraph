@@ -347,6 +347,31 @@ def test_the_filters(local: SimpleNamespace) -> None:
     assert (bad_date.status_code, bad_date.json()["code"]) == (422, "bad_date")
 
 
+def test_embed_rows_group_and_filter_by_task(local: SimpleNamespace) -> None:
+    w = local
+    _seed_september(w)
+    _record(
+        w.state,
+        w.org_id,
+        w.project_id,
+        source="scan",
+        task="embed",
+        provider="openai",
+        model_requested="text-embedding-3-small",
+        input_tokens=2000,
+        cost_usd="0.00004",
+        created_at="2026-09-04T00:00:00+00:00",
+    )
+    _flush(w.state)
+    body = w.client.get("/api/usage", params={**SEPT, "task": "embed"}).json()
+    assert body["totals"]["calls"] == 1
+    assert body["totals"]["input_tokens"] == 2000
+    groups = w.client.get("/api/usage", params={**SEPT, "group": "task"}).json()[
+        "groups"
+    ]
+    assert {g["key"] for g in groups} == {"chat", "analyze", "rationale", "embed"}
+
+
 def test_keyset_paging_by_time_and_by_cost(local: SimpleNamespace) -> None:
     w = local
     costs = [None if i % 7 == 0 else str(i % 5) for i in range(120)]

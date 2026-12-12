@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Iterator, Literal, Protocol
 
 if TYPE_CHECKING:  # typing only: core never imports services at run time here
     from whygraph.services.llm.chat import TurnDone
+    from whygraph.services.llm.embedding import EmbeddingResponse
     from whygraph.services.llm.types import CompletionResponse
 
 _log = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ class UsageRecord:
     Attributes
     ----------
     task : str
-        ``"analyze"``, ``"rationale"`` or ``"chat"``.
+        ``"analyze"``, ``"rationale"``, ``"chat"`` or ``"embed"``.
     provider : str
         The adapter's provider tag (``client.provider``).
     model_requested : str
@@ -257,7 +258,7 @@ def current_usage_sink() -> UsageSink | None:
 
 def record_usage(
     task: str,
-    response: CompletionResponse | TurnDone,
+    response: CompletionResponse | TurnDone | EmbeddingResponse,
     *,
     provider: str,
     model_requested: str,
@@ -272,10 +273,10 @@ def record_usage(
     Parameters
     ----------
     task : str
-        ``"analyze"``, ``"rationale"`` or ``"chat"``.
-    response : CompletionResponse or TurnDone
+        ``"analyze"``, ``"rationale"``, ``"chat"`` or ``"embed"``.
+    response : CompletionResponse, TurnDone or EmbeddingResponse
         What the provider returned (its token fields, served ``model`` and
-        ``cost_usd`` are read).
+        ``cost_usd`` are read; an embedding has input tokens only).
     provider : str
         The adapter's provider tag (``client.provider``).
     model_requested : str

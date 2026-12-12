@@ -124,6 +124,7 @@ const TASKS = [
   { value: "analyze", label: "Descriptions" },
   { value: "rationale", label: "Rationale cards" },
   { value: "chat", label: "Chat" },
+  { value: "embed", label: "Search embeddings" },
 ];
 const SOURCES = [
   { value: "scan", label: "Scans" },

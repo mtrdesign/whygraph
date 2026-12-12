@@ -373,7 +373,7 @@ def test_the_response_feeds_record_usage() -> None:
         response = adapter.embed(["text"], purpose="document")
         record_usage(
             "embed",
-            response,  # type: ignore[arg-type] -- the annotation widens in step 10
+            response,
             provider=adapter.provider,
             model_requested=adapter.model,
         )

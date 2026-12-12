@@ -110,7 +110,7 @@ SCAN_STATUSES: tuple[str, ...] = (
 USAGE_SOURCES: tuple[str, ...] = ("scan", "explorer", "chat", "mcp", "agent")
 """What caused an LLM call (``usage_events.source``); every source but
 ``scan`` is interactive."""
-USAGE_TASKS: tuple[str, ...] = ("analyze", "rationale", "chat")
+USAGE_TASKS: tuple[str, ...] = ("analyze", "rationale", "chat", "embed")
 """The task an LLM call served (``usage_events.task``)."""
 # "environment": historical usage rows only; no longer written
 KEY_SCOPES: tuple[str, ...] = ("project", "org", "environment", "none")

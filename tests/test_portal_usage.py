@@ -244,6 +244,25 @@ def test_price_usage_estimates_from_the_bundled_table() -> None:
     assert priced.cost_usd is not None and priced.cost_usd > 0
 
 
+def test_price_usage_prices_an_embedding_by_its_input_tokens() -> None:
+    rec = _rec(
+        task="embed",
+        provider="openai",
+        model_requested="text-embedding-3-small",
+        input_tokens=1_000_000,
+        output_tokens=None,
+    )
+    priced = price_usage(
+        rec,
+        provider="openai",
+        model_requested="text-embedding-3-small",
+        overrides={},
+        config=Config(),
+    )
+    assert priced.cost_source == "estimated"
+    assert priced.cost_usd == Decimal("0.020000")
+
+
 def test_price_usage_prefers_an_org_override() -> None:
     overrides = {
         ("anthropic", "claude-opus-4-7"): (
@@ -521,6 +540,25 @@ def test_writer_retries_a_failed_batch_row_by_row(world: SimpleNamespace) -> Non
     world.writer.submit(good)
     assert world.writer.flush()
     assert [r.task for r in _ledger()] == ["analyze"]
+
+
+def test_writer_stores_an_embed_row(world: SimpleNamespace) -> None:
+    row = _row(
+        org_id=world.org_id,
+        task="embed",
+        provider="openai",
+        model_requested="text-embedding-3-small",
+        input_tokens=500,
+        output_tokens=None,
+    )
+    world.writer.submit(row)
+    assert world.writer.flush()
+    (stored,) = _ledger()
+    assert (stored.task, stored.input_tokens, stored.output_tokens) == (
+        "embed",
+        500,
+        None,
+    )
 
 
 def test_a_full_queue_drops_rows_but_the_book_still_counts(

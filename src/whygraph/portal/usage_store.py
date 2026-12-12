@@ -177,7 +177,7 @@ class UsageRow:
     source : str
         ``"scan"``, ``"explorer"``, ``"chat"``, ``"mcp"`` or ``"agent"``.
     task : str
-        ``"analyze"``, ``"rationale"`` or ``"chat"``.
+        ``"analyze"``, ``"rationale"``, ``"chat"`` or ``"embed"``.
     provider, model_requested : str
         The provider tag and the model asked for.
     key_scope : str

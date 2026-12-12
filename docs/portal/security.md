@@ -176,19 +176,22 @@ runs on a developer's laptop and a repository on it is untrusted.
   header and reads only the session cookie. A bearer token is not ambient, so a web page cannot use
   one, and the CSRF checks of the session routes need nothing new. Failed token lookups are throttled
   per address; evidence and rationale requests are throttled per token, limited to two at a time
-  per organization, and capped in `git` work and body size per request. Git's own error text never
+  per organization, and capped in `git` work and body size per request. History searches have their
+  own limit, 60 a minute per token. Git's own error text never
   appears in a response.
 - **The token is never exposed.** It lives encrypted in the local portal's database (the same Fernet
   store as other secrets), is decrypted only into the client that calls the platform, and is never in
   an API response, a log line, an error message, a command line or a child process's environment.
   `wgc_` tokens are masked like GitHub's in anything a run writes. A scan child gets no token: the child
   environment is an allowlist the token is not on.
-- **Only pushed structured data leaves your machine, plus note text.** Paths, line ranges, symbol
-  names and SHAs are sent only when they are pushed. The text of a proposed [project
+- **Only pushed structured data leaves your machine, plus note text and search words.** Paths, line
+  ranges, symbol names and SHAs are sent only when they are pushed. The text of a proposed [project
   note](../guide/notes.md) (body, check text and glob, area name) is sent as written and can describe
   unpushed work, including when an agent proposes on its own; text that looks like a token or an AI
   provider key is refused first, and the platform refuses it again, so a client that skips the local
-  check cannot store one. See [what leaves your
+  check cannot store one. The words of an agent's history search (at most 500 characters) are sent
+  the same way, in a request body and never in a URL, with the same refusal on both sides; the
+  platform does not log them. See [what leaves your
   machine](platform-projects.md#what-leaves-your-machine). The client also checks every request body
   against the same models the platform enforces, and caps what it reads back.
 - **A platform address is `https`.** The local portal calls exactly two origins, the platform's base

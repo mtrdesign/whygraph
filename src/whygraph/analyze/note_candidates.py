@@ -35,6 +35,7 @@ from whygraph.core.config import Config
 from whygraph.db.models import Commit, CommitFileChange, ProjectNote, PullRequest
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.notes import (
+    INSTRUCTION_KIND,
     SUGGESTION_KINDS,
     _clean_body,
     _literal_depth,
@@ -1525,8 +1526,13 @@ def existing_notes(session: Session, anchor: str) -> list[str]:
     """Bodies of the confirmed notes on an anchor: 5 at most, 300 characters each.
 
     Proposed and rejected notes are never returned: no model reads a proposal.
+    A team instruction is never returned either: no read that feeds a model
+    returns one (plan 74).
     """
-    stmt = select(ProjectNote).where(col(ProjectNote.status) == "confirmed")
+    stmt = select(ProjectNote).where(
+        col(ProjectNote.status) == "confirmed",
+        col(ProjectNote.kind) != INSTRUCTION_KIND,
+    )
     if anchor == PROJECT:
         stmt = stmt.where(col(ProjectNote.anchor_kind) == "project")
     else:

@@ -106,6 +106,10 @@ INSTRUCTION_MAX_CHARS = 500
 INSTRUCTIONS_TOTAL_CHARS = 4_000
 """Most characters all confirmed instructions of a project may hold together."""
 
+INSTRUCTIONS_MAX_COUNT = 100
+"""Most confirmed instructions of a project; half of ``api_v1.INSTRUCTIONS_MAX_ITEMS``,
+so a platform's set always fits the wire limit."""
+
 ANCHOR_KINDS = ("project", "area", "path", "symbol", "range")
 """What a note can be tied to; exactly one per note."""
 
@@ -2382,6 +2386,19 @@ def _check_instructions_room(
     session: Session, length: int, supersedes: int | None
 ) -> None:
     """Refuse a confirm that takes the instructions past their total (inside the lock)."""
+    conditions = [
+        col(ProjectNote.kind) == INSTRUCTION_KIND,
+        col(ProjectNote.status) == "confirmed",
+    ]
+    if supersedes is not None:
+        conditions.append(col(ProjectNote.id) != supersedes)
+    count = session.exec(select(func.count()).where(*conditions)).one()
+    if int(count or 0) + 1 > INSTRUCTIONS_MAX_COUNT:
+        raise WhyGraphError(
+            f"a project holds at most {INSTRUCTIONS_MAX_COUNT} team instructions. "
+            "Retire one first",
+            code="note_instructions_full",
+        )
     used = instructions_used(session, exclude_id=supersedes)
     if used + length > INSTRUCTIONS_TOTAL_CHARS:
         raise WhyGraphError(

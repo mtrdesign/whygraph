@@ -2934,6 +2934,29 @@ def test_retire_reads_the_kind_under_the_lock(
     )
 
 
+def test_the_number_of_instructions_is_checked_on_confirm(
+    project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The wire carries at most api_v1.INSTRUCTIONS_MAX_ITEMS; the rule stays below.
+    from whygraph.api_v1 import INSTRUCTIONS_MAX_ITEMS
+
+    assert notes.INSTRUCTIONS_MAX_COUNT < INSTRUCTIONS_MAX_ITEMS
+    monkeypatch.setattr(notes, "INSTRUCTIONS_MAX_COUNT", 2)
+    first = _live_instruction("Rule one.")
+    _live_instruction("Rule two.")
+    extra = _instruction("Rule three.")["id"]
+    assert (
+        _code(lambda: _confirm(extra, actor="admin", admin=True))
+        == "note_instructions_full"
+    )
+    assert _row(extra).status == "proposed"
+    # A revision replaces its note, so it does not add one.
+    revision = _propose(
+        "Rule one, again.", PROJECT, kind="instruction", supersedes_id=first
+    )["id"]
+    assert _confirm(revision, actor="admin", admin=True)["status"] == "confirmed"
+
+
 def test_the_total_size_is_checked_on_confirm(project: SimpleNamespace) -> None:
     for n in range(8):
         _live_instruction(f"{n}" + "a" * 499)  # 8 x 500 = 4,000

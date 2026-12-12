@@ -35,7 +35,8 @@ import os
 import subprocess
 import threading
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -532,7 +533,15 @@ def _apply(root: Path, items: tuple[notes.InstructionView, ...]) -> SyncResult:
 
 
 def file_state(root: Path, found: Instructions) -> tuple[str, str | None]:
-    """The file's state against a read, for the portal; writes nothing, never raises.
+    """The file's state against a read, for the portal; writes nothing, never raises."""
+    try:
+        return _file_state(root, found)
+    except Exception as exc:  # noqa: BLE001 - the Overview card must not fail
+        return "blocked", f"the file could not be checked ({type(exc).__name__})"
+
+
+def _file_state(root: Path, found: Instructions) -> tuple[str, str | None]:
+    """The file's state against a read; writes nothing, but may raise (see :func:`file_state`).
 
     Returns
     -------
@@ -764,7 +773,18 @@ def _id_list(count: int, ids: list[int], word: str) -> str:
     return f"{count} {word} ({shown})"
 
 
-def take_notice(project_id: int, result: SyncResult) -> str | None:
+@contextmanager
+def _held(lock: threading.Lock) -> Iterator[None]:
+    """Release ``lock``, which the caller acquired, on the way out."""
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def take_notice(
+    project_id: int, result: SyncResult, *, timeout: float | None = None
+) -> str | None:
     """The one-paragraph notice of a change since the last announcement; never raises.
 
     Compared and saved under the project's lock, so of two sessions that
@@ -778,6 +798,9 @@ def take_notice(project_id: int, result: SyncResult) -> str | None:
         ``projects.id``.
     result : SyncResult
         The session start's sync.
+    timeout : float, optional
+        Most seconds to wait for the project's lock; without it, nothing is
+        announced (the next session gets the notice).
 
     Returns
     -------
@@ -787,7 +810,10 @@ def take_notice(project_id: int, result: SyncResult) -> str | None:
     """
     try:
         path = notice_path(project_id)
-        with project_lock(project_id):
+        lock = project_lock(project_id)
+        if not lock.acquire(timeout=-1 if timeout is None else max(0.0, timeout)):
+            return None
+        with _held(lock):
             before = _announced(path)
             if result.state == "gone":
                 if not before:

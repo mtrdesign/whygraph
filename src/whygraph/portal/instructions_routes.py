@@ -64,7 +64,14 @@ def get_instructions(
     out["used_chars"] = sum(len(item["body"]) for item in found.items)
     if production:
         return out
-    why = instructions.off_reason(project.id)
+    try:
+        why = instructions.off_reason(project.id)
+    except Exception as exc:  # noqa: BLE001 - the card shows the state, not a 500
+        out["file"] = {
+            "state": "stale",
+            "reason": f"the project could not be read ({type(exc).__name__})",
+        }
+        return out
     if why is not None:
         out["file"] = {"state": "off", "reason": why}
     else:

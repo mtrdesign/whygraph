@@ -464,6 +464,16 @@ def test_removing_claude_or_the_project_deletes_the_file(
     assert not ins.notice_path(p.id).exists()
 
 
+def test_take_notice_never_waits_past_its_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ins, "data_dir", lambda: tmp_path)
+    written = ins.SyncResult("written", items=(_item(1, "Rule 1."),))
+    with ins.project_lock(8):  # another sync holds the project's lock
+        assert ins.take_notice(8, written, timeout=0.05) is None
+    assert ins.take_notice(8, written, timeout=0.05) is not None  # the next session
+
+
 def test_take_notice_names_ids_and_caps_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -701,6 +711,23 @@ def test_the_route_lists_the_set_and_the_file_state(
     _git(p.root, "add", "-f", RULES)
     file = _read(p)["file"]
     assert file["state"] == "blocked" and "tracks" in file["reason"]
+
+
+def test_the_route_shows_a_state_when_the_checks_fail(
+    portal_project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = portal_project
+    _team_rule(p, "Write your reports in STE.")
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(ins, "_file_state", boom)
+    file = _read(p)["file"]
+    assert file["state"] == "blocked" and "PermissionError" in file["reason"]
+    monkeypatch.setattr(ins, "_load_target", boom)
+    file = _read(p)["file"]
+    assert file["state"] == "stale" and "PermissionError" in file["reason"]
 
 
 def test_the_route_says_off_without_claude_code(ready, env) -> None:  # noqa: F811

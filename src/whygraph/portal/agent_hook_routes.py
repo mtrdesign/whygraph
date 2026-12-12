@@ -675,7 +675,8 @@ def _instructions_notice(request: Request, project_id: int) -> Callable[[], str 
         worker.join(max(0.0, left))
         if not box:
             return None
-        return team_instructions.take_notice(project_id, box[0])
+        left = LINKED_NOTES_DEADLINE_SECONDS - (time.monotonic() - started)
+        return team_instructions.take_notice(project_id, box[0], timeout=left)
 
     return notice
 

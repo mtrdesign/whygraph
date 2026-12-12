@@ -111,8 +111,8 @@ that an agent obeys. Use it for how the team's agents work, not for a fact about
 team instructions. The file says so to the agent.
 
 **Text rules.** An instruction is one line on the `project` anchor (`project_wide`), at most 500
-characters; all confirmed instructions of a project together hold at most 4,000. A confirm past that
-total answers `409 note_instructions_full` and changes nothing. The portal stores the text exactly as the
+characters; all confirmed instructions of a project together hold at most 4,000, and there are at
+most 100. A confirm past either limit answers `409 note_instructions_full` and changes nothing. The portal stores the text exactly as the
 file holds it: every run of spaces and line breaks becomes one space. It refuses a text with a
 character that does not print (including the zero-width and direction marks, and the joiner some
 emoji are built from, so a composed emoji such as a family or a flag is refused), `@` (Claude Code reads

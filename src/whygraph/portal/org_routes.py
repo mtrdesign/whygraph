@@ -70,7 +70,7 @@ from sqlmodel import col, select
 from whygraph.db.engine import dispose_engine
 from whygraph.mcp.evidence import stop_describes
 
-from . import audit_store, connections
+from . import agent_tokens, audit_store, connections
 from .audit import audit
 from .authz import DEFAULT_PROJECT_ROLES, Action, OrgAccess, Role
 from .clones import remove_clone, remove_portal_dir
@@ -212,6 +212,7 @@ def _delete_rows(org_id: int, slug: str) -> _Deleted:
         runs = run_files(ids)
         # Before the deletes, which set the tokens' org_id / project_id to NULL.
         connections.revoke_for_org(session, org_id, "org_deleted")
+        agent_tokens.revoke_for_org(session, org_id, "org_deleted")
         session.exec(delete(Project).where(col(Project.org_id) == org_id))  # type: ignore[call-overload]
         session.add(RetiredOrgSlug(slug=slug))
         session.flush()
@@ -310,6 +311,7 @@ def _soft_delete_rows(org_id: int, slug: str, by: int) -> _SoftDeleted:
             .values(deleted_at=_now(), deleted_by=by)
         )
         connections.revoke_for_org(session, org_id, "org_deleted")
+        agent_tokens.revoke_for_org(session, org_id, "org_deleted")
         projects = session.exec(
             select(Project.id, Project.slug, Project.deleted_at).where(
                 Project.org_id == org_id

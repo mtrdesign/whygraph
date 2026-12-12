@@ -366,8 +366,9 @@ unless **Keep history** is ticked.
     confirmed: on cards, through `whygraph://note/{id}` and through the Claude Code hooks. Reviewing
     happens on the platform, not in your local portal. There is no offline queue.
 
-On a production portal, notes reach people through Chat and the Explorer only: there is no MCP
-endpoint. The platform's API serves notes only to [linked checkouts](../portal/platform-projects.md#notes). Confirming, marking still true and retiring a note are
+On a production portal, notes reach people through Chat and the Explorer: there is no
+`/mcp/<slug>` endpoint to propose through. The read-only [agent endpoint](../portal/agent-endpoint.md)
+serves confirmed notes through `find_notes`, and never lets a caller propose one. The platform's API serves notes only to [linked checkouts](../portal/platform-projects.md#notes). Confirming, marking still true and retiring a note are
 written to the [security event log](../deploy/production.md#the-security-event-log) (the note id and
 who acted, never its text). See [Security](../portal/security.md#project-notes) for how notes are
 treated as untrusted input.

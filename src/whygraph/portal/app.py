@@ -31,9 +31,13 @@ Composition (plan section 4.5.1)::
     /mcp/{slug}/code              CodeGraph's own tools from the one shared
                                   `codegraph serve --mcp` child, per project
                                   (portal/codegraph_host.py; local mode only)
+    /mcp/{slug}/agent             the agent endpoint: Chat's read-only tools for
+                                  an outside agent with an agent token
+                                  (portal/agent_endpoint.py; production only)
     POST /github/webhook          the GitHub App's webhook, base host, outside /api
                                   (portal/webhook.py; 404 in local mode)
     /api/*, /mcp/* not matched    404 {"error"} - never the SPA's index.html
+    GET /.well-known/*            404 {"error": "not found"} - no OAuth metadata
     everything else               the SPA (serve.app._mount_static)
 
 The lifespan waits for the portal database (an unreachable one raises
@@ -107,6 +111,7 @@ from whygraph.services.codegraph import configure_lock_dir
 from whygraph.services.codegraph.writer_lock import portal_lock_dir
 from . import (
     agent_calls,
+    agent_tokens,
     audit_store,
     budgets,
     connections,
@@ -118,6 +123,8 @@ from . import (
 from . import db as portal_db
 from .access_routes import access_router
 from .admin_stats import admin_stats_router
+from .agent_endpoint import AgentEndpointDispatcher, build_agent_server
+from .agent_endpoint_routes import agent_endpoint_router
 from .agent_hook_routes import agent_hooks_router
 from .audit import clear_writer, set_writer
 from .auth_routes import auth_router
@@ -330,6 +337,7 @@ def create_portal_app(
     app.include_router(admin_stats_router)  # production-only: the Dashboard's stats
     app.include_router(members_router)  # production-only, org-scoped
     app.include_router(access_router)  # production-only, project-scoped
+    app.include_router(agent_endpoint_router)  # production-only, project-scoped
     app.include_router(org_router)  # production-only: settings, audit, DELETE /api/org
     app.include_router(github_app_router)  # production-only (M2d-2)
     app.include_router(connect_router)  # production-only: consent, exchange (M2e)
@@ -529,6 +537,9 @@ def create_portal_app(
     app.add_route(
         "/mcp/{slug}/code", CodeGraphDispatcher(state), include_in_schema=False
     )
+    app.add_route(
+        "/mcp/{slug}/agent", AgentEndpointDispatcher(state), include_in_schema=False
+    )
 
     for path in ("/api", "/api/{rest:path}"):
         app.add_api_route(
@@ -542,6 +553,14 @@ def create_portal_app(
         app.add_route(
             path, _mcp_not_found, methods=_ALL_METHODS, include_in_schema=False
         )
+    # A client without a token probes for OAuth metadata here (plan 77 P19):
+    # a JSON 404, not the SPA's index.html.
+    app.add_route(
+        "/.well-known/{rest:path}",
+        _well_known_not_found,
+        methods=["GET"],
+        include_in_schema=False,
+    )
     app.include_router(webhook_router)  # before the SPA's catch-all
 
     _mount_static(app)
@@ -578,7 +597,8 @@ async def _serving(state: PortalState) -> AsyncIterator[None]:
     the two MCP session managers (``/mcp/<slug>`` and ``/mcp/<slug>/code``),
     the runner, the shared CodeGraph child and the linked projects' status
     refresh (:func:`_refresh_link_statuses`). Production: the base URL's
-    origins, no shared folders, no port reconcile, no MCP manager, the
+    origins, no shared folders, no port reconcile, the agent endpoint's
+    session manager (``/mcp/<slug>/agent``) and no other MCP manager, the
     runner and the DNS self-check. Degraded (no stored mode): the origins
     the environment asks for, so a degraded production portal still shows
     its error instead of ``421``; the MCP manager only for local origins.
@@ -616,6 +636,15 @@ async def _serving(state: PortalState) -> AsyncIterator[None]:
             )
             await stack.enter_async_context(code_manager.run())
             state.codegraph_session_manager = code_manager
+        if state.mode == "production":
+            agent_manager = build_session_manager(
+                origins,
+                app=build_agent_server(state),
+                rebinding_protection=False,
+                json_response=True,
+            )
+            await stack.enter_async_context(agent_manager.run())
+            state.agent_session_manager = agent_manager
         if state.github is not None:
             stack.callback(state.github.close)
         if state.github_app is not None:
@@ -679,6 +708,7 @@ async def _serving(state: PortalState) -> AsyncIterator[None]:
                 set_strict(False)
                 state.session_manager = None
                 state.codegraph_session_manager = None
+                state.agent_session_manager = None
                 state.codegraph_host = None
 
 
@@ -706,7 +736,7 @@ async def _check_base_url(state: PortalState) -> None:
 
 
 async def _sweep_connections() -> None:
-    """Sweep connection tokens at start and every hour; never fatal (M2e section 4.3)."""
+    """Sweep connection and agent tokens at start and every hour; never fatal (M2e section 4.3, plan 77)."""
     while True:
         try:
             revoked, deleted = await anyio.to_thread.run_sync(connections.sweep)
@@ -717,6 +747,13 @@ async def _sweep_connections() -> None:
                 _log.info(
                     "connection token sweep: %d expired, %d deleted", revoked, deleted
                 )
+        try:
+            revoked, deleted = await anyio.to_thread.run_sync(agent_tokens.sweep)
+        except Exception:  # noqa: BLE001 -- a failed sweep is retried next hour
+            _log.exception("agent token sweep failed")
+        else:
+            if revoked or deleted:
+                _log.info("agent token sweep: %d revoked, %d deleted", revoked, deleted)
         await anyio.sleep(CONNECTION_SWEEP_EVERY_SEC)
 
 
@@ -1106,6 +1143,10 @@ def _validation_error_handler(_: Request, exc: RequestValidationError) -> JSONRe
 
 async def _api_not_found(request: Request) -> JSONResponse:
     raise ApiError(404, f"no API route {request.url.path}")
+
+
+async def _well_known_not_found(request: Request) -> JSONResponse:
+    return JSONResponse({"error": "not found"}, status_code=404)
 
 
 async def _mcp_not_found(request: Request) -> JSONResponse:

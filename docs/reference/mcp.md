@@ -18,7 +18,7 @@ back every project; the endpoint binds the project named in the URL for the dura
 
 - The project must be **initialized** in the portal, or the endpoint answers `409`.
 - The MCP endpoint exists **only in local mode**; a [production](../deploy/production.md) portal
-  answers `404` at `/mcp`. In local mode there is no authentication: the portal is loopback-only. The
+  answers `404` at `/mcp/<slug>` (it has a separate [agent endpoint](#the-agent-endpoint)). In local mode there is no authentication: the portal is loopback-only. The
   `Host` must be the loopback address and port, and a request carrying a foreign `Origin` is rejected.
 - Agents are configured for you when you initialize a project - see
   [Connecting agents](../portal/agents.md). The stdio `whygraph-mcp` server of 1.x no longer exists.
@@ -683,6 +683,19 @@ tool is withheld and the project's Overview says so.
 The server stops after 10 idle minutes and starts again on the next call. Only the four tool names and
 counts are recorded; see [Agent activity](../portal/agents.md#agent-activity) and the
 [security model](../portal/security.md#the-codegraph-endpoint).
+
+## The agent endpoint { #the-agent-endpoint }
+
+A [production](../deploy/production.md) portal can serve a third, separate endpoint,
+`https://<org>.<base host>/mcp/<slug>/agent`, for outside agents and harnesses. It is off until a
+project admin turns it on, it takes a project token (`Authorization: Bearer wga_...`) instead of a
+login, and it is read-only and never spends. It serves the Chat assistant's tools, not the
+`whygraph_*` ones: `find_changes`, `get_commit`, `get_pr`, `get_issue`, `get_area_history`,
+`get_evidence`, `get_rationale`, `find_notes`, `get_repo_overview`, `list_recent_activity`,
+`get_work_in_flight`, `get_area_owners`, `compare_refs`, `get_milestones`, `run_project_stats`,
+`search_symbols`, `get_symbol`, `get_area_outline` and `run_graph_stats`, plus `read_file` and
+`list_dir` when file reading is allowed. A local portal answers `404` there. See [Agent
+endpoint](../portal/agent-endpoint.md).
 
 ## Composition with CodeGraph
 

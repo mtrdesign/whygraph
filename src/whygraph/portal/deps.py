@@ -464,6 +464,9 @@ class PortalState:
         on a healthy portal only, ``None`` otherwise.
     codegraph_session_manager : object or None
         The stateless session manager of ``/mcp/<slug>/code`` (local mode).
+    agent_session_manager : object or None
+        The stateless JSON session manager of the agent endpoint,
+        ``/mcp/<slug>/agent`` (production only; plan 77 section 5.4).
     setup_lock : threading.Lock
         Serializes first-run setup.
     port_change : dict or None
@@ -560,6 +563,13 @@ class PortalState:
     v1_in_flight : InFlight
         Evidence and rationale requests running at once, per org id: 2
         (``503 busy`` beyond it).
+    endpoint_token : Throttle
+        Agent endpoint HTTP requests, per agent token id: 120 / min (plan 77
+        section 5.4); the MCP handshake counts too.
+    endpoint_in_flight : InFlight
+        Agent endpoint tool calls running at once, per agent token id: 4. The
+        worker thread gives its slot back, so an abandoned call holds it until
+        its thread ends.
     agent_budget : Throttle
         The org and per-member limits on agent LLM spend, per hour: keys
         ``card:<org_id>`` / ``card:<org_id>:<user_id>`` and ``desc:...``
@@ -662,6 +672,7 @@ class PortalState:
         self.session_manager: Any = None
         self.codegraph_host: Any = None
         self.codegraph_session_manager: Any = None
+        self.agent_session_manager: Any = None
         self.setup_lock = threading.Lock()
         self.storage_lock = threading.Lock()
         self.port_change: dict | None = None
@@ -700,6 +711,8 @@ class PortalState:
         self.v1_heavy = Throttle(60, 60)
         self.v1_search = Throttle(60, 60)
         self.v1_in_flight = InFlight(2)
+        self.endpoint_token = Throttle(120, 60)
+        self.endpoint_in_flight = InFlight(4)
         self.agent_budget = Throttle(0, 60 * 60, max_keys=100_000)
         self.pending_connects = PendingConnects()
         self.pending_links = PendingLinks()

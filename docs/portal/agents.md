@@ -546,7 +546,8 @@ whether an agent is actually connected and what it asks for. What is counted:
 
 A call counts even when the answer came from the cache. Protocol chatter (listing tools, resources or
 prompts), the linked-project **status check** a local portal makes, a call refused by a rate limit,
-and the Explorer and Chat views are not agent activity and are not counted.
+and the Explorer and Chat views are not agent activity and are not counted. Calls on the
+production-only [agent endpoint](agent-endpoint.md) are not counted either.
 
 Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. Each row also carries the project, the UTC day, the source (MCP or a connected machine), who made
 the call and through which connection. Never a path, a symbol name, an argument or anything from the

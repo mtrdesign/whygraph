@@ -69,6 +69,7 @@ from whygraph.portal.projects import (
 )
 
 PORTAL_TABLES = {
+    "agent_tokens",
     "settings",
     "organizations",
     "memberships",
@@ -256,7 +257,8 @@ ADMIN_ORGS = "7a2e5c9d1b48"
 ADMIN_METRICS = "3c8f1b6d4e92"
 ADMIN_CONFIG = "5d9e2a7c3f18"
 USAGE_EMBED = "6e1c4b9a2d57"
-HEAD = USAGE_EMBED
+AGENT_ENDPOINT = "fab3a84b8711"
+HEAD = AGENT_ENDPOINT
 
 
 def _seed_m2a(conn) -> dict[str, int]:  # noqa: ANN001
@@ -562,8 +564,8 @@ def test_github_identity_constraints_and_index(empty_portal_database: str) -> No
 
 _INSERT_PROJECT = text(
     "INSERT INTO projects (org_id, slug, name, source, root, github_repo_id, "
-    "created_at, restricted) VALUES (:org, :slug, :slug, 'github', :root, :repo, "
-    "'now', false)"
+    "created_at, restricted, agent_endpoint, agent_endpoint_files) VALUES "
+    "(:org, :slug, :slug, 'github', :root, :repo, 'now', false, false, false)"
 )
 
 
@@ -718,8 +720,8 @@ def test_github_projects_downgrade_round_trip(empty_portal_database: str) -> Non
         ),
         (
             "INSERT INTO projects (org_id, slug, name, source, root, github_repo_id, "
-            "created_at, restricted) VALUES (:org, 'gh', 'gh', 'github', "
-            "'repos/gh', 7, 'now', false)",
+            "created_at, restricted, agent_endpoint, agent_endpoint_files) VALUES "
+            "(:org, 'gh', 'gh', 'github', 'repos/gh', 7, 'now', false, false, false)",
             "imported GitHub projects",
         ),
         (
@@ -739,8 +741,9 @@ def test_github_projects_downgrade_refuses_m2d2_data(
     with portal_db.get_engine().begin() as conn:
         project = conn.execute(
             text(
-                "INSERT INTO projects (org_id, slug, name, source, root, created_at, restricted) "
-                "VALUES (:org, 'api', 'API', 'local', '/r/api', 'now', false) RETURNING id"
+                "INSERT INTO projects (org_id, slug, name, source, root, created_at, restricted, "
+                "agent_endpoint, agent_endpoint_files) "
+                "VALUES (:org, 'api', 'API', 'local', '/r/api', 'now', false, false, false) RETURNING id"
             ),
             {"org": org},
         ).scalar_one()
@@ -775,8 +778,9 @@ def test_access_downgrade_refuses_m2f1_data(
     with portal_db.get_engine().begin() as conn:
         conn.execute(
             text(
-                "INSERT INTO projects (org_id, slug, name, source, root, created_at, restricted) "
-                "VALUES (:org, 'api', 'API', 'local', '/r/api', 'now', false)"
+                "INSERT INTO projects (org_id, slug, name, source, root, created_at, restricted, "
+                "agent_endpoint, agent_endpoint_files) "
+                "VALUES (:org, 'api', 'API', 'local', '/r/api', 'now', false, false, false)"
             ),
             {"org": org},
         )
@@ -879,8 +883,11 @@ def test_remove_claude_cli_migration_clears_tokens_and_settings(
 USAGE_TABLES = ("usage_events", "budgets", "budget_alerts", "price_overrides")
 
 
-def _seed_usage_org(conn) -> dict[str, int]:  # noqa: ANN001
-    """An org with a project and a member, as the usage rows reference them."""
+def _seed_usage_org(conn, *, legacy: bool = False) -> dict[str, int]:  # noqa: ANN001
+    """An org with a project and a member, as the usage rows reference them.
+
+    ``legacy``: before the agent endpoint columns exist.
+    """
     org = conn.execute(
         text(
             "INSERT INTO organizations (uid, slug, name, created_at, "
@@ -903,8 +910,15 @@ def _seed_usage_org(conn) -> dict[str, int]:  # noqa: ANN001
     )
     project = conn.execute(
         text(
-            "INSERT INTO projects (org_id, slug, name, source, root, created_at, restricted) "
-            "VALUES (:org, 'api', 'API', 'local', '/r/api', 'now', false) RETURNING id"
+            "INSERT INTO projects (org_id, slug, name, source, root, created_at, "
+            "restricted"
+            + (
+                ") VALUES (:org, 'api', 'API', 'local', '/r/api', 'now', false) "
+                "RETURNING id"
+                if legacy
+                else ", agent_endpoint, agent_endpoint_files) VALUES (:org, 'api', "
+                "'API', 'local', '/r/api', 'now', false, false, false) RETURNING id"
+            )
         ),
         {"org": org},
     ).scalar_one()
@@ -1281,7 +1295,7 @@ def test_chat_tools_downgrade_narrows_the_source_check(
     command.downgrade(portal_db.alembic_config(), UX)
     portal_db._reset_engine()
     with portal_db.get_engine().begin() as conn:
-        ids = _seed_usage_org(conn)
+        ids = _seed_usage_org(conn, legacy=True)
     with pytest.raises(IntegrityError), portal_db.get_engine().begin() as conn:
         _agent_call(conn, ids, source="chat", legacy=True)
     portal_db._reset_engine()
@@ -1313,6 +1327,41 @@ def test_usage_embed_task_check_and_downgrade(empty_portal_database: str) -> Non
             _usage_event(conn, ids, task="embed")
     portal_db._reset_engine()
     command.upgrade(portal_db.alembic_config(), "head")
+
+
+def test_agent_endpoint_downgrade(empty_portal_database: str) -> None:
+    portal_db.ensure_initialized()
+    with portal_db.get_engine().begin() as conn:
+        ids = _seed_usage_org(conn)
+        conn.execute(
+            text(
+                "INSERT INTO agent_tokens (uid, org_id, project_id, token_hash, "
+                "name, created_at) VALUES ('t-1', :org, :project, 'h-1', 'ci', "
+                "'now')"
+            ),
+            {"org": ids["org"], "project": ids["project"]},
+        )
+    portal_db._reset_engine()
+    with pytest.raises(RuntimeError, match="agent tokens"):
+        command.downgrade(portal_db.alembic_config(), USAGE_EMBED)
+    portal_db._reset_engine()
+    with portal_db.get_engine().begin() as conn:
+        assert conn.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar() == (HEAD)
+        conn.execute(text("DELETE FROM agent_tokens"))
+    portal_db._reset_engine()
+    command.downgrade(portal_db.alembic_config(), USAGE_EMBED)
+    portal_db._reset_engine()
+    with portal_db.get_engine().begin() as conn:
+        assert "agent_tokens" not in inspect(conn).get_table_names()
+    portal_db._reset_engine()
+    command.upgrade(portal_db.alembic_config(), "head")
+    portal_db._reset_engine()
+    with portal_db.get_engine().begin() as conn:
+        assert conn.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar() == (HEAD)
 
 
 def test_tool_outcome_check_and_downgrade(empty_portal_database: str) -> None:

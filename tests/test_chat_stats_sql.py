@@ -183,6 +183,24 @@ def test_authorizer_refuses_reads_outside_the_allowlist(
         conn.close()
 
 
+@pytest.mark.parametrize(
+    "table",
+    [
+        "commit_fts",
+        "commit_fts_data",
+        "commit_fts_idx",
+        "commit_fts_docsize",
+        "commit_fts_config",
+    ],
+)
+def test_the_keyword_index_tables_are_refused(stats_db: Path, table: str) -> None:
+    """Plan 75: the index tables stay out of the statistics surface."""
+    assert table not in _ALLOWED_TABLES
+    result = run_stats_query(f"SELECT count(*) FROM {table}", db_path=stats_db)
+    assert result.get("error")
+    assert result["layer"] in ("authorizer", "sql_guard", "guard")
+
+
 def test_transcripts_are_unreachable_through_a_subquery(stats_db: Path) -> None:
     """A well-shaped aggregate must not smuggle a denied table in via a subquery."""
     result = run_stats_query(

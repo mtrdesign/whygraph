@@ -109,7 +109,13 @@ def test_alembic_upgrade_on_empty_db(_isolate_config_and_engine: Path) -> None:
     command.upgrade(alembic_config(), "head")
 
     assert db_path.exists()
-    assert _table_names(db_path) == SQLMODEL_TABLES | {"alembic_version"}
+    assert _table_names(db_path) == SQLMODEL_TABLES | {"alembic_version"} | {
+        "commit_fts",
+        "commit_fts_config",
+        "commit_fts_data",
+        "commit_fts_docsize",
+        "commit_fts_idx",
+    }
 
 
 def test_ensure_initialized_creates_plan_tables_and_index(

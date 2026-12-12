@@ -480,6 +480,7 @@ def _scan(
         if codegraph_crawler is not None:
             codegraph_crawler.join()
         _remove_old_ui_inventory(repository.root)
+        repair_commit_fts()
 
         crawlers = list(ran)
         if codegraph_crawler is not None:
@@ -615,6 +616,32 @@ def _scan_github_only() -> int:
     for c in failed:
         print(f"crawler {c.name!r} failed: {c.error}", file=sys.stderr)
     return 1 if failed else 0
+
+
+def repair_commit_fts() -> None:
+    """Check the ``commit_fts`` index and rebuild it when it is out of step.
+
+    Runs the strong (``rank=1``) integrity check at the end of a scan; on a
+    failure it rebuilds the index and logs one warning. Skipped silently when
+    the table does not exist. Never raises: the scan result must not change.
+    """
+    try:
+        from sqlalchemy import text
+
+        from whygraph.db import get_engine
+        from whygraph.db.search_index import commit_fts_ok, rebuild_commit_fts
+
+        with get_engine().begin() as conn:
+            found = conn.execute(
+                text("SELECT 1 FROM sqlite_master WHERE name = 'commit_fts'")
+            ).first()
+            if found is None or commit_fts_ok(conn):
+                return
+        with get_engine().begin() as conn:
+            rebuild_commit_fts(conn)
+        _log.warning("the commit_fts index was out of step; rebuilt it")
+    except Exception as exc:  # noqa: BLE001 - the scan result must not change
+        _log.warning("could not check the commit_fts index (%s)", exc)
 
 
 def _remove_old_ui_inventory(root: Path) -> None:

@@ -1230,6 +1230,7 @@ def test_meta_is_public_on_every_host(cn: SimpleNamespace) -> None:
                 "rationale_depth",
                 "notes",
                 "note_instructions",
+                "search",
             ],
             "base_origin": PROD_BASE,  # the same on every host
         }
@@ -1442,6 +1443,7 @@ V1_REQUESTS: dict[tuple[str, str], tuple[int, str | None, dict]] = {
         {"json": {"target": _TARGET}},
     ),
     (f"{_V1}/history", "GET"): (200, None, {"params": {"path": "sample.py"}}),
+    (f"{_V1}/search", "POST"): (200, None, {"json": {"query": "sample"}}),
     (f"{_V1}/commits/{{sha}}", "GET"): (404, "not_found", {}),
     (f"{_V1}/prs/{{number}}", "GET"): (404, "not_found", {}),
     (f"{_V1}/issues/{{number}}", "GET"): (404, "not_found", {}),

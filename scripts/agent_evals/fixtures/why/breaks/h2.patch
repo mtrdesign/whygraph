@@ -1,0 +1,34 @@
+diff --git a/export.py b/export.py
+index cf49e15..7868f7d 100644
+--- a/export.py
++++ b/export.py
+@@ -6,8 +6,8 @@ def _by_id(row):
+ 
+ 
+ def write(rows, out, key=None):
+-    """Write one ``id,name`` line per row to the text stream ``out``."""
++    """Write one ``id;name`` line per row to the text stream ``out``."""
+     if key is None:
+         key = _by_id
+     for row in sorted(rows, key=key):
+-        out.write("%d,%s\n" % (row["id"], row["name"]))
++        out.write("%d;%s\n" % (row["id"], row["name"]))
+diff --git a/tests/test_export.py b/tests/test_export.py
+index 3f22ea2..4a6a722 100644
+--- a/tests/test_export.py
++++ b/tests/test_export.py
+@@ -14,12 +14,12 @@ class WriteTest(unittest.TestCase):
+     def test_lines(self):
+         buf = io.StringIO()
+         write(ROWS, buf)
+-        self.assertEqual(sorted(buf.getvalue().splitlines()), ["1,bob", "2,alice", "3,carol"])
++        self.assertEqual(sorted(buf.getvalue().splitlines()), ["1;bob", "2;alice", "3;carol"])
+ 
+     def test_key_sorts(self):
+         buf = io.StringIO()
+         write(ROWS, buf, key=lambda row: row["name"])
+-        self.assertEqual(buf.getvalue().splitlines(), ["2,alice", "1,bob", "3,carol"])
++        self.assertEqual(buf.getvalue().splitlines(), ["2;alice", "1;bob", "3;carol"])
+ 
+ 
+ if __name__ == "__main__":

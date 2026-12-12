@@ -1,0 +1,24 @@
+diff --git a/price.py b/price.py
+index d9eda69..980d7f2 100644
+--- a/price.py
++++ b/price.py
+@@ -1,6 +1,6 @@
+ """Amount rounding."""
+ 
+-from decimal import ROUND_HALF_EVEN, Decimal
++from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+ 
+ STEP = Decimal("0.01")
+ 
+@@ -8,3 +8,11 @@ STEP = Decimal("0.01")
+ def round_amount(value):
+     """Round an amount (a ``Decimal`` or a string) to two decimals."""
+     return Decimal(value).quantize(STEP, rounding=ROUND_HALF_EVEN)
++
++
++def round_cash(value):
++    """Round an amount to five cents; a half step rounds up."""
++    steps = (Decimal(value) / Decimal("0.05")).quantize(
++        Decimal("1"), rounding=ROUND_HALF_UP
++    )
++    return (steps * Decimal("0.05")).quantize(STEP)

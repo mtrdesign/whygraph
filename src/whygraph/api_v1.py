@@ -112,6 +112,10 @@ NOTE_INSTRUCTIONS_CAPABILITY = "note_instructions"
 """The ``meta`` capability of a platform that serves
 ``GET /notes/instructions`` and takes ``kind: instruction`` (plan 74)."""
 
+SEARCH_CAPABILITY = "search"
+"""The ``meta`` capability of a platform that serves ``POST /search``, the
+history search of the agents' ``whygraph_search_history`` (plan 76)."""
+
 INSTRUCTIONS_MAX_ITEMS = 200
 """Most team instructions one reply may carry; wider than the rules on purpose,
 so a long list fails the local check with a reason, not as a bad reply."""
@@ -526,6 +530,27 @@ class NoteProposeIn(_In):
     )
     check: NoteCheckIn | None = None
     supersedes_id: StrictInt | None = Field(None, ge=1)
+
+
+class SearchIn(_In):
+    """``POST /api/v1/projects/{slug}/search``: a history search (plan 76).
+
+    A POST, so the search words are never in a URL or an access log.
+
+    Attributes
+    ----------
+    query : str
+        Behaviour words, 1 to 500 characters. The route refuses a query with
+        no search word or with token-like text.
+    path : str or None
+        A file or directory of the default branch to search inside.
+    limit : int
+        The most rows, 1 to 20 (default 8).
+    """
+
+    query: StrictStr = Field(min_length=1, max_length=500)
+    path: RepoPath | None = None
+    limit: StrictInt = Field(default=8, ge=1, le=20)
 
 
 class NotesForIn(_In):
@@ -1358,6 +1383,8 @@ __all__ = [
     "RationaleOut",
     "RefKind",
     "RepoPath",
+    "SEARCH_CAPABILITY",
+    "SearchIn",
     "Role",
     "Sha",
     "Source",

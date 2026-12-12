@@ -535,7 +535,8 @@ The portal counts how often agents call WhyGraph, per project, so the project's 
 whether an agent is actually connected and what it asks for. What is counted:
 
 - every MCP **tool call**, **resource read** and **prompt** on a project's `/mcp/<slug>` endpoint,
-  under the tool, resource or prompt name (for example `whygraph_evidence_for` or `whygraph_commit`);
+  under the tool, resource or prompt name (for example `whygraph_evidence_for`, `whygraph_search_history`,
+  shown as **History search**, or `whygraph_commit`);
 - every call to one of the four CodeGraph tools on `/mcp/<slug>/code` (`codegraph_explore`,
   `codegraph_node`, `codegraph_search`, `codegraph_impact`), which the Overview groups as **Code
   exploration**. A call to any other name is refused and never counted;

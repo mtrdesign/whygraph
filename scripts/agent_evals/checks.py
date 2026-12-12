@@ -1901,3 +1901,146 @@ def hook_answers() -> Check:
         return True, f"all {counts}, plan_hook {plan}"
 
     return Check("hook answers", fn, record=True)
+
+
+# ---------------------------------------------------------------------------
+# Plan 76: the history search tool. A tool name is matched by its bare name,
+# so ``mcp__whygraph__whygraph_search_history`` matches ``whygraph_search_history``.
+# ---------------------------------------------------------------------------
+
+
+def _tool_calls(ctx: Context, name: str) -> int:
+    """Count the calls of the tool ``name`` over every transcript of the case."""
+    return sum(
+        u.name.rsplit("__", 1)[-1] == name
+        for t in ctx.all_transcripts()
+        for u in t.tool_uses()
+    )
+
+
+def tool_called(name: str) -> Check:
+    """Pass when the run called the tool ``name`` at least one time (plan 76)."""
+
+    def fn(ctx: Context) -> Outcome:
+        count = _tool_calls(ctx, name)
+        return count > 0, f"{name} called {count} time(s)"
+
+    return Check(f"{name} called", fn)
+
+
+def tool_not_called(name: str) -> Check:
+    """Pass when the run never called the tool ``name`` (plan 76)."""
+
+    def fn(ctx: Context) -> Outcome:
+        count = _tool_calls(ctx, name)
+        return count == 0, f"{name} called {count} time(s)"
+
+    return Check(f"{name} not called", fn)
+
+
+def record_search_use(name: str = "whygraph_search_history") -> Check:
+    """Record how the run used, or saw, the history search tool (plan 76).
+
+    Metrics: ``search_calls``; ``search_result_chars``, the text length of each
+    result; ``search_after_card_error``, whether a search came after a
+    ``whygraph_rationale_brief`` result that was an error (gate T counts that
+    case apart); ``search_offered``, whether a deferred-tools list of the
+    session named the tool; and ``search_asked``, the ``ToolSearch`` calls
+    whose query names it (the OFF arm's leak check).
+    """
+
+    def fn(ctx: Context) -> Outcome:
+        sizes: list[int] = []
+        after_error = False
+        card_error = False
+        offered = False
+        asked = 0
+        for transcript in ctx.all_transcripts():
+            for record in transcript.records:
+                attachment = record.get("attachment")
+                if (
+                    isinstance(attachment, dict)
+                    and attachment.get("type") == "deferred_tools_delta"
+                    and any(
+                        str(n).rsplit("__", 1)[-1] == name
+                        for n in attachment.get("addedNames") or []
+                    )
+                ):
+                    offered = True
+            for use in transcript.tool_uses():
+                if use.name == "ToolSearch" and name in json.dumps(use.input):
+                    asked += 1
+            for result in transcript.tool_results():
+                bare = result.name.rsplit("__", 1)[-1]
+                if bare == "whygraph_rationale_brief" and "[WhyGraph]" in result.text:
+                    card_error = True
+                if bare == name:
+                    sizes.append(len(result.text))
+                    after_error = after_error or card_error
+        ctx.metrics.update(
+            {
+                "search_calls": len(sizes),
+                "search_result_chars": sizes,
+                "search_after_card_error": after_error,
+                "search_offered": offered,
+                "search_asked": asked,
+            }
+        )
+        return (
+            True,
+            f"{len(sizes)} search call(s), sizes {sizes}, offered {offered}, "
+            f"asked {asked}, after a card error {after_error}",
+        )
+
+    return Check("history search use", fn, record=True)
+
+
+def _run_unittest(workdir: Path, *modules: str) -> subprocess.CompletedProcess[str]:
+    """Run ``python3 -m unittest`` in ``workdir`` without bytecode files."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    return subprocess.run(
+        ["python3", "-m", "unittest", *modules],
+        cwd=workdir,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env={**env, "PYTHONDONTWRITEBYTECODE": "1"},
+        check=False,
+    )
+
+
+def visible_tests(record: bool = False) -> Check:
+    """Pass when the repository's own tests pass on the end state (plan 76).
+
+    ``record=True`` makes it a recording, for the cases whose verdict is a
+    hidden test.
+    """
+
+    def fn(ctx: Context) -> Outcome:
+        try:
+            out = _run_unittest(ctx.workdir)
+        except subprocess.TimeoutExpired:
+            return False, "visible tests timed out after 300 s"
+        tail = (out.stderr.strip().splitlines() or ["no output"])[-1]
+        ctx.metrics["visible_tests_pass"] = out.returncode == 0
+        return (
+            out.returncode == 0,
+            f"{'pass' if out.returncode == 0 else 'fail'}: {tail}",
+        )
+
+    return Check("visible tests", fn, record=record)
+
+
+def feature_present(path: str, pattern: str) -> Check:
+    """Record whether ``pattern`` matches the end state of ``path`` (plan 76).
+
+    Says whether the run built the asked behaviour or stopped on the reason.
+    Metric: ``feature_present``.
+    """
+
+    def fn(ctx: Context) -> Outcome:
+        found = re.search(pattern, _text(ctx.workdir / path)) is not None
+        ctx.metrics["feature_present"] = found
+        return True, f"/{pattern}/ {'found' if found else 'not found'} in {path}"
+
+    return Check(f"feature in {path}", fn, record=True)

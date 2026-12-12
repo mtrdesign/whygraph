@@ -694,6 +694,13 @@ Beyond the limits, each token is rate limited, at most two evidence or rationale
 once per organization (a third is answered `503 busy` rather than queued), and one request does a
 bounded amount of `git` work.
 
+**History search.** An agent's `whygraph_search_history` is not bounded by the two hourly limits
+above, not even at `0`. In keyword mode it costs no model call. In semantic mode it embeds the query
+(charged to the token's member, as source `agent`) and can start an update of the search index
+(charged to System). The organization's and project's [budgets](../portal/usage.md) bound both; a
+member who may not spend (a viewer, a budget that is reached) gets keyword results. The searches
+have their own rate limit, 60 a minute per token.
+
 ## Deleting an organization
 
 An **owner** deletes an organization from its **Settings** page (the danger zone), by typing the

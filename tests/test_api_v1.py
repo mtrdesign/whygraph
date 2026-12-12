@@ -925,3 +925,22 @@ def test_note_propose_and_for_out() -> None:
         )
     assert NotesForOut.model_validate({"notes": [_note()]}).notes[0].id == 1
     assert NoteAnchorOut.model_validate({"kind": "path", "path": "a.py"}).path == "a.py"
+
+
+def test_search_in_is_strict_and_bounded() -> None:
+    """Plan 76: ``POST /search``'s body - no coercion, no unknown key."""
+    from whygraph.api_v1 import SearchIn
+
+    assert SearchIn.model_validate({"query": "cache"}).limit == 8
+    assert SearchIn.model_validate({"query": "cache", "path": "src/a.py"}).path
+    for bad in (
+        {"query": "cache", "limit": "5"},
+        {"query": "cache", "limit": True},
+        {"query": "cache", "limit": 21},
+        {"query": ""},
+        {"query": "x" * 501},
+        {"query": "cache", "since_days": 3},
+        {"query": "cache", "path": "/etc/passwd"},
+    ):
+        with pytest.raises(ValidationError):
+            SearchIn.model_validate(bad)

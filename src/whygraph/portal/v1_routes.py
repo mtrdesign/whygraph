@@ -29,6 +29,8 @@ that project's context. Every answer carries ``project`` - the
   ``{"status": "not_cached", "target"}``.
 * ``GET /history``, ``/commits/{sha}``, ``/prs/{number}``,
   ``/issues/{number}``, ``/overview`` - the MCP resource bodies.
+* ``POST /search`` - the history search of ``whygraph_search_history``
+  (plan 76): the search words in the body, never in the URL.
 * ``POST /plans/for``, ``GET /plans/{stem}``, ``/plans/{stem}/sections/{n}``
   - committed plans (plan 61).
 * ``POST /notes`` - the **one write route** (``project.chat``, plan 63): a
@@ -42,15 +44,17 @@ that project's context. Every answer carries ``project`` - the
   :class:`~whygraph.api_v1.NoteOut`, so no uid and no ``origin`` reach the
   wire.
 
-Each of the fourteen data routes counts one agent call (``v1:evidence``,
-``v1:rationale``, ``v1:history``, ``v1:commit``, ``v1:pr``, ``v1:issue``,
-``v1:overview``, ``v1:plans_for``, ``v1:plan``, ``v1:plan_section``,
-``v1:note_propose``, ``v1:notes_for``, ``v1:notes_project``, ``v1:note``)
+Each of the fifteen data routes counts one agent call (``v1:evidence``,
+``v1:rationale``, ``v1:history``, ``v1:search``, ``v1:commit``, ``v1:pr``,
+``v1:issue``, ``v1:overview``, ``v1:plans_for``, ``v1:plan``,
+``v1:plan_section``, ``v1:note_propose``, ``v1:notes_for``,
+``v1:notes_project``, ``v1:note``)
 once it passed its rate limit; the status route ``GET ""``, which a local
 portal polls, is not agent activity and is not counted.
 
 Limits (on :class:`~whygraph.portal.deps.PortalState`): ``v1_token`` per
 token for the reads, ``v1_heavy`` per token for evidence and rationale,
+``v1_search`` per token for ``POST /search``,
 ``v1_in_flight`` per org for the heavy pair (``503 busy`` without waiting),
 and the org's hourly ``agent_generations_per_hour`` /
 ``agent_descriptions_per_hour`` - read from the **org layer row** only,
@@ -94,6 +98,7 @@ from whygraph.api_v1 import (
     PlansForIn,
     RationaleIn,
     RepoPath,
+    SearchIn,
     Sha,
     TargetIn,
     blame_hunks_from_in,
@@ -112,6 +117,7 @@ from whygraph.mcp.evidence import (
     evidence_from_hunks,
     review_scope,
 )
+from whygraph.mcp.history_search import search_history_payload
 from whygraph.mcp.path_history import area_history_commits
 from whygraph.mcp.plans import _plan_resource, _plan_section_resource, plans_for
 from whygraph.mcp.rationale import (
@@ -199,6 +205,7 @@ def _rate(name: str) -> Callable[..., Awaitable[None]]:
 
 _light = _rate("v1_token")
 _heavy = _rate("v1_heavy")
+_search = _rate("v1_search")
 
 
 def _counted(kind: str) -> Callable[[], Awaitable[None]]:
@@ -651,6 +658,28 @@ def get_history(
         "evidence": evidence_dicts(items, scope),
         "project": status,
     }
+
+
+@v1_router.post("/search")
+def post_search(
+    project: BoundProject = Depends(_PROJECT),
+    principal: Principal = Depends(v1_user),
+    _limit: None = Depends(_search),
+    body: SearchIn = Depends(_json_body(SearchIn)),
+    _count: None = Depends(_counted("v1:search")),
+) -> dict:
+    """Commits of the default branch ranked for a topic (plan 76).
+
+    The local tool's own body (:func:`~whygraph.mcp.history_search.search_history_payload`),
+    so a linked project gets the same result shape. A query with no search
+    word or with token-like text is ``422 bad_request``, never echoed. In
+    semantic mode a caller who may not spend gets the keyword rows
+    (``not_permitted`` or ``budget``) and starts no index update.
+    """
+    status = _status(project, principal)
+    with _mapped_errors():
+        result = search_history_payload(body.query, body.path, body.limit)
+    return {**result, "project": status}
 
 
 def _resource(project: BoundProject, principal: Principal, read: Callable[[], dict]):

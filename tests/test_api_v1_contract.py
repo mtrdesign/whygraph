@@ -282,6 +282,12 @@ def cases(w: V1World) -> list[Case]:
             "/history",
             kwargs={"params": {"path": "sample.py", "limit": 20}},
         ),
+        Case(
+            "search",
+            "POST",
+            "/search",
+            kwargs={"json": {"query": "sample", "limit": 8}},
+        ),
         Case("commit", "GET", f"/commits/{head_sha(w)}"),
         Case("pr", "GET", f"/prs/{PR_NUMBER}"),
         Case("issue", "GET", f"/issues/{ISSUE_NUMBER}"),
@@ -477,6 +483,7 @@ def test_platform_client_parses_every_recorded_reply() -> None:
         assert card.constraints[0].quote and card.risks[0].basis == "cited"
         for call in (
             lambda: client.history(FAKE_SLUG, "sample.py"),
+            lambda: client.search(FAKE_SLUG, "sample", None, 8),
             lambda: client.commit(FAKE_SLUG, "a" * 40),
             lambda: client.pr(FAKE_SLUG, PR_NUMBER),
             lambda: client.issue(FAKE_SLUG, ISSUE_NUMBER),

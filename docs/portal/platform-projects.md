@@ -93,6 +93,7 @@ read-only grant to an organization cannot.
 | Graph tools (`codegraph_*`, at `/mcp/<slug>/code`) | Your machine, from your own index; nothing is sent to the platform |
 | Explorer, Chat, the Plans page, models, keys, descriptions | The platform. The local routes refuse and point there |
 | The chat assistant's [history search](../guide/chat.md#search-modes), its mode and its index | The platform. Chat runs there, in the mode the platform project is set to |
+| Your agent's `whygraph_search_history` | The platform, in the same mode, over its server clone |
 
 A linked project **never opens a local WhyGraph database**: it has no `whygraph.db` anywhere (not in the
 checkout and not in the data directory), and the code that would open one refuses. It never has
@@ -129,7 +130,9 @@ sends the platform:
 - for [project notes](#notes), the note's **body, kind, check text and glob, and area name**, any `#N`
   references, an anchor (a path, a line range or a symbol name) only when it is pushed, and SHAs only
   when the default branch contains them; and the **path of each pushed file** your agent reads, so the
-  platform can answer with its notes (at most once per file every five minutes).
+  platform can answer with its notes (at most once per file every five minutes);
+- for a [history search](../reference/mcp.md#whygraph_search_history), the agent's **search words**,
+  and its path filter only when your `origin/<default branch>` tracks the path or its history names it.
 
 It never sends file contents, commit messages, uncommitted lines, or commits that exist only in your
 checkout. Whether a commit is pushed is read from your `origin/*` refs as the last `git fetch` left
@@ -138,7 +141,10 @@ them; the portal never fetches for you.
 **Note text is the exception.** A note's body, check text, glob and area name are written by you or
 by your agent and are sent as written, so they can describe unpushed work. This includes the agent
 agent skills that propose, such as `wg-note`. Text that looks like a token or an
-AI provider key is refused before anything is sent, and the platform refuses it too. If your checkout is a fork, "pushed" may mean pushed to the fork's
+AI provider key is refused before anything is sent, and the platform refuses it too. **The words of a
+history search are the second exception**: they are sent as written (at most 500 characters), with
+the same refusal on both sides. In semantic mode the platform sends them on to its embedding
+provider. If your checkout is a fork, "pushed" may mean pushed to the fork's
 `origin`, which the platform may not have.
 
 ## What your agent sees
@@ -162,6 +168,10 @@ Rationale cards are generated **on the platform**, by the organization's own mod
 shared by everyone on the project: an agent that asks for a card nobody has generated yet spends the
 organization's [hourly agent limit](../deploy/production.md#agent-limits), and an organization can set
 it to zero so agents get only cards that exist.
+
+A history search runs on the platform, in the mode its project is set to. A platform too old to
+serve it answers that it does not serve history search yet; nothing is sent, and your portal checks
+again after five minutes.
 
 Which depth a card is built at is the platform's choice too: the project's **Depth** and **Ceiling**
 show in its Settings read-only, and `intent` and `depth` are passed to the platform when it supports

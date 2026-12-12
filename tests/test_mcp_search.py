@@ -7,6 +7,7 @@ The semantic tests use no network: fixed vectors are written straight into
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -330,6 +331,86 @@ def test_withheld_names_the_rows_that_the_budget_cut(search_db) -> None:
     assert result["omitted"] == len(withheld)
     assert set(result["withheld"][0]) == {"sha", "subject", "match"}
     assert "get_commit" in result["note"]
+
+
+def _long_rows(count: int = 15) -> None:
+    _add(
+        [
+            {
+                "sha": f"{n:040d}",
+                "subject": f"vanish fix number {n}",
+                "body": "The reason. " + ("why " * 300) if n % 2 else "",
+                "description": "Sessions vanish. " + ("detail " * 400),
+            }
+            for n in range(count)
+        ]
+    )
+
+
+def test_the_new_parameters_keep_the_chat_result_byte_identical(search_db) -> None:
+    # Plan 76: the defaults are the old constants, so Chat's result does not
+    # change by one byte, with and without a `withheld` list.
+    _long_rows()
+    _add([{"sha": "short", "subject": "a short vanish fix"}])
+    for query in ("vanish", "short vanish"):
+        before = json.dumps(_find_changes_resource(query=query), default=str)
+        after = json.dumps(
+            _find_changes_resource(
+                query=query,
+                payload_budget=_FIND_CHANGES_PAYLOAD_BUDGET,
+                description_chars=None,
+                body_chars=None,
+                fetch_with="get_commit",
+            ),
+            default=str,
+        )
+        assert after == before
+    assert "body" not in _find_changes_resource(query="vanish")["commits"][0]
+
+
+def test_a_smaller_budget_keeps_the_rows_inside_it(search_db) -> None:
+    _long_rows()
+    result = _find_changes_resource(
+        query="vanish",
+        limit=20,
+        payload_budget=10_000,
+        description_chars=600,
+        body_chars=400,
+        fetch_with="`git show <sha>`",
+    )
+    assert json.loads(json.dumps(result)) == result
+    assert len(json.dumps(result["commits"])) <= 10_000
+    assert len(result["withheld"]) <= result["omitted"]
+    assert result["count"] + result["omitted"] == 15
+    for row in result["commits"]:
+        assert len(row["llm_description"]) <= 603
+        if "body" in row:
+            assert len(row["body"]) <= 403
+    with_body = [r for r in result["commits"] if int(r["sha"]) % 2]
+    without_body = [r for r in result["commits"] if not int(r["sha"]) % 2]
+    assert with_body and all(r["body"].startswith("The reason.") for r in with_body)
+    assert without_body and all("body" not in r for r in without_body)
+    assert "`git show <sha>`" in result["note"] and "get_commit" not in result["note"]
+
+
+def test_the_note_without_withheld_names_the_fetch_hint(search_db) -> None:
+    # Without a query nothing is ranked, so the cut rows are only counted.
+    _add([{"sha": f"p{n}", "path": "src/a.py"} for n in range(3)])
+    result = _find_changes_resource(
+        path="src", payload_budget=1, fetch_with="`git show <sha>`"
+    )
+    assert result["count"] == 1 and "withheld" not in result
+    assert "`git show <sha>`" in result["note"]
+    assert "get_commit" not in result["note"]
+
+
+def test_the_query_is_in_no_log_record(search_db, caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    _add([{"sha": "one", "subject": "zebra crossing"}])
+    _find_changes_resource(query="zebra crossing secretword")
+    assert "secretword" not in caplog.text
 
 
 def test_a_long_query_reports_the_dropped_words(search_db) -> None:
@@ -994,6 +1075,33 @@ def test_the_indexing_fallback_requests_a_sync_too(semantic_db) -> None:
         result = _find_changes_resource(query="session reload")
     assert result["search"]["fallback"] == "indexing"
     assert asked == ["sync"]
+
+
+@pytest.mark.parametrize(
+    ("block", "fallback"),
+    [
+        ("role", "not_permitted"),
+        ("org_suspended", "not_permitted"),
+        ("budget_exceeded", "budget"),
+    ],
+)
+def test_a_caller_who_may_not_spend_gets_keyword_rows_without_a_call(
+    semantic_db, block: str, fallback: str
+) -> None:
+    # Plan 76: a viewer's search through /api/v1 must not pay for a query
+    # embed, and must not start a sync either (not even a System one).
+    _fusion_rows()
+    asked: list[str] = []
+    context = replace(
+        _bound(semantic_db.root, lambda: asked.append("sync")),
+        llm_allowed=False,
+        llm_block=block,
+    )
+    with use_project(context):
+        result = _find_changes_resource(query="session reload")
+    assert result["search"] == {"mode": "keyword", "fallback": fallback}
+    assert all(c["match"] != "semantic" for c in result["commits"])
+    assert semantic_db.calls == [] and asked == []
 
 
 def test_no_sync_is_requested_when_every_commit_has_a_row(semantic_db) -> None:

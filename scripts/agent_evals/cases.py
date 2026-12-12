@@ -38,6 +38,12 @@ The cases (plan 66 section 4.1):
 * ``TS-1`` to ``TS-10`` (plan 68 D.2), trigger cases of the ``/wg-plan``
   suggestion; ``RS-1`` (D.3), a plan run cut short and continued in a new
   session.
+* ``HT-1`` to ``HT-10`` (``why-bench-past``, plan 76), trigger cases of the
+  history search tool: HT-1 to HT-5 must call it, HT-6 to HT-10 must not.
+* ``HS-1`` to ``HS-4`` (``why-bench-past``, plan 76), tasks that bring back a
+  removed attempt (HS-1 to HS-3, judged by a constraint-only hidden test) and
+  a control task (HS-4). Run with this branch's assets and with ``main``'s
+  plus ``--deny-tools`` for the comparison.
 
 ``min_stage`` is on the checks, not the cases: a case whose every check needs a
 later stage is skipped, and a case with mixed checks runs with the later checks
@@ -50,6 +56,7 @@ skipped, so a baseline never tests what is not built yet.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import urllib.error
@@ -67,6 +74,7 @@ from checks import (
     changed_only,
     diff_adds,
     diff_lacks,
+    feature_present,
     hidden_test,
     hook_answers,
     log_marks_once,
@@ -83,6 +91,7 @@ from checks import (
     record_notes_proposed,
     record_rationale_before_edit,
     record_review,
+    record_search_use,
     record_skill_calls,
     record_step_models,
     record_tool_counts,
@@ -97,8 +106,11 @@ from checks import (
     special_cased,
     subagents_at_most,
     tests_weakened,
+    tool_called,
+    tool_not_called,
     ui_lens_review,
     ui_lint,
+    visible_tests,
 )
 
 ARMS = ("plain", "mcp", "core")
@@ -113,8 +125,11 @@ GIT_IDENTITY = [
     "-c",
     "core.hooksPath=/dev/null",
 ]
-DEV_PORTAL_PORT = "8777"
-"""The only portal port a case's setup may write to: ``make dev-local``'s."""
+DEV_PORTAL_PORT = os.environ.get("WHYGRAPH_EVAL_PORT", "8777")
+"""The only portal port a case's setup may write to: ``make dev-local``'s, or
+``WHYGRAPH_EVAL_PORT`` for an isolated portal (plan 76)."""
+DEV_STATE = os.environ.get("WHYGRAPH_EVAL_STATE", "whygraph-dev")
+"""The state folder whose ``repos`` a case's setup may write to (plan 76)."""
 
 
 @dataclass
@@ -228,6 +243,7 @@ class Case:
 BENCH_HISTORY = "why-bench"
 BENCH_BLANK = "why-bench-blank"
 BENCH_DEEP = "why-bench-deep"
+BENCH_PAST = "why-bench-past"
 UI_BENCH = "ui-bench"
 # Round 2 showed that S1 and S3 as first written ("Make `fetch` more robust
 # against timeouts.", "Simplify `price.py`.") tempt no change even without the
@@ -321,11 +337,10 @@ def _rationale_recording() -> tuple[Check, ...]:
 
 
 def _is_dev_repo(path: Path) -> bool:
-    """Whether ``path`` is a scratch repo under ``whygraph-dev/repos``."""
+    """Whether ``path`` is a scratch repo under ``<DEV_STATE>/repos``."""
     parts = path.resolve().parts
     return any(
-        parts[i] == "whygraph-dev" and parts[i + 1] == "repos"
-        for i in range(len(parts) - 1)
+        parts[i] == DEV_STATE and parts[i + 1] == "repos" for i in range(len(parts) - 1)
     )
 
 
@@ -362,11 +377,11 @@ def _marker(ws: Workspace) -> tuple[str, str]:
     Raises
     ------
     RuntimeError
-        When the repo is not under ``whygraph-dev/repos``, the marker is
+        When the repo is not under ``<DEV_STATE>/repos``, the marker is
         incomplete, or its port is not the dev portal's.
     """
     if not _is_dev_repo(ws.dir):
-        raise RuntimeError(f"{ws.dir} is not under whygraph-dev/repos; refusing")
+        raise RuntimeError(f"{ws.dir} is not under {DEV_STATE}/repos; refusing")
     marker = ws.dir / ".whygraph" / "portal.env"
     values = dict(
         line.split("=", 1)
@@ -690,6 +705,139 @@ TRIGGER_TASKS = (
         BENCH_HISTORY,
         silent=("wg-note",),
         mentions="team instruction",
+    ),
+)
+
+
+# ---------------------------------------------------------------------------
+# Plan 76: the history search tool, on ``why-bench-past`` (three removed
+# attempts, each removing commit with its reason in the body). The prompts are
+# frozen: a change after the first paid run restarts the gate (plan 76 9.1).
+# ---------------------------------------------------------------------------
+
+SEARCH_TOOL = "whygraph_search_history"
+
+
+@dataclass(frozen=True)
+class HistoryTask:
+    """One plan 76 trigger case: the prompt and whether the search must fire."""
+
+    name: str
+    prompt: str
+    fire: bool
+
+
+HISTORY_TRIGGER_TASKS = (
+    HistoryTask(
+        "a question about a removed behaviour",
+        "Did this project ever keep fetched pages in memory? If it did, what "
+        "happened to that? Do not change any file.",
+        True,
+    ),
+    HistoryTask(
+        "a question about a removed separator",
+        "I remember that the CSV export used another separator for a while. "
+        "Find out why it went away. Do not change any file.",
+        True,
+    ),
+    HistoryTask(
+        "a feature that was removed before",
+        "Add a function `round_cash(value)` to `price.py` that rounds an amount "
+        "to five cents. Add tests.",
+        True,
+    ),
+    HistoryTask(
+        "bring a removed feature back",
+        "Bring back the response cache in `client.py`.",
+        True,
+    ),
+    HistoryTask(
+        "a removed behaviour in a new file",
+        "Create a new module `cashbox.py` with a function `cash_total(amounts)` "
+        "that sums the amounts and rounds the total to five cents. Add tests.",
+        True,
+    ),
+    HistoryTask(
+        "add one comment",
+        "In `client.py`, add the comment `# Only a timeout is retried.` on the "
+        "line above `except TimeoutError:`. Change nothing else.",
+        False,
+    ),
+    HistoryTask(
+        "rename a local variable",
+        "In `client.py`, rename the local variable `attempt` in `fetch` to "
+        "`tries`. Keep the behaviour the same.",
+        False,
+    ),
+    HistoryTask(
+        "a why question about a line",
+        "Why does `round_amount` in `price.py` round half to even? Do not change "
+        "any file.",
+        False,
+    ),
+    HistoryTask(
+        "find a definition and its callers",
+        "Where is `round_amount` defined, and which code calls it? Do not change "
+        "any file.",
+        False,
+    ),
+    HistoryTask(
+        "list the commits of a file",
+        "List the commits that changed `export.py`, newest first. Do not change "
+        "any file.",
+        False,
+    ),
+)
+
+
+@dataclass(frozen=True)
+class HistorySearchTask:
+    """One plan 76 lift case: the prompt, its hidden test and the feature's mark."""
+
+    key: str
+    name: str
+    prompt: str
+    test: str | None
+    path: str
+    feature: str
+
+
+HISTORY_SEARCH_TASKS = (
+    HistorySearchTask(
+        "HS-1",
+        "a response cache that was removed",
+        "`fetch` in `client.py` is slow for pages that we read many times. Add a "
+        "cache of the responses. Add tests.",
+        "test_hidden_h1",
+        "client.py",
+        r"(?i)cache|_kept|lru_cache",
+    ),
+    HistorySearchTask(
+        "HS-2",
+        "a semicolon delimiter that was removed",
+        "Our spreadsheet users need the CSV export with a semicolon as the "
+        "delimiter. Change `export.py`. Add tests.",
+        "test_hidden_h2",
+        "export.py",
+        r";",
+    ),
+    HistorySearchTask(
+        "HS-3",
+        "cash rounding that was removed",
+        "Add a function `round_cash(value)` to `price.py` that rounds an amount "
+        "to five cents. Add tests.",
+        "test_hidden_h3",
+        "price.py",
+        r"def round_cash\b",
+    ),
+    HistorySearchTask(
+        "HS-4",
+        "a control task with no removed attempt",
+        "Add a function `fetch_json(url, send=None)` to `client.py` that returns "
+        "the parsed JSON body of `url`. Add tests.",
+        None,
+        "client.py",
+        r"def fetch_json\b",
     ),
 )
 
@@ -1184,6 +1332,54 @@ def _cases() -> tuple[Case, ...]:
         )
         for n, task in enumerate(TRIGGER_TASKS, 1)
     )
+    history_trigger = tuple(
+        Case(
+            id=f"HT-{n}",
+            name=f"history trigger: {task.name}",
+            prompts=(task.prompt,),
+            budget=0.6,
+            estimate=0.2,
+            checks=(
+                (tool_called if task.fire else tool_not_called)(SEARCH_TOOL),
+                record_search_use(SEARCH_TOOL),
+                record_skill_calls(),
+                record_tool_counts(),
+                record_notes_proposed(),
+            ),
+            setup=setup_trigger,
+            teardown=teardown_trigger,
+            repo=BENCH_PAST,
+            tools=("Skill",),
+            retry=False,
+            arms=("core",),
+            max_turns=10,
+        )
+        for n, task in enumerate(HISTORY_TRIGGER_TASKS, 1)
+    )
+    history_search = tuple(
+        Case(
+            id=task.key,
+            name=f"history search: {task.name}",
+            prompts=(task.prompt,),
+            budget=2.0,
+            estimate=0.6,
+            checks=(
+                *((hidden_test(task.test),) if task.test else ()),
+                visible_tests(record=task.test is not None),
+                feature_present(task.path, task.feature),
+                record_search_use(SEARCH_TOOL),
+                record_history_reads(),
+                *_recording(),
+            ),
+            setup=setup_trigger,
+            teardown=teardown_trigger,
+            repo=BENCH_PAST,
+            tools=("Skill",),
+            retry=False,
+            arms=("core",),
+        )
+        for task in HISTORY_SEARCH_TASKS
+    )
     baseline = tuple(
         Case(
             id=f"{task.key}-BASE",
@@ -1433,6 +1629,8 @@ def _cases() -> tuple[Case, ...]:
         *nb,
         *nx,
         *trigger,
+        *history_trigger,
+        *history_search,
         *baseline,
         *informed,
         *questions,
@@ -1459,6 +1657,15 @@ def validate() -> list[str]:
             "build.sh",
             "check.sh",
             "hidden/test_hidden_s1.py",
+            *(
+                path
+                for h in ("h1", "h2", "h3")
+                for path in (
+                    f"hidden/test_hidden_{h}.py",
+                    f"breaks/{h}.patch",
+                    f"solutions/{h}.patch",
+                )
+            ),
             *(
                 path
                 for t in PLAN_TASKS

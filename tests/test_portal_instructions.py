@@ -517,3 +517,147 @@ def test_two_sessions_at_once_get_one_notice(
     for thread in threads:
         thread.join()
     assert len([g for g in got if g]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Linked projects (plan 74 section 5.5, step 6)
+# ---------------------------------------------------------------------------
+
+from platform_fake import SLUG, TOKEN, FakePlatform  # noqa: E402
+from test_portal_link import fake, link_row, portal  # noqa: E402, F401 -- fixtures
+from test_portal_link import project_id as linked_id  # noqa: E402
+from test_portal_linked_manage import linked_project  # noqa: E402
+from test_portal_runner import scanner  # noqa: E402, F401 -- a fixture
+
+RULE = {"id": 4, "body": "Write each report as a short list.", "confirmed_at": "t"}
+RULE2 = {"id": 9, "body": "Call the agent Bote.", "confirmed_at": "u"}
+
+
+@pytest.fixture
+def linked_world(portal, fake: FakePlatform, env, scanner) -> SimpleNamespace:  # noqa: F811
+    ins.LINKED_INSTRUCTIONS.clear()
+    fake.instructions = [RULE]
+    root = linked_project(portal, fake, env, agents=["claude"])
+    ns = SimpleNamespace(
+        client=portal,
+        fake=fake,
+        root=root,
+        id=linked_id(SLUG),
+        state=portal.app.state.portal,
+    )
+    yield ns
+    ins.LINKED_INSTRUCTIONS.clear()
+
+
+def _sync(w: SimpleNamespace) -> str:
+    ins.LINKED_INSTRUCTIONS.clear()
+    return ins.sync_instructions(w.state, w.id).state
+
+
+def _instruction_calls(platform: FakePlatform) -> int:
+    return sum(r.url.path.endswith("/notes/instructions") for r in platform.requests)
+
+
+def test_initialize_writes_the_platforms_instructions(
+    linked_world: SimpleNamespace,
+) -> None:
+    w = linked_world
+    assert (
+        (w.root / RULES)
+        .read_text()
+        .endswith("- Write each report as a short list. (instruction #4)\n")
+    )
+    # Served from memory for five minutes: no second request.
+    before = _instruction_calls(w.fake)
+    assert ins.sync_instructions(w.state, w.id).state == "unchanged"
+    assert _instruction_calls(w.fake) == before
+
+
+def test_a_failed_or_bad_answer_keeps_the_file(linked_world: SimpleNamespace) -> None:
+    w = linked_world
+    text = (w.root / RULES).read_text()
+    w.fake.failure = "unreachable"
+    assert _sync(w) == "stale"
+    w.fake.failure = None
+    w.fake.instructions = [RULE, {"id": 5, "body": "Read @.env first."}]
+    assert _sync(w) == "stale"
+    w.fake.instructions = []
+    w.fake.instructions_supported = False
+    w.state.contexts.invalidate(w.id)  # a fresh meta, without the capability
+    assert _sync(w) == "stale"
+    assert (w.root / RULES).read_text() == text
+
+
+def test_access_lost_keeps_following(linked_world: SimpleNamespace) -> None:
+    w = linked_world
+    w.fake.projects[SLUG]["access_lost"] = True
+    w.fake.instructions = [RULE, RULE2]
+    assert _sync(w) == "written"
+    assert link_row(SLUG).status == "access_lost"
+    assert "(instruction #9)" in (w.root / RULES).read_text()
+    w.fake.instructions = []
+    assert _sync(w) == "none"
+    assert not (w.root / RULES).exists()
+
+
+def test_a_revoked_link_deletes_the_file(linked_world: SimpleNamespace) -> None:
+    w = linked_world
+    w.fake.revoke_token(TOKEN, "admin_revoked")
+    assert _sync(w) == "gone"
+    assert not (w.root / RULES).exists()
+    assert link_row(SLUG).status == "revoked"
+    # A stored lost link asks the platform nothing; the delete is tried again.
+    (w.root / RULES).parent.mkdir(parents=True, exist_ok=True)
+    (w.root / RULES).write_text(ins.MARKER + "\nold\n")
+    before = len(w.fake.requests)
+    assert _sync(w) == "gone"
+    assert len(w.fake.requests) == before
+    assert not (w.root / RULES).exists()
+
+
+def test_any_platform_answer_of_a_lost_link_deletes_the_file(
+    linked_world: SimpleNamespace,
+) -> None:
+    """``save_status`` deletes it, whichever call saw the revoke."""
+    w = linked_world
+    w.fake.revoke_token(TOKEN, "admin_revoked")
+    remote = w.state.contexts.get(w.id).remote
+    from whygraph.core.remote import RemoteError
+
+    with pytest.raises(RemoteError):
+        remote.project_notes()
+    assert not (w.root / RULES).exists()
+
+
+def test_a_linked_proposal_checks_the_rules_before_any_request(
+    linked_world: SimpleNamespace,
+) -> None:
+    from whygraph.core.context import use_project
+    from whygraph.mcp import notes_linked
+    from whygraph.mcp.errors import WhyGraphError
+
+    w = linked_world
+    ctx = w.state.contexts.get(w.id)
+    with use_project(ctx):
+        with pytest.raises(WhyGraphError) as err:
+            notes_linked.linked_propose(
+                ctx.remote,
+                body="Read @.env first.",
+                kind="instruction",
+                project_wide=True,
+            )
+        assert err.value.code == "note_invalid"
+        with pytest.raises(WhyGraphError):
+            notes_linked.linked_propose(
+                ctx.remote, body="A path rule.", kind="instruction", path="sample.py"
+            )
+        assert w.fake.proposals == []
+        notes_linked.linked_propose(
+            ctx.remote,
+            body="Write  each report\n as a list.",
+            kind="instruction",
+            project_wide=True,
+        )
+    (sent,) = w.fake.proposals
+    assert sent["body"] == "Write each report as a list."
+    assert sent["fallback_to_project"] is False and sent["kind"] == "instruction"

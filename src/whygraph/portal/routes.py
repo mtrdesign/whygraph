@@ -2104,6 +2104,11 @@ def _add_platform(
         state.pending_links.pop(body.link_id, org_id)
         state.contexts.invalidate(existing)
         LINKED_NOTES.drop_project(existing)
+        # After the invalidate, so the sync reads with the new token (plan 74).
+        instructions.LINKED_INSTRUCTIONS.drop_project(existing)
+        instructions.sync_instructions(
+            state, existing, timeout=instructions.RECONNECT_TIMEOUT_SECONDS
+        )
         return existing
     try:
         with get_session() as session:
@@ -2908,6 +2913,7 @@ def _remove_project(
     state.migrations.forget(project.db_path)
     state.contexts.invalidate(project.id)
     LINKED_NOTES.drop_project(project.id)
+    instructions.LINKED_INSTRUCTIONS.drop_project(project.id)
     state.depth_profiles.discard(project.id)
 
     hooks = None

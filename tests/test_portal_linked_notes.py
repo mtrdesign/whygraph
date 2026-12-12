@@ -122,3 +122,99 @@ def test_a_slow_read_is_platform_slow_and_the_link_stays_ok():
     with pytest.raises(RemoteError) as err:
         remote.notes_for("a.py", timeout=HOOK_TIMEOUT)
     assert (err.value.status, err.value.reason) == ("ok", "platform_slow")
+
+
+# ---------------------------------------------------------------------------
+# Team instructions (plan 74 section 5.5)
+# ---------------------------------------------------------------------------
+
+RULE = {"id": 4, "body": "Write each report as a short list.", "confirmed_at": "t"}
+INSTRUCTION = {
+    "body": "Write each report as a short list.",
+    "kind": "instruction",
+    "anchor": {"kind": "project"},
+    "fallback_to_project": False,
+}
+
+
+def test_instructions_are_items_also_with_access_lost():
+    fake = FakePlatform()
+    fake.instructions = [RULE]
+    remote = _make(fake)
+    got = remote.instructions()
+    assert (got.outcome, got.items) == ("items", (RULE,))
+    fake.projects[SLUG]["access_lost"] = True
+    got = remote.instructions()
+    assert got.outcome == "items" and remote.status == "access_lost"
+
+
+def test_a_revoked_link_is_gone_and_a_failure_is_failed():
+    fake = FakePlatform()
+    remote = _make(fake)
+    fake.failure = "unreachable"
+    assert remote.instructions().outcome == "failed"
+    fake.failure = None
+    fake.revoke_token()
+    assert remote.instructions().outcome == "gone"
+
+
+@pytest.mark.parametrize(("status", "code"), [(429, "throttled"), (503, "busy")])
+def test_a_busy_platform_is_failed_and_keeps_the_capabilities(status, code):
+    fake = FakePlatform()
+    remote = _make(fake)
+    remote.instructions()
+    fake.responses["notes_instructions"] = (status, {"error": code, "code": code})
+    assert remote.instructions().outcome == "failed"
+    assert remote._capabilities is not None
+    assert remote.status == "ok" or status == 503
+
+
+def test_a_bad_reply_is_failed():
+    fake = FakePlatform()
+    remote = _make(fake)
+    fake.instructions = [{"id": 0, "body": "x"}]
+    assert remote.instructions().outcome == "failed"
+
+
+def test_an_older_platform_is_unsupported_and_meta_is_read_again_later(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from whygraph.portal import linked
+
+    clock = [1000.0]
+    monkeypatch.setattr(linked.time, "monotonic", lambda: clock[0])
+    fake = FakePlatform(instructions_supported=False)
+    fake.instructions = [RULE]
+    remote = _make(fake)
+    assert remote.instructions().outcome == "unsupported"
+    assert remote.instructions().outcome == "unsupported"
+    assert _paths(fake).count("/api/v1/meta") == 1
+    assert "/notes/instructions" not in " ".join(_paths(fake))
+    fake.instructions_supported = True  # the platform was updated
+    clock[0] += linked.META_REFRESH_SECONDS + 1
+    assert remote.instructions().outcome == "items"
+    assert _paths(fake).count("/api/v1/meta") == 2
+
+
+def test_a_refused_route_forgets_the_capabilities():
+    """A rolled-back platform: meta was cached with the capability."""
+    fake = FakePlatform()
+    remote = _make(fake)
+    remote.instructions()
+    fake.instructions_supported = False  # the route answers 422 now
+    got = remote.instructions()
+    assert got.outcome == "failed" and remote._capabilities is None
+    # The next call reads meta, which no longer lists it: unsupported.
+    assert remote.instructions().outcome == "unsupported"
+
+
+def test_an_instruction_proposal_to_an_older_platform_is_refused_locally():
+    fake = FakePlatform(instructions_supported=False)
+    remote = _make(fake)
+    with pytest.raises(RemoteError) as err:
+        remote.propose_note(INSTRUCTION)
+    assert err.value.reason == "note_unsupported"
+    assert "cannot take team instructions yet" in str(err.value)
+    assert fake.proposals == []
+    # Any other kind still goes through.
+    assert remote.propose_note(PAYLOAD)["note_id"] == 7

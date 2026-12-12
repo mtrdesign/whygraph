@@ -49,6 +49,7 @@ from .errors import WhyGraphError
 from .evidence import default_remote_refs, path_tracked_at
 from .notes import (
     ANCHOR_KINDS,
+    INSTRUCTION_KIND,
     MAX_REFS,
     ProposeNoteResult,
     _check_kind,
@@ -64,6 +65,7 @@ from .notes import (
     _resolve_symbol_for_write,
     _SHA_RE,
     _validate_path,
+    check_instruction,
     refuse_secret_text,
 )
 from .targets import Target
@@ -172,6 +174,9 @@ def linked_propose(
     ):
         raise _invalid("unknown area: anchor to a configured area")
     refuse_secret_text(text, columns.get("check_text"), columns.get("check_glob"), area)
+    if note_kind == INSTRUCTION_KIND:
+        # The rules of plan 74, before any request: project anchor only.
+        text = check_instruction(text, asked["kind"])
     ref_items = _parse_refs(refs)
     local = _local_anchor(asked)
 
@@ -188,7 +193,8 @@ def linked_propose(
         "body": text,
         "kind": note_kind,
         "anchor": sent,
-        "fallback_to_project": True,
+        # An instruction never falls back: its anchor is the project already.
+        "fallback_to_project": note_kind != INSTRUCTION_KIND,
         "refs": kept,
     }
     if columns.get("check_kind") is not None:

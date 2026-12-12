@@ -34,6 +34,7 @@ import logging
 import os
 import subprocess
 import threading
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from sqlmodel import select
 
 from whygraph.core.context import ProjectContext, use_project
+from whygraph.core.remote import RemoteInstructions, RemoteProject
 from whygraph.core.safe_paths import UnsafePathError, check_inside
 from whygraph.mcp import notes
 from whygraph.mcp.errors import WhyGraphError
@@ -288,7 +290,119 @@ def _platform_instructions(
     """The set from a linked project's platform (plan 74 section 5.5)."""
     if ctx.remote is None:
         return Instructions("failed", reason="the project has no platform link")
-    return Instructions("failed", reason="linked delivery is not available yet")
+    got = LINKED_INSTRUCTIONS.get(project_id, ctx.remote, timeout=timeout)
+    if got.outcome != "items":
+        return Instructions(got.outcome, reason=got.reason)
+    items, reason = check_items(got.items)
+    if reason is not None:
+        return Instructions("failed", reason=reason)
+    return Instructions("items", items)
+
+
+LINKED_TTL_SECONDS = 5 * 60
+"""How long a platform's answer is served from memory."""
+
+LINKED_FAIL_BACKOFF_SECONDS = 60
+"""After a failed read, how long a miss answers ``failed`` without a request."""
+
+RECONNECT_TIMEOUT_SECONDS = 5.0
+"""The platform read's budget when a reconnect brings the file up to date."""
+
+
+class LinkedInstructionsCache:
+    """The platform's team instructions for linked projects, in memory.
+
+    The shape of :class:`~whygraph.portal.agent_hook_routes.LinkedNotesCache`,
+    in its own class because that one answers ``[]`` for a failure, and an
+    empty set here would delete the file. Entries are keyed by
+    ``(project id, platform origin, remote slug)``; ``items`` and
+    ``unsupported`` answers are served for :data:`LINKED_TTL_SECONDS`.
+    A read is single-flight per key and holds no lock during the request;
+    a follower waits for the leader at most its own ``timeout``. A failure
+    starts a :data:`LINKED_FAIL_BACKOFF_SECONDS` backoff; ``gone`` drops
+    the project's entries.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: dict[tuple, tuple[float, RemoteInstructions]] = {}
+        self._inflight: dict[tuple, threading.Event] = {}
+        self._backoff: dict[int, float] = {}
+
+    def get(
+        self, project_id: int, remote: RemoteProject, *, timeout: float | None
+    ) -> RemoteInstructions:
+        """The platform's answer, from memory or one request; never raises."""
+        key = _linked_key(project_id, remote)
+        with self._lock:
+            now = time.monotonic()
+            entry = self._entries.get(key)
+            if entry is not None and now - entry[0] < LINKED_TTL_SECONDS:
+                return entry[1]
+            if self._backoff.get(project_id, 0.0) > now:
+                return RemoteInstructions(
+                    "failed", reason="the platform failed a moment ago"
+                )
+            event = self._inflight.get(key)
+            leader = event is None
+            if leader:
+                event = threading.Event()
+                self._inflight[key] = event
+        assert event is not None
+        if not leader:
+            event.wait(timeout if timeout is not None else LINKED_TTL_SECONDS)
+            with self._lock:
+                entry = self._entries.get(key)
+            if entry is not None:
+                return entry[1]
+            return RemoteInstructions("failed", reason="the platform did not answer")
+        try:
+            try:
+                got = remote.instructions(timeout=timeout)
+            except Exception as exc:  # noqa: BLE001 - a read never raises
+                got = RemoteInstructions("failed", reason=type(exc).__name__)
+            with self._lock:
+                now = time.monotonic()
+                if got.outcome in ("items", "unsupported"):
+                    self._entries[key] = (now, got)
+                    self._backoff.pop(project_id, None)
+                elif got.outcome == "gone":
+                    self._drop_locked(project_id)
+                else:
+                    self._backoff[project_id] = now + LINKED_FAIL_BACKOFF_SECONDS
+            return got
+        finally:
+            with self._lock:
+                self._inflight.pop(key, None)
+            event.set()
+
+    def drop_project(self, project_id: int) -> None:
+        """Forget every entry and the backoff of local project ``project_id``."""
+        with self._lock:
+            self._drop_locked(project_id)
+
+    def clear(self) -> None:
+        """Forget everything (tests)."""
+        with self._lock:
+            self._entries.clear()
+            self._backoff.clear()
+
+    def _drop_locked(self, project_id: int) -> None:
+        for key in [k for k in self._entries if k[0] == project_id]:
+            del self._entries[key]
+        self._backoff.pop(project_id, None)
+
+
+def _linked_key(project_id: int, remote: RemoteProject) -> tuple:
+    """``(project id, platform origin, remote slug)``."""
+    return (
+        project_id,
+        getattr(remote, "platform_origin", None),
+        getattr(remote, "slug", None),
+    )
+
+
+LINKED_INSTRUCTIONS = LinkedInstructionsCache()
 
 
 # ---------------------------------------------------------------------------
@@ -676,6 +790,9 @@ def forget_notice(project_id: int) -> None:
 
 
 __all__ = [
+    "LINKED_INSTRUCTIONS",
+    "RECONNECT_TIMEOUT_SECONDS",
+    "LinkedInstructionsCache",
     "GONE_NOTICE",
     "NOTICE_MAX_IDS",
     "EXCLUDE_LINE",

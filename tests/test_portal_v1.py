@@ -76,7 +76,13 @@ from whygraph.portal import db as portal_db
 from whygraph.portal import orgs
 from whygraph.portal import policy, v1_routes
 from whygraph.portal.config_layers import load_layer, save_layer
-from whygraph.portal.models import Membership, Organization, Project, User
+from whygraph.portal.models import (
+    ConnectionToken,
+    Membership,
+    Organization,
+    Project,
+    User,
+)
 from whygraph.portal.v1_routes import GIT_BUDGET, MAX_BODY_BYTES, org_limit
 from whygraph.scan.git_crawler import GitCrawler
 from whygraph.services.git import GitError, Repository
@@ -1987,3 +1993,70 @@ def test_project_put_depth_and_ceiling(v1: V1World) -> None:
     assert not_offered.status_code == 422, not_offered.text
     stored = v1.client.get(url).json()["config"]["rationale"]
     assert stored["max_depth"] == "low"
+
+
+# ---------------------------------------------------------------------------
+# Team instructions (plan 74 section 5.4)
+# ---------------------------------------------------------------------------
+
+
+def test_v1_instructions_are_every_confirmed_one_oldest_first(
+    v1: V1World, counted: list[str]
+) -> None:
+    from whygraph.api_v1 import InstructionsOut
+
+    cy = _uid(v1, "cy")
+    later, earlier, pending, plain, retired = seed_notes(
+        v1,
+        {
+            "kind": "instruction",
+            "body": "Call the agent Bote.",
+            "confirmed_by": cy,
+            "confirmed_at": "2026-11-03T00:00:00+00:00",
+        },
+        {
+            "kind": "instruction",
+            "body": "Write your reports in STE.",
+            # Self-confirmed by a member: still delivered, an admin rule decides.
+            "proposed_by": cy,
+            "confirmed_by": cy,
+            "confirmed_at": "2026-11-02T00:00:00+00:00",
+        },
+        {"kind": "instruction", "status": "proposed", "confirmed_at": None},
+        {"kind": "decision", "confirmed_by": cy},
+        {
+            "kind": "instruction",
+            "status": "retired",
+            "confirmed_by": cy,
+            "retired_by": cy,
+            "retire_reason": "outdated",
+        },
+    )
+    response = call(v1, "GET", "/notes/instructions")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    InstructionsOut.model_validate(body)
+    assert [i["id"] for i in body["instructions"]] == [earlier, later]
+    assert set(body["instructions"][0]) == {"id", "body", "confirmed_at"}
+    assert StatusOut.model_validate(body["project"]).slug == SLUG
+    _no_wire_identity(body, cy)
+    assert counted == []  # a poll is not agent activity
+    # The kind never reaches the older routes.
+    listed = call(v1, "GET", "/notes/project").json()["notes"]
+    assert {n["id"] for n in listed} <= {plain}
+    assert call(v1, "GET", f"/notes/{later}").json()["code"] == "not_found"
+    assert pending and retired
+
+
+def test_v1_instructions_poll_never_touches_the_token(v1: V1World) -> None:
+    with portal_db.get_session() as session:
+        row = session.exec(select(ConnectionToken)).first()
+        assert row is not None
+        row.last_used_at = None
+        session.add(row)
+    assert call(v1, "GET", "/notes/instructions").status_code == 200
+    with portal_db.get_session() as session:
+        assert session.exec(select(ConnectionToken)).first().last_used_at is None
+    assert call(v1, "GET", "/notes/project").status_code == 200
+    with portal_db.get_session() as session:
+        assert session.exec(select(ConnectionToken)).first().last_used_at is not None

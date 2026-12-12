@@ -1229,6 +1229,7 @@ def test_meta_is_public_on_every_host(cn: SimpleNamespace) -> None:
                 "plans",
                 "rationale_depth",
                 "notes",
+                "note_instructions",
             ],
             "base_origin": PROD_BASE,  # the same on every host
         }
@@ -1463,6 +1464,7 @@ V1_REQUESTS: dict[tuple[str, str], tuple[int, str | None, dict]] = {
     ),
     (f"{_V1}/notes/for", "POST"): (200, None, {"json": {"path": "sample.py"}}),
     (f"{_V1}/notes/project", "GET"): (200, None, {}),
+    (f"{_V1}/notes/instructions", "GET"): (200, None, {}),
     (f"{_V1}/notes/{{note_id}}", "GET"): (404, "not_found", {}),
 }
 """How the bearer sweep calls each ``/api/v1`` project route, and the

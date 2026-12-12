@@ -1467,6 +1467,7 @@ V1_ROUTES = {
     (f"{_V1}/notes", "POST"),
     (f"{_V1}/notes/for", "POST"),
     (f"{_V1}/notes/project", "GET"),
+    (f"{_V1}/notes/instructions", "GET"),
     (f"{_V1}/notes/{{note_id}}", "GET"),
 }
 """Production's bearer-only ``/api/v1`` project routes (M2e plan section 4.3):
@@ -1601,6 +1602,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     (f"{_V1}/notes", "POST"): _CHAT,
     (f"{_V1}/notes/for", "POST"): _READ,
     (f"{_V1}/notes/project", "GET"): _READ,
+    (f"{_V1}/notes/instructions", "GET"): _READ,
     (f"{_V1}/notes/{{note_id}}", "GET"): _READ,
     # Project management: project_access(...)
     (_P, "GET"): _READ,

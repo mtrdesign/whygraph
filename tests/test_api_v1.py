@@ -18,11 +18,13 @@ from whygraph.api_v1 import (
     API_VERSION,
     MAX_HUNKS,
     MAX_ORIGINS,
+    NOTE_INSTRUCTIONS_CAPABILITY,
     NOTES_CAPABILITY,
     ErrorOut,
     EvidenceIn,
     EvidenceOut,
     HunkIn,
+    InstructionsOut,
     NoteAnchorIn,
     NoteAnchorOut,
     NoteCheckIn,
@@ -676,6 +678,24 @@ def _literal_args(model, field: str) -> tuple[str, ...]:
 
 def test_notes_capability_name() -> None:
     assert NOTES_CAPABILITY == "notes"
+    assert NOTE_INSTRUCTIONS_CAPABILITY == "note_instructions"
+
+
+def test_instructions_wire_limits_are_wider_than_the_rules() -> None:
+    from pydantic import ValidationError
+
+    body = "x" * notes.INSTRUCTION_MAX_CHARS * 2
+    InstructionsOut.model_validate(
+        {"instructions": [{"id": 1, "body": body, "confirmed_at": "t"}]}
+    )
+    for bad in (
+        {"instructions": [{"id": 0, "body": "x"}]},
+        {"instructions": [{"id": 1, "body": "x" * 1001}]},
+        {"instructions": [{"id": n, "body": "x"} for n in range(1, 202)]},
+    ):
+        with pytest.raises(ValidationError):
+            InstructionsOut.model_validate(bad)
+    assert _literal_args(NoteProposeIn, "kind")[-1] == "instruction"
 
 
 def test_note_literals_mirror_the_domain() -> None:

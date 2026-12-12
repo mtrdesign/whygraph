@@ -10,13 +10,13 @@
       "anchor_state": "current",
       "body": "Prefer pure functions here.",
       "edited_on_confirm": false,
-      "id": 3,
+      "id": 4,
       "kind": "convention",
       "refs": [],
       "source": "mcp",
       "status": "proposed"
     },
-    "note_id": 3,
+    "note_id": 4,
     "project": {
       "access_lost": false,
       "clone_url": "http://127.0.0.1:9/acme/api.git",

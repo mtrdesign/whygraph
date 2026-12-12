@@ -973,6 +973,23 @@ def get_project_notes(
     return {"notes": out, "project": status}
 
 
+@v1_router.get("/notes/instructions")
+def get_instructions(
+    project: BoundProject = Depends(_PROJECT),
+    principal: Principal = Depends(v1_user),
+    _limit: None = Depends(_light),
+) -> dict:
+    """Every confirmed team instruction, oldest first (``InstructionsOut``, plan 74).
+
+    No link-trusted filter: only a project admin confirms one. Not counted
+    as agent activity: a local portal polls it every 15 minutes.
+    """
+    status = _status(project, principal)
+    with _note_errors():
+        found = notes.confirmed_instructions()
+    return {"instructions": [dict(item) for item in found], "project": status}
+
+
 def _trusted_note_resource(note_id: int, admins: frozenset[str]) -> dict:
     """``whygraph://note/{id}`` for a linked agent: confirmed and link-trusted only.
 

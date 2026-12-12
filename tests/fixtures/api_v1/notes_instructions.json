@@ -1,0 +1,27 @@
+{
+  "body": {
+    "instructions": [
+      {
+        "body": "Write each report as a short list.",
+        "confirmed_at": "<time>",
+        "id": 3
+      }
+    ],
+    "project": {
+      "access_lost": false,
+      "clone_url": "http://127.0.0.1:9/acme/api.git",
+      "default_branch": "main",
+      "github_full_name": "acme/api",
+      "last_scan_at": null,
+      "last_scanned_head": null,
+      "name": "Api project",
+      "plans_dir": "docs/plans",
+      "project_role": "admin",
+      "rationale_depth": "auto",
+      "rationale_max_depth": "medium",
+      "role": "owner",
+      "slug": "api"
+    }
+  },
+  "status": 200
+}

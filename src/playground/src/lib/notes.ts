@@ -16,6 +16,7 @@ export const KIND_LABEL: Record<NoteKind, string> = {
   gotcha: "Gotcha",
   convention: "Convention",
   purpose: "Project purpose",
+  instruction: "Team instruction",
 };
 
 /** A note an analysis run suggested from history (a purpose note is not one). */

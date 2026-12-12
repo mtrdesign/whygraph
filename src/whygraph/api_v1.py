@@ -108,7 +108,9 @@ NOTES_CAPABILITY = "notes"
 """The ``meta`` capability of a platform that serves the four ``/notes``
 routes (plan 63)."""
 
-NoteKind = Literal["decision", "constraint", "gotcha", "convention", "purpose"]
+NoteKind = Literal[
+    "decision", "constraint", "gotcha", "convention", "purpose", "instruction"
+]
 """A note kind (mirrors ``mcp.notes.NOTE_KINDS``; a test keeps them equal)."""
 
 AnchorKind = Literal["project", "area", "path", "range", "symbol"]
@@ -508,7 +510,7 @@ class NoteProposeIn(_In):
     """
 
     body: StrictStr = Field(min_length=1, max_length=1000)
-    kind: Literal["decision", "constraint", "gotcha", "convention"]
+    kind: Literal["decision", "constraint", "gotcha", "convention", "instruction"]
     anchor: NoteAnchorIn
     fallback_to_project: StrictBool = True
     refs: list[Annotated[StrictStr, Field(pattern=_NOTE_REF)]] = Field(

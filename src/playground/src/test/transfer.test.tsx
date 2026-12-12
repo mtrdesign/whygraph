@@ -29,6 +29,7 @@ const result = (over: Partial<ImportResult> = {}): ImportResult => ({
     skipped_purpose: 0,
     skipped_oversize: 0,
     skipped_denied: 0,
+    skipped_instruction: 0,
     refs_unresolved: 0,
     revision_unlinked: 0,
     downgraded: 0,

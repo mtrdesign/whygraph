@@ -2662,7 +2662,7 @@ export const onboardingApi = {
 
 // ---- project notes ----------------------------------------------------------
 
-export type NoteKind = "decision" | "constraint" | "gotcha" | "convention" | "purpose";
+export type NoteKind = "decision" | "constraint" | "gotcha" | "convention" | "purpose" | "instruction";
 export type NoteStatus = "proposed" | "confirmed" | "retired";
 export type NoteAnchorKind = "project" | "area" | "path" | "symbol" | "range";
 export type NoteAnchorState = "current" | "changed" | "missing" | "unknown" | "n/a";
@@ -2720,6 +2720,7 @@ export interface ImportResult {
     skipped_purpose: number;
     skipped_oversize: number;
     skipped_denied: number;
+    skipped_instruction: number;
     refs_unresolved: number;
     revision_unlinked: number;
     downgraded: number;

@@ -3260,3 +3260,32 @@ def test_find_notes_project_wide_returns_the_confirmed_purpose(
     notes = _result(notes_registry, "find_notes", project_wide=True)["notes"]
     assert [n["id"] for n in notes] == [note_id]
     assert notes[0]["kind"] == "purpose"
+
+
+def test_chat_never_reads_or_proposes_a_team_instruction(
+    note_project, notes_registry
+) -> None:
+    """Plan 74: an instruction is for Claude Code only, never Chat's data."""
+    instruction = _propose(
+        "Call the agent Bote.", PROJECT, kind="instruction", actor="u1"
+    )["id"]
+    from whygraph.mcp import notes as notes_domain
+
+    notes_domain.confirm(instruction, actor_uid="admin", actor_can_configure=True)
+    wide = _confirmed(PROJECT, _SECRET)
+
+    def ids(**args) -> list[int]:
+        return [n["id"] for n in _result(notes_registry, "find_notes", **args)["notes"]]
+
+    assert ids() == [wide]
+    assert ids(project_wide=True) == [wide]
+    assert ids(query="Bote") == []
+    assert chat_tools._project_wide_note_count() == 1
+    refused = _result(
+        notes_registry,
+        "propose_note",
+        body="Call the agent Bote twice.",
+        kind="instruction",
+        anchor=PROJECT,
+    )
+    assert "error" in json.dumps(refused)

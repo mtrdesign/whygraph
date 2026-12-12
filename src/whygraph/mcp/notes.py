@@ -83,8 +83,28 @@ from .errors import WhyGraphError, log_tool_errors
 from .structured import structured
 from .targets import Target
 
-NOTE_KINDS = ("decision", "constraint", "gotcha", "convention", "purpose")
-"""What a note records. ``purpose`` is written only by :func:`propose_purpose`."""
+NOTE_KINDS = (
+    "decision",
+    "constraint",
+    "gotcha",
+    "convention",
+    "purpose",
+    "instruction",
+)
+"""What a note records. ``purpose`` is written only by :func:`propose_purpose`.
+
+An ``instruction`` (plan 74) is the one kind that is not data: confirmed by a
+project admin, it is written to a Claude Code rules file
+(``portal/instructions.py``), and no read that feeds a model returns it."""
+
+INSTRUCTION_KIND = "instruction"
+"""A team instruction: a rule for how every agent of the team works."""
+
+INSTRUCTION_MAX_CHARS = 500
+"""Longest instruction, in characters, after whitespace is collapsed."""
+
+INSTRUCTIONS_TOTAL_CHARS = 4_000
+"""Most characters all confirmed instructions of a project may hold together."""
 
 ANCHOR_KINDS = ("project", "area", "path", "symbol", "range")
 """What a note can be tied to; exactly one per note."""
@@ -520,6 +540,88 @@ def _check_kind(kind: object) -> str:
     if kind not in _PROPOSE_KINDS:
         raise _invalid(f"kind must be one of {', '.join(_PROPOSE_KINDS)}")
     return str(kind)
+
+
+_INVISIBLE_CODEPOINTS = frozenset(
+    {
+        0x034F,
+        0x115F,
+        0x1160,
+        0x17B4,
+        0x17B5,
+        *range(0x180B, 0x1810),
+        0x2800,
+        0x3164,
+        *range(0xFE00, 0xFE10),
+        0xFFA0,
+        *range(0xE0100, 0xE01F0),
+    }
+)
+"""Characters :meth:`str.isprintable` accepts that nobody can see (plan 74 P12)."""
+
+_INSTRUCTION_FORBIDDEN = (
+    ("@", "@ (Claude Code reads it as a file import)"),
+    ("```", "a code fence"),
+    ("<!--", "an HTML comment"),
+    ("</", "a closing tag"),
+)
+
+
+def check_instruction(body: object, anchor_kind: object) -> str:
+    """Check a team instruction and return the text to store.
+
+    The stored text is exactly the line the rules file holds, so the admin
+    who confirms it reviews what every agent gets (plan 74 section 5.2).
+
+    Parameters
+    ----------
+    body : object
+        The proposed or final text.
+    anchor_kind : object
+        The note's anchor kind; only ``project`` is allowed.
+
+    Returns
+    -------
+    str
+        The text with every whitespace run collapsed to one space, trimmed.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_invalid``: another anchor, an empty or over-long text, a
+        character that does not print, ``@``, a code fence, an HTML comment
+        or closing tag, or token-like text. The message never quotes the
+        text; it names an invisible character by its code point.
+    """
+    if anchor_kind != "project":
+        raise _invalid("an instruction applies to the whole project: use project_wide")
+    if not isinstance(body, str):
+        raise _invalid("body must be text")
+    text = " ".join(body.split())
+    if not text:
+        raise _invalid("body must not be empty")
+    if len(text) > INSTRUCTION_MAX_CHARS:
+        raise _invalid(
+            f"an instruction must be at most {INSTRUCTION_MAX_CHARS} characters"
+        )
+    for ch in text:
+        if ch != " " and (not ch.isprintable() or ord(ch) in _INVISIBLE_CODEPOINTS):
+            raise _invalid(
+                f"an instruction must not contain the invisible character U+{ord(ch):04X}"
+            )
+    for needle, name in _INSTRUCTION_FORBIDDEN:
+        if needle in text:
+            raise _invalid(f"an instruction must not contain {name}")
+    refuse_secret_text(text)
+    return text
+
+
+def _needs_admin() -> WhyGraphError:
+    """A team instruction transition by a member who is not a project admin."""
+    return WhyGraphError(
+        "only a project admin can confirm, mark still true or retire a team instruction",
+        code="note_needs_admin",
+    )
 
 
 def _check_origin(origin: object) -> str | None:
@@ -1510,18 +1612,27 @@ def get_note(note_id: int) -> NoteView:
 
 
 def _find_duplicate(
-    session: Session, body: str, fields: Mapping[str, Any]
+    session: Session, body: str, fields: Mapping[str, Any], kind: str | None = None
 ) -> ProjectNote | None:
     """A non-retired note with the same anchor, check and whitespace-normalised body.
 
     The check is part of the match, so a revision that only adds or changes
-    a check is a new proposal, not a duplicate of the note it revises.
+    a check is a new proposal, not a duplicate of the note it revises. An
+    ``instruction`` matches only an instruction, and no other kind matches
+    one (plan 74 P11): a revision that turns a note into an instruction is
+    new, and a proposal of another kind never gets an instruction back.
+    ``kind`` defaults to ``fields["kind"]`` when that is set.
     """
+    note_kind = kind if kind is not None else fields.get("kind")
     kind = fields["anchor_kind"]
     conditions = [
         col(ProjectNote.status) != "retired",
         col(ProjectNote.anchor_kind) == kind,
     ]
+    if note_kind == INSTRUCTION_KIND:
+        conditions.append(col(ProjectNote.kind) == INSTRUCTION_KIND)
+    elif note_kind is not None:
+        conditions.append(col(ProjectNote.kind) != INSTRUCTION_KIND)
     for key in (*_DUPLICATE_KEYS[kind], *_CHECK_COLUMNS):
         value = fields.get(key)
         column = col(getattr(ProjectNote, key))
@@ -1644,6 +1755,12 @@ def propose(
     origin = _check_origin(origin)
     clean = _clean_body(body)
     kind = _check_kind(kind)
+    if kind == INSTRUCTION_KIND:
+        if source == "chat":
+            raise _invalid("the Chat assistant cannot propose a team instruction")
+        # Before the anchor resolves: a missing anchor must not widen to project.
+        asked = anchor.get("kind") if isinstance(anchor, Mapping) else None
+        clean = check_instruction(clean, asked)
     check_fields = _clean_check(kind, check)
     if supersedes_id is not None and not _is_int(supersedes_id):
         raise _invalid("supersedes_id must be a note id")
@@ -1657,7 +1774,7 @@ def propose(
                 raise _state("a revision can only revise a confirmed note")
             if prior.kind == PURPOSE_KIND:
                 raise _invalid("the project purpose is revised only by generating it")
-        duplicate = _find_duplicate(session, clean, fields)
+        duplicate = _find_duplicate(session, clean, fields, kind)
         if duplicate is not None:
             note_id, is_duplicate = int(duplicate.id or 0), True
         else:
@@ -2149,14 +2266,19 @@ def confirm(
     Raises
     ------
     WhyGraphError
-        ``note_needs_second_confirmer`` first: a wide note
+        ``note_needs_admin`` first: the note is, becomes or replaces an
+        ``instruction``, without ``actor_can_configure``. Then
+        ``note_needs_second_confirmer``: a wide note
         (:func:`is_wide_anchor`) confirmed by its proposer, or edited by
         anyone, without ``actor_can_configure``. Then ``note_state`` (not
         proposed, or the note it revises is no longer confirmed),
         ``note_invalid`` (an edit, including a kind edit to or from
         ``purpose``, or the anchor no longer resolves; a stale code index
         refuses a symbol note), ``note_check_invalid`` (the check),
-        ``note_not_found``, ``note_no_actor``, ``note_linked``.
+        ``note_not_found``, ``note_no_actor``, ``note_linked``;
+        ``note_instructions_full`` when a confirmed instruction would take
+        the project past :data:`INSTRUCTIONS_TOTAL_CHARS` (checked under the
+        write lock, without the note it replaces).
 
     Notes
     -----
@@ -2168,6 +2290,18 @@ def confirm(
     actor = _require_actor(actor_uid)
     with get_session() as session:
         row = _load(session, note_id)
+        prior = (
+            session.get(ProjectNote, row.supersedes_id)
+            if row.supersedes_id is not None
+            else None
+        )
+        # Before the second-confirmer rule, which would give a wrong reason.
+        if not actor_can_configure and INSTRUCTION_KIND in (
+            row.kind,
+            kind,
+            prior.kind if prior is not None else None,
+        ):
+            raise _needs_admin()
         _check_second_confirmer(
             row, actor, actor_can_configure, edits=_edits(row, body, kind, check)
         )
@@ -2180,6 +2314,13 @@ def confirm(
             raise _invalid("a note's kind cannot change to or from purpose")
         else:
             new_kind = _check_kind(kind)
+        if new_kind == INSTRUCTION_KIND:
+            if row.source == PURPOSE_SOURCE:
+                raise _invalid(
+                    "a suggested note cannot become an instruction; propose one instead"
+                )
+            # Edited or not: a kind change alone must not skip the rules (P13).
+            new_body = check_instruction(new_body, row.anchor_kind)
         check_fields = _clean_check(
             new_kind, _check_view(row) if check is _KEEP else check
         )
@@ -2197,6 +2338,8 @@ def confirm(
             values["proposed_body"] = row.body
         supersedes = row.supersedes_id
         _begin_immediate(session)
+        if new_kind == INSTRUCTION_KIND:
+            _check_instructions_room(session, len(new_body), supersedes)
         if _transition(session, note_id, "proposed", values) != 1:
             raise _state("the note is no longer proposed")
         if supersedes is not None:
@@ -2217,6 +2360,36 @@ def confirm(
                 )
         session.commit()
     return _view_by_id(note_id)
+
+
+def instructions_used(session: Session, *, exclude_id: int | None = None) -> int:
+    """Characters the confirmed instructions hold, without ``exclude_id``."""
+    conditions = [
+        col(ProjectNote.kind) == INSTRUCTION_KIND,
+        col(ProjectNote.status) == "confirmed",
+    ]
+    if exclude_id is not None:
+        conditions.append(col(ProjectNote.id) != exclude_id)
+    used = session.exec(
+        select(func.coalesce(func.sum(func.length(ProjectNote.body)), 0)).where(
+            *conditions
+        )
+    ).one()
+    return int(used or 0)
+
+
+def _check_instructions_room(
+    session: Session, length: int, supersedes: int | None
+) -> None:
+    """Refuse a confirm that takes the instructions past their total (inside the lock)."""
+    used = instructions_used(session, exclude_id=supersedes)
+    if used + length > INSTRUCTIONS_TOTAL_CHARS:
+        raise WhyGraphError(
+            f"the team instructions would hold {used + length} characters; at most "
+            f"{INSTRUCTIONS_TOTAL_CHARS} are allowed ({used} are in use). Retire one "
+            "or shorten this one",
+            code="note_instructions_full",
+        )
 
 
 def reconfirm(
@@ -2261,6 +2434,8 @@ def reconfirm(
     lines_given = line_start is not None or line_end is not None
     with get_session() as session:
         row = _load(session, note_id)
+        if row.kind == INSTRUCTION_KIND and not actor_can_configure:
+            raise _needs_admin()
         _check_second_confirmer(row, actor, actor_can_configure, edits=False)
         if row.status != "confirmed":
             raise _state("only a confirmed note can be marked still true")
@@ -2286,7 +2461,13 @@ def reconfirm(
     return _view_by_id(note_id)
 
 
-def retire(note_id: int, *, actor_uid: str | None, reason: str) -> NoteView:
+def retire(
+    note_id: int,
+    *,
+    actor_uid: str | None,
+    reason: str,
+    actor_can_configure: bool = False,
+) -> NoteView:
     """Retire a note: a proposal as ``rejected``, a confirmed note as ``outdated`` / ``wrong``.
 
     Parameters
@@ -2299,6 +2480,9 @@ def retire(note_id: int, *, actor_uid: str | None, reason: str) -> NoteView:
         ``rejected`` (from ``proposed``), ``outdated`` or ``wrong`` (from
         ``confirmed``). ``superseded`` is set only by confirming a revision
         or by :func:`propose_purpose`.
+    actor_can_configure : bool, optional
+        Whether the member holds ``project.configure``: needed to retire a
+        confirmed ``instruction``. Rejecting a proposal needs nothing.
 
     Returns
     -------
@@ -2309,9 +2493,11 @@ def retire(note_id: int, *, actor_uid: str | None, reason: str) -> NoteView:
     Raises
     ------
     WhyGraphError
-        ``note_invalid`` (an unknown reason), ``note_state`` (the note's
-        status does not match the reason, or it is already retired),
-        ``note_not_found``, ``note_no_actor``, ``note_linked``.
+        ``note_needs_admin`` (a confirmed instruction, without
+        ``actor_can_configure``), ``note_invalid`` (an unknown reason),
+        ``note_state`` (the note's status does not match the reason, or it
+        is already retired), ``note_not_found``, ``note_no_actor``,
+        ``note_linked``.
     """
     _refuse_linked()
     actor = _require_actor(actor_uid)
@@ -2321,6 +2507,14 @@ def retire(note_id: int, *, actor_uid: str | None, reason: str) -> NoteView:
     with get_session() as session:
         row = _load(session, note_id)
         _begin_immediate(session)
+        # Read under the lock: an admin may have confirmed it as an instruction.
+        session.refresh(row)
+        if (
+            row.kind == INSTRUCTION_KIND
+            and expected == "confirmed"
+            and not actor_can_configure
+        ):
+            raise _needs_admin()
         now = _iso(_utcnow())
         values = {
             "status": "retired",
@@ -2429,6 +2623,7 @@ def list_notes(
     before_id: int | None = None,
     include_missing: bool = True,
     attention: bool = False,
+    exclude_kinds: Iterable[str] = (),
 ) -> list[NoteView]:
     """List notes, newest first, each with its ``anchor_state``.
 
@@ -2458,6 +2653,9 @@ def list_notes(
         or ``missing`` (the Notes page's "Needs attention"), hashing at most
         :data:`MAX_FILES_PER_LIST` files. Overrides ``status`` and
         ``include_missing``.
+    exclude_kinds : iterable of str, optional
+        Kinds left out. A surface that feeds a model passes
+        ``("instruction",)``; the Notes page lists every kind.
 
     Returns
     -------
@@ -2470,6 +2668,9 @@ def list_notes(
     """
     _refuse_linked()
     conditions: list[Any] = []
+    excluded = list(exclude_kinds)
+    if excluded:
+        conditions.append(col(ProjectNote.kind).not_in(excluded))
     if attention:
         conditions += [
             col(ProjectNote.status) == "confirmed",
@@ -2720,6 +2921,8 @@ def project_notes(
             .where(
                 col(ProjectNote.status) == "confirmed",
                 col(ProjectNote.anchor_kind) == "project",
+                # Delivered only as instructions, never as data (plan 74).
+                col(ProjectNote.kind) != INSTRUCTION_KIND,
             )
             .order_by(
                 case((col(ProjectNote.kind) == PURPOSE_KIND, 0), else_=1),
@@ -2737,6 +2940,49 @@ def project_notes(
             used += cost
             out.append(view)
     return out
+
+
+class InstructionView(TypedDict):
+    """A confirmed team instruction, as the rules file and the platform need it."""
+
+    id: int
+    body: str
+    confirmed_at: str
+
+
+def confirmed_instructions() -> list[InstructionView]:
+    """The confirmed team instructions, oldest confirmed first.
+
+    The only read that delivers an instruction (plan 74 section 5.2): every
+    other read for a model leaves the kind out.
+
+    Returns
+    -------
+    list of InstructionView
+        ``id``, ``body`` and ``confirmed_at``, ordered by ``confirmed_at``
+        then id, so a new one never moves the others.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_linked`` on a linked project, before any DB access.
+    """
+    _refuse_linked()
+    with get_session() as session:
+        rows = session.exec(
+            select(ProjectNote)
+            .where(
+                col(ProjectNote.kind) == INSTRUCTION_KIND,
+                col(ProjectNote.status) == "confirmed",
+            )
+            .order_by(col(ProjectNote.confirmed_at), col(ProjectNote.id))
+        ).all()
+        return [
+            InstructionView(
+                id=int(row.id or 0), body=row.body, confirmed_at=row.confirmed_at or ""
+            )
+            for row in rows
+        ]
 
 
 def anchored_paths(limit: int = 20) -> tuple[list[str], int]:
@@ -2942,6 +3188,8 @@ class NotesImportResult:
         :data:`IMPORT_MAX_LINE`.
     skipped_denied : int
         Records whose anchor path is deny-listed.
+    skipped_instruction : int
+        ``instruction`` records that fail :func:`check_instruction` here.
     refs_unresolved : int
         Refs of inserted notes with no commit, pull request or issue row on
         the target (kept, plan 42 D14).
@@ -2951,7 +3199,8 @@ class NotesImportResult:
         confirmed on the target.
     downgraded : int
         Inserted notes stored ``proposed`` although the bundle had them
-        ``confirmed`` (``keep_status=False``).
+        ``confirmed`` (``keep_status=False``, and every ``instruction``: an
+        admin here confirms it again).
     id_map : dict of int to int
         Source note id -> target note id, for every record that was
         inserted **or** matched an existing note.
@@ -2970,6 +3219,7 @@ class NotesImportResult:
     skipped_purpose: int = 0
     skipped_oversize: int = 0
     skipped_denied: int = 0
+    skipped_instruction: int = 0
     refs_unresolved: int = 0
     revision_unlinked: int = 0
     downgraded: int = 0
@@ -2992,6 +3242,7 @@ class NotesImportResult:
             "skipped_purpose": self.skipped_purpose,
             "skipped_oversize": self.skipped_oversize,
             "skipped_denied": self.skipped_denied,
+            "skipped_instruction": self.skipped_instruction,
             "refs_unresolved": self.refs_unresolved,
             "revision_unlinked": self.revision_unlinked,
             "downgraded": self.downgraded,
@@ -3303,7 +3554,8 @@ def _check_import_record(
     origin = _import_origin(record.get("origin"), chat_ids)
     check = _import_check(record, kind)
     anchor, skip = _import_anchor(record, anchor_kind)
-    downgraded = status == "confirmed" and not keep_status
+    # An instruction always lands proposed: an admin here confirms it (P5).
+    downgraded = status == "confirmed" and (not keep_status or kind == INSTRUCTION_KIND)
     stored_status = "proposed" if downgraded else status
     if downgraded:
         for by, at in _LIFECYCLE[:2]:
@@ -3316,6 +3568,11 @@ def _check_import_record(
     body = _note_body(record.get("body"), cap)
     if body is None and skip is None:
         skip = "oversize"
+    if kind == INSTRUCTION_KIND and body is not None and skip is None:
+        try:
+            body = check_instruction(body, anchor_kind)
+        except WhyGraphError:
+            skip = "instruction"
     values: dict[str, Any] = {
         "kind": kind,
         "body": body if body is not None else "",
@@ -3395,6 +3652,7 @@ def _duplicate_key(values: Mapping[str, Any]) -> tuple:
     """The in-memory form of :func:`_find_duplicate`'s match."""
     kind = values["anchor_kind"]
     return (
+        values["kind"] == INSTRUCTION_KIND,
         kind,
         tuple(values[name] for name in (*_DUPLICATE_KEYS[kind], *_CHECK_COLUMNS)),
         _normalise(values["body"]),
@@ -3589,6 +3847,9 @@ def import_notes(
             continue
         if rec.skip == "oversize":
             result.skipped_oversize += 1
+            continue
+        if rec.skip == "instruction":
+            result.skipped_instruction += 1
             continue
         values = rec.values
         provenance = _provenance_key(values)
@@ -3872,7 +4133,7 @@ def _note_resource(id: int) -> dict:
         if exc.code == "note_not_found":
             return {"error": "not_found", "id": id}
         raise
-    if view["status"] != "confirmed":
+    if view["status"] != "confirmed" or view["kind"] == INSTRUCTION_KIND:
         return {"error": "not_found", "id": id}
     return dict(view)
 
@@ -3928,6 +4189,13 @@ __all__ = [
     "SOURCES",
     "STATUSES",
     "SUGGESTION_KINDS",
+    "INSTRUCTION_KIND",
+    "INSTRUCTIONS_TOTAL_CHARS",
+    "INSTRUCTION_MAX_CHARS",
+    "InstructionView",
+    "check_instruction",
+    "confirmed_instructions",
+    "instructions_used",
     "Suggestion",
     "SuggestionRun",
     "check_import_notes",

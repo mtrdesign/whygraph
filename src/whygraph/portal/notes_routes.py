@@ -64,6 +64,8 @@ NOTE_ERROR_STATUS = {
     "note_invalid": 400,
     "note_check_invalid": 400,
     "note_limit": 429,
+    "note_needs_admin": 403,
+    "note_instructions_full": 409,
     "note_needs_second_confirmer": 403,
     "note_no_actor": 500,
 }
@@ -274,6 +276,7 @@ def _audit(
             note_id=view["id"],
             source=view.get("source"),
             anchor_kind=(view.get("anchor") or {}).get("kind"),
+            kind=view.get("kind"),
             self_confirmed=view.get("proposed_by") == uid,
         )
     audit(
@@ -552,7 +555,11 @@ def confirm_note(
             kind=payload.kind,
             **edits,
         )
-    _audit("note_confirmed", request, access, view)
+    # A confirm that retired the note it revises names it (plan 74 section 6).
+    superseded = (
+        {"superseded_id": view["supersedes_id"]} if view.get("supersedes_id") else {}
+    )
+    _audit("note_confirmed", request, access, view, **superseded)
     return _one(view)
 
 
@@ -586,6 +593,11 @@ def retire_note(
 ) -> dict:
     """Retire a note: a proposal as ``rejected``, a confirmed one as ``outdated`` / ``wrong``."""
     with _mapped():
-        view = notes.retire(note_id, actor_uid=_uid(request), reason=payload.reason)
+        view = notes.retire(
+            note_id,
+            actor_uid=_uid(request),
+            reason=payload.reason,
+            actor_can_configure=_can_configure(request),
+        )
     _audit("note_retired", request, access, view, reason=view.get("retire_reason"))
     return _one(view)

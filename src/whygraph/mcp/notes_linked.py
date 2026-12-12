@@ -84,6 +84,7 @@ _PASSED_CODES = frozenset(
         "note_check_invalid",
         "note_invalid",
         "note_limit",
+        "note_needs_admin",
         "note_needs_second_confirmer",
         "note_no_actor",
         "note_not_found",

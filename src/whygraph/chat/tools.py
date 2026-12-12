@@ -1137,8 +1137,18 @@ def _project_wide_note_count() -> int:
     """How many confirmed project-wide notes exist (0 on a linked project)."""
     if _is_linked():
         return 0
-    return len(list_notes(status="confirmed", anchor_kind="project", limit=100))
+    return len(
+        list_notes(
+            status="confirmed",
+            anchor_kind="project",
+            limit=100,
+            exclude_kinds=CHAT_HIDDEN_KINDS,
+        )
+    )
 
+
+CHAT_HIDDEN_KINDS = ("instruction",)
+"""Note kinds Chat never reads: a team instruction is for Claude Code only (plan 74)."""
 
 FIND_NOTES_LIMIT = 10
 """Most notes ``find_notes`` returns."""
@@ -1175,6 +1185,7 @@ def _find_notes(
             area=area or None,
             q=query or None,
             limit=FIND_NOTES_LIMIT,
+            exclude_kinds=CHAT_HIDDEN_KINDS,
         )
     kept = list(found[:FIND_NOTES_LIMIT])
     while kept and len(json.dumps({"notes": kept}, default=str)) > FIND_NOTES_MAX_CHARS:

@@ -21,7 +21,10 @@ One row per **successful provider round trip**:
   `project-purpose`, source `explorer`. It is one call with no retries, so a failure is never billed
   twice. A call the provider fails writes no row; an answer that is rejected after it came back still
   does, because it was billed. It counts against budgets like any other call, and a
-  hard stop refuses it with `budget_exceeded` before anything is sent.
+  hard stop refuses it with `budget_exceeded` before anything is sent;
+- each [Suggest notes](../guide/notes.md#suggested-notes) run: one or two rows, task `analyze`, subject
+  `note-suggestions`, source `explorer`, under the same rules. The budget is checked again before the
+  second call.
 
 A row holds the organization, project, task (`analyze`, `rationale` or `chat`), who triggered it, the
 provider, the model asked for and the model that answered, which key paid (the project's or the

@@ -558,6 +558,42 @@ beside its sources, one explicit click, admin-only edits) and the audit event `p
 (counts only, never the text). The call is metered like any other, and cannot be made on a linked
 project.
 
+## Suggested notes { #suggested-notes }
+
+[Suggest notes](../guide/notes.md#suggested-notes) sends repository text to the model behind the project's
+`[analyze]` setting, as the project purpose does. Pull request text already goes to the `[rationale]`
+model and to Chat; `[analyze]` may be a different provider, so check that destination first. One run makes
+at most two calls:
+
+- **Extract**, at most 96 KB of sources: comments of people on merged pull requests, paragraphs of pull
+  request descriptions, messages of revert and fix commits, sections of rule documents, and the file
+  paths they are about.
+- **Judge**, at most 120 KB: the drafted rules, the agent instruction files (`CLAUDE.md`, `AGENTS.md`,
+  rule files), the confirmed notes on the same files, and a 2 KB excerpt of the code for each rule.
+
+Never sent: diffs, the working tree (files come from the git object store at `HEAD`), `.env` and
+credential files, email addresses, `Co-authored-by` and similar lines, proposed or discarded notes, and
+the login of a writer as a label. Logins that WhyGraph knows are masked in the text, and token patterns
+and lines that look like `password: ...` are removed. **A person's name written in a sentence can still be
+sent.**
+
+**Whose text is used.** A bot's text is never a source. In a public repository, only text by an owner, a
+member or a collaborator is used; anyone else's comment is left out completely, so it can neither become a
+note nor steer the draft. A commit has the trust of its pull requests. The scan decides this once for each
+text and stores one yes or no value, which no agent and no API shows. If GitHub does not say whether the
+repository is private, the GitHub part of the scan fails and stores nothing.
+
+**What is stored.** Never the model's free answer. Code keeps a rule only when its quote is found word for
+word in a text that was sent, its file or folder was offered by that source and exists, and its text is at most
+300 characters with no link and no token. The result is a proposal. The quote is shown on the portal's
+notes pages only: Chat, MCP, the agent hooks and linked portals never get it.
+
+**Accepted residual risk.** A commit that was pushed without a pull request, or rebased out of one, counts as
+trusted. When a public repository becomes private, the next full scan trusts its old comments. A trusted
+person could write text that steers a draft, and an admin who confirms without reading would put it in
+front of agents. The controls are the quote next to the text, the short checked body, the limit of ten,
+the second confirmer for a wide note, and the audit event `notes_suggested` (ids and counts only).
+
 ## What the portal writes to your repository
 
 Only when you initialize a project, only what the preview listed, and only after you confirm:

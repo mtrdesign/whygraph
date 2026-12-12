@@ -98,6 +98,9 @@ you come from:
 - **From 2.11.1**, `whygraph update`; no manual steps. The databases migrate at the next start, so
   take a `whygraph backup` first. Run **Update agent files** once in each project. See
   [WhyGraph 2.12.0](../releases/2.12.0.md).
+- **From 2.12.0**, `whygraph update`; no manual steps. The portal database migrates at the next start,
+  so take a `whygraph backup` first. Run **Update agent files** once in each project. See
+  [WhyGraph 2.13.0](../releases/2.13.0.md).
 - **Agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you
   have not edited update silently and edited ones are listed first (a project set up before the

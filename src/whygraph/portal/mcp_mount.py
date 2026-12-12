@@ -68,7 +68,11 @@ MAX_BODY_BYTES = 1 << 20
 
 
 def build_session_manager(
-    origins: PortalOrigins, *, app: Any = None
+    origins: PortalOrigins,
+    *,
+    app: Any = None,
+    rebinding_protection: bool = True,
+    json_response: bool = False,
 ) -> StreamableHTTPSessionManager:
     """Build a stateless MCP session manager for one portal app.
 
@@ -78,7 +82,15 @@ def build_session_manager(
         Feeds the SDK's transport-security allowlists.
     app : mcp.server.lowlevel.Server, optional
         The server to run (default WhyGraph's, ``mcp._mcp_server``; the
-        CodeGraph bridge passes its own).
+        CodeGraph bridge and the agent endpoint pass their own).
+    rebinding_protection : bool, optional
+        The SDK's own ``Host`` / ``Origin`` check (default on). The agent
+        endpoint turns it off: production's SDK host allowlist is empty, and
+        :class:`~whygraph.portal.security.PortalGuard` already decides the
+        ``Host`` (plan 77 P1).
+    json_response : bool, optional
+        Answer each request with one JSON body instead of an SSE stream
+        (default off; the agent endpoint's server-side callers want JSON).
 
     Returns
     -------
@@ -87,9 +99,10 @@ def build_session_manager(
     """
     return StreamableHTTPSessionManager(
         app=mcp._mcp_server if app is None else app,
+        json_response=json_response,
         stateless=True,
         security_settings=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
+            enable_dns_rebinding_protection=rebinding_protection,
             allowed_hosts=sorted(origins.hosts),
             allowed_origins=sorted(origins.origins),
         ),

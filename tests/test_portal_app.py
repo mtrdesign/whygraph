@@ -69,6 +69,7 @@ from whygraph.portal.deps import (
 )
 from whygraph.portal.github_app import APP_ENV_VARS
 from whygraph.portal.github_auth import GitHubAuthConfig, GitHubOAuth
+from whygraph.portal.agent_endpoint import AgentEndpointDispatcher
 from whygraph.portal.codegraph_host import CodeGraphDispatcher
 from whygraph.portal.mcp_mount import McpDispatcher
 from whygraph.portal.models import Project, ScanRun, User
@@ -1859,15 +1860,19 @@ def test_only_the_mcp_routes_have_no_dependant(client: TestClient) -> None:
         "/mcp",
         "/mcp/{rest:path}",
         "/mcp/{slug}",
+        "/mcp/{slug}/agent",
         "/mcp/{slug}/code",
     ]
     (dispatcher,) = (rc for rc in bare if rc.path == "/mcp/{slug}")
     assert isinstance(dispatcher.endpoint, McpDispatcher)
+    (agent,) = (rc for rc in bare if rc.path == "/mcp/{slug}/agent")
+    assert isinstance(agent.endpoint, AgentEndpointDispatcher)
     (bridge,) = (rc for rc in bare if rc.path == "/mcp/{slug}/code")
     assert isinstance(bridge.endpoint, CodeGraphDispatcher)
     # Registered before the catch-all, which would answer 404.
     paths = [rc.path for rc in iter_route_contexts(client.app.routes)]
     assert paths.index("/mcp/{slug}/code") < paths.index("/mcp/{rest:path}")
+    assert paths.index("/mcp/{slug}/agent") < paths.index("/mcp/{rest:path}")
 
 
 _FILL = {

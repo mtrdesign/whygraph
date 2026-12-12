@@ -326,8 +326,8 @@ class CodeGraph:
         Parameters
         ----------
         query : str
-            Substring matched, case-sensitively, against both ``name`` and
-            ``qualified_name``.
+            Substring matched against both ``name`` and ``qualified_name``,
+            without regard to ASCII case (SQLite's ``LIKE``).
         limit : int, optional
             Maximum number of results (default 20). Shorter qualified names
             rank first, so the closest matches lead.

@@ -131,9 +131,9 @@ _SPECS: tuple[ToolSpec, ...] = (
         name="search_symbols",
         description=(
             "Find code symbols (functions, classes, files, modules) by name "
-            "in the CodeGraph index. Matching is a CASE-SENSITIVE substring "
+            "in the CodeGraph index. Matching is a case-insensitive substring "
             "match on the symbol name — try 'runTurn' and 'run_turn' "
-            "separately if unsure. Start here when you know roughly what a "
+            "separately if unsure (the underscore differs). Start here when you know roughly what a "
             "thing is called but not where it lives."
         ),
         parameters={
@@ -551,7 +551,10 @@ _SPECS: tuple[ToolSpec, ...] = (
                 },
                 "query": {
                     "type": "string",
-                    "description": "Words to look for in the note text.",
+                    "description": (
+                        "Words that must all be in the note text, in any "
+                        'order. A "quoted span" is one phrase.'
+                    ),
                 },
                 "project_wide": {
                     "type": "boolean",

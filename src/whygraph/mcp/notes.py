@@ -80,6 +80,7 @@ from whygraph.services.git.credentials import PROVIDER_KEY_PATTERN, TOKEN_PATTER
 from . import targets
 from .descriptions import PROPOSE_NOTE_ANNOTATIONS, PROPOSE_NOTE_DESCRIPTION
 from .errors import WhyGraphError, log_tool_errors
+from .search import parse_query
 from .structured import structured
 from .targets import Target
 
@@ -2655,7 +2656,9 @@ def list_notes(
         whose ``anchor_path`` falls under the area's paths. An unknown area
         raises ``note_invalid``.
     q : str, optional
-        Case-insensitive substring of the body (``LIKE``-escaped).
+        Words that must all be in the body, in any order, each a
+        case-insensitive substring (``LIKE``-escaped). A ``"quoted span"`` is
+        one phrase.
     limit : int, optional
         Page size, clamped to ``1..LIST_LIMIT_MAX`` (default 100).
     before_id : int, optional
@@ -2713,12 +2716,15 @@ def list_notes(
         )
     if area is not None:
         conditions.append(_area_condition(area))
-    if q is not None and q.strip():
-        conditions.append(
-            col(ProjectNote.body).ilike(
-                f"%{like_escape(q.strip())}%", escape=LIKE_ESCAPE_CHAR
+    if q is not None:
+        # Every word must be in the body, in any order; a "quoted span" stays
+        # one phrase (the rule of `find_changes`).
+        for term in parse_query(q).like_terms:
+            conditions.append(
+                col(ProjectNote.body).ilike(
+                    f"%{like_escape(term)}%", escape=LIKE_ESCAPE_CHAR
+                )
             )
-        )
     if before_id is not None:
         if not _is_int(before_id):
             raise _invalid("before_id must be a note id")

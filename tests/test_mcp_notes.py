@@ -1051,6 +1051,24 @@ def test_the_file_budget_makes_later_notes_unknown(project: SimpleNamespace) -> 
 # ---------------------------------------------------------------------------
 
 
+def test_list_notes_query_ands_its_words_and_keeps_a_phrase(
+    project: SimpleNamespace,
+) -> None:
+    both = _confirmed(PROJECT, "Never retry a payment after a timeout.")
+    one = _confirmed(
+        {"kind": "path", "path": "src/chat/x.py"}, "Retry the upload twice."
+    )
+
+    # Two words in any order: both must be in the body.
+    assert [n["id"] for n in notes.list_notes(q="timeout retry")] == [both]
+    assert {n["id"] for n in notes.list_notes(q="retry")} == {both, one}
+    # A phrase that matched before still matches; quoted, it stays one phrase.
+    assert [n["id"] for n in notes.list_notes(q="retry a payment")] == [both]
+    assert [n["id"] for n in notes.list_notes(q='"retry a payment"')] == [both]
+    assert notes.list_notes(q='"payment retry"') == []
+    assert {n["id"] for n in notes.list_notes(q="  ")} == {both, one}
+
+
 def test_list_notes_filters_and_paging(project: SimpleNamespace) -> None:
     in_dir = _confirmed({"kind": "path", "path": "src/chat/x.py"}, "100% sure")
     sibling = _confirmed({"kind": "path", "path": "src/chatX/y.py"}, "sibling")

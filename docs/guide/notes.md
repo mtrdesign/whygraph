@@ -137,7 +137,7 @@ for its review. To make that work:
 - **Keep the body short and testable.** "A bulk delete takes at most 50 ids; more gives 400" is easy
   to check against a line. "Be careful with deletes" is not.
 - **Use the right kind.** Only constraint and convention notes are review rules. A decision or a
-  context note explains the code, and the reviewer does not report against it.
+  gotcha note explains the code, and the reviewer does not report against it.
 - **Anchor to the file or the folder.** A file gets at most five notes, so a narrow anchor keeps the
   important one in. A note on the whole project reaches only the session start, never the reviewer.
 

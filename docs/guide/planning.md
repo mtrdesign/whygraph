@@ -219,7 +219,7 @@ a time, and skips deleted and binary files. It then:
 
 - checks each added or removed line against each **constraint** and **convention** note of its file,
   and reports a line that breaks one, with `note #<id>` in the trigger;
-- uses the other kinds of note (decision, context) only to understand the code;
+- uses the other kinds of note (decision, gotcha) only to understand the code;
 - reports a note only for a line of the diff, never as a pre-existing defect;
 - reports the line with "Ask the user" as the correction when the acceptance items need it to break
   a note;

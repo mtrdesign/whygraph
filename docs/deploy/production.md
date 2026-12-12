@@ -615,7 +615,7 @@ when they started from the project's card, the platform skips that page once (se
 platform](../portal/platform-projects.md#link-a-checkout)), and their **Connect** on their own
 machine is the confirmation. Their
 local portal then calls this one over `/api/v1`, on the organization's host, with the token as a
-bearer. Only members can connect: an instance admin's read-only access to an organization cannot.
+bearer (the only paths that read a bearer are `/api/v1` and the separate [agent endpoint](../portal/agent-endpoint.md)). Only members can connect: an instance admin's read-only access to an organization cannot.
 
 There are two lists, both called **Connected machines**:
 
@@ -741,6 +741,9 @@ plus these GitHub, member, project and organization events:
 | `project_restored`, `project_purged` | A platform administrator restored a removed project, or deleted it permanently (its clone, history and run files go). |
 | `project_scan_requested`, `project_scan_cancelled` | A platform administrator started a sync and scan of a project from the admin panel, or cancelled a run (with the `run_id`; `via` is `instance_admin`). Both are in the organization's own log, where the run's requester reads "Platform administrator (name)". |
 | `connection_authorized`, `connection_token_issued`, `connection_token_refused`, `connection_revoked` | A member allowed a connected machine (`pre_approved` is true when the platform's own card started the link and Allow was skipped), its token was issued, a token exchange was refused, or a token was revoked (with the reason). |
+| `agent_endpoint_enabled`, `agent_endpoint_disabled` | A project admin turned the [agent endpoint](../portal/agent-endpoint.md) of a project on or off. |
+| `agent_endpoint_files_changed` | A project admin changed **Allow file reading** of the agent endpoint (`files` is the new value). |
+| `agent_token_created`, `agent_token_revoked` | A project admin created or revoked an agent token (with the token's id as `agent_token` and its `name`; never the token itself). |
 | `project_access_lost`, `project_access_restored` | A project lost its GitHub access (with the reason), or got it back. |
 | `note_confirmed`, `note_reconfirmed`, `note_retired` | A member confirmed a project note, marked it still true, or retired it (with the note id, its kind, source and anchor kind, whether the confirmer was also the proposer, and `superseded_id` when the confirm retired an older version; never the note text). A [team instruction](../guide/notes.md#team-instructions) is recorded with `kind` `instruction`, so a filter on it lists who made one live. |
 | `note_bulk_rejected` | A member rejected all of one person's pending agent proposals from one origin (with the proposer as the target, the origin and the count). |
@@ -784,9 +787,10 @@ portal's database**, where they are kept for **400 days** and then deleted.
 ## What isn't there yet
 
 - **Email**: no verification and no reset mail (GitHub sign-in needs none). An invitation sends no mail either: the person has to be told to sign in.
-- **Agents and MCP**: there is no `/mcp` endpoint in production, and a server copy gets no agent
-  files or git hooks. Agents reach a production portal's projects through a developer's
-  [connected machine](#connected-portals).
+- **Agents and MCP**: there is no `/mcp/<slug>` endpoint for coding agents in production, and a server
+  copy gets no agent files or git hooks. Agents reach a production portal's projects through a
+  developer's [connected machine](#connected-portals), or, for outside software, through the opt-in
+  [agent endpoint](../portal/agent-endpoint.md) with project tokens.
 - **Projects from anywhere but GitHub**: shared folders and local repositories are refused, and
   only the default branch is scanned. On GitHub Enterprise Server the pull request and issue crawl
   is skipped.

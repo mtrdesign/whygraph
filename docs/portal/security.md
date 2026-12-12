@@ -138,8 +138,10 @@ the checks change:
   at debug level), and every log line and event, git's error text included, has the clone rewritten
   to `.` and the data directory to `<data>`. Local mode keeps the full paths and command line: they
   are your own machine's.
-- **What is off.** No shared folders, no local repositories, no `/mcp`, no git-hook scans. Agents
-  reach a production portal's projects through a [connected machine](#connected-portals), not directly.
+- **What is off.** No shared folders, no local repositories, no git-hook scans, and no `/mcp/<slug>`
+  endpoint for coding agents. Agents reach a production portal's projects through a [connected
+  machine](#connected-portals), or, for an outside agent, through the opt-in [agent
+  endpoint](agent-endpoint.md) at `/mcp/<slug>/agent`.
 
 ## Connected machines { #connected-portals }
 
@@ -216,6 +218,34 @@ runs on a developer's laptop and a repository on it is untrusted.
   to **every** member of the project ("From <machine>" on the Notes page), not only to admins. See [Connected
   machines](../deploy/production.md#connected-portals).
 
+## Agent tokens { #agent-tokens }
+
+The [agent endpoint](agent-endpoint.md) of a production portal is read by outside software, with an
+**agent token**. It is a project credential, not a person's, and it is kept apart from connection
+tokens.
+
+- **One token reaches one project, read-only.** The token is `wga_` plus 32 random bytes. The portal
+  stores only its SHA-256, so a database read cannot be replayed as a token, and the token is shown
+  once, when it is created. It names a project by id, and the organization's host and the path's
+  slug must match it; a mismatch answers like an unknown token. Calls run as a read-only member of
+  the project, with no budget for AI calls, keyword search and no embedding sync, so nothing can spend.
+- **Who manages it.** Only a project admin creates a token, switches the endpoint on or off, or revokes
+  a token. A project has at most 20 live tokens. Every one of these actions is in the
+  [event log](../deploy/production.md#the-security-event-log) with the token's id and name, never the token.
+- **Life cycle.** A token unused for 90 days (counted from its creation if it was never used) is
+  revoked, and a revoked token leaves the list after 30 days. Deleting the project or the organization
+  revokes its tokens before anything is deleted, and **restoring does not bring them back**. Turning the
+  endpoint off revokes nothing, and refuses every token until it is on again.
+- **Bearer-only and cookie-free.** The endpoint reads the `Authorization: Bearer` header and **never a
+  cookie**, so a signed-in browser gives no access, and it opens no `/api` route. Failed lookups are
+  throttled per address without locking out a valid token; a valid token is limited to 120 requests a
+  minute and 4 calls at once, and a call is cut after 10 seconds.
+- **The token is never exposed.** It is in the answer that creates it and nowhere else: not in a list,
+  a log line, an audit field or an error. `wga_` tokens are masked like GitHub's and `wgc_` tokens in
+  anything a run writes, and a note that contains one is refused.
+- **Results are data.** Text in a result was written by other people. See the
+  [warning](agent-endpoint.md#security-notes) for callers that hold tools that write or send.
+
 ## Keys and tokens
 
 - LLM API keys and GitHub tokens are stored in the portal database **encrypted** (Fernet), and the API
@@ -273,7 +303,7 @@ runs on a developer's laptop and a repository on it is untrusted.
 ## What agent activity records
 
 A project's Overview counts the calls agents make: every MCP tool, resource and prompt call, and
-every `/api/v1` data call of a connected machine. Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. A counter row holds the project, a UTC day, the
+every `/api/v1` data call of a connected machine. Calls on the [agent endpoint](agent-endpoint.md) are not counted. Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. A counter row holds the project, a UTC day, the
 source, who made the call (a person or a connection), the tool's name and those numbers - **never** a
 path, a symbol, an argument or anything a call returned. The names are WhyGraph's own or one of the four
 CodeGraph tools; any other name is never stored. Tool calls the Chat assistant makes are counted the same way (source `chat`, no person or connection, never arguments). A caller can only add to its own rows, and rows are kept 400 days. See [Agent

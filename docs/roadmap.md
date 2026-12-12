@@ -43,9 +43,10 @@ Larger, net-new pieces that aren't built yet:
   [production mode](deploy/production.md) with logins, sessions and organizations on their own
   subdomains, whose projects are imported from GitHub through a GitHub App, ships in 2.0.0.
   Agents reach its projects through a developer's [local WhyGraph](portal/platform-projects.md),
-  but the production portal itself has no MCP endpoint: agents that talk to it directly (per-agent
-  tokens, cloud agents) are what unlock the full [service model](deploy/service.md) beyond one
-  machine.
+  but the production portal has no `/mcp/<slug>` endpoint for coding agents. It has an opt-in,
+  read-only [agent endpoint](portal/agent-endpoint.md) with project tokens for outside software;
+  OAuth for connector clients, and cloud coding agents, are what unlock the full
+  [service model](deploy/service.md) beyond one machine.
 - **Per-branch CodeGraph index** - the code index is still single-branch, so switching branches and
   re-syncing rewrites it. WhyGraph's *own* database no longer needs this: it keeps one database and
   [computes branch membership](guide/scanning.md#how-whygraph-sees-branches) per commit, recomputed

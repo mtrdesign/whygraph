@@ -94,11 +94,13 @@ The MCP endpoint is a **local-mode** service: published to `127.0.0.1` only, wit
 requests whose `Host` is the loopback address and port, and rejects browser cross-origin requests, so
 the consuming app has to run on the same machine. There is no bearer-token authentication and no
 remote exposure yet; both are on the [roadmap](../roadmap.md). The portal's
-[production mode](production.md) adds accounts and organizations for people, but serves no `/mcp`
-endpoint.
+[production mode](production.md) adds accounts and organizations for people, but serves no
+`/mcp/<slug>` endpoint. It has a separate, opt-in [agent endpoint](../portal/agent-endpoint.md)
+(`/mcp/<slug>/agent`) with project tokens, read-only.
 
 In production, [project notes](../guide/notes.md) reach people through Chat and the Explorer only:
-there is no MCP endpoint to propose through or read from, and the platform API carries none.
+there is no MCP endpoint to propose through, and the platform API carries none. The agent endpoint's
+`find_notes` can read confirmed notes.
 
 !!! note "Not for shared machines"
     Every user of the machine can reach the loopback port. See the

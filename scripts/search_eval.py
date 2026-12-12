@@ -665,8 +665,8 @@ def search_resource(question: str) -> Found:
     -----
     Today's result names only the delivered rows and counts the cut ones in
     ``omitted``; it does not name them. So the first :data:`FIRST` ranked
-    rows need a second call with the character budget lifted. That changes
-    one module constant for the call and copies no query. A result with a
+    rows need a second call with the character budget lifted
+    (``payload_budget``); it copies no query. A result with a
     ``withheld`` list (the cut rows by SHA) is read directly instead.
     """
     from whygraph.mcp import resources
@@ -680,12 +680,9 @@ def search_resource(question: str) -> Found:
             for entry in result["withheld"]
         )
     elif result.get("omitted"):
-        budget = resources._FIND_CHANGES_PAYLOAD_BUDGET
-        resources._FIND_CHANGES_PAYLOAD_BUDGET = sys.maxsize
-        try:
-            full = resources._find_changes_resource(query=question)
-        finally:
-            resources._FIND_CHANGES_PAYLOAD_BUDGET = budget
+        full = resources._find_changes_resource(
+            query=question, payload_budget=sys.maxsize
+        )
         ranked = tuple(row["sha"] for row in full.get("commits", []))
     return Found(delivered=delivered, ranked=ranked[:FIRST], rows=len(delivered))
 

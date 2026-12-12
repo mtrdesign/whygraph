@@ -691,6 +691,9 @@ taking the delivered rows for the whole answer.
 _FIND_CHANGES_WITHHELD_SUBJECT_CHARS = 80
 """Clip for a subject in the ``withheld`` list."""
 
+_FIND_CHANGES_FETCH_WITH = "get_commit"
+"""How the result's note tells the caller to fetch one commit: Chat's tool."""
+
 _FIND_CHANGES_PAYLOAD_BUDGET = 26_000
 """Char budget for the ``commits`` array, the real bound on result size.
 
@@ -781,6 +784,11 @@ def _find_changes_resource(
     area: str | None = None,
     area_predicates: list[tuple[str, str | None]] | None = None,
     since_days: int | None = None,
+    *,
+    payload_budget: int = _FIND_CHANGES_PAYLOAD_BUDGET,
+    description_chars: int | None = None,
+    body_chars: int | None = None,
+    fetch_with: str = _FIND_CHANGES_FETCH_WITH,
 ) -> dict:
     """Commits found by *what they changed* — keyword and/or path, ranked.
 
@@ -825,6 +833,21 @@ def _find_changes_resource(
     since_days : int, optional
         Only commits authored in the last this-many days, clamped to
         ``[1, _MAX_SINCE_DAYS]``. A window alone is not a filter.
+    payload_budget : int, optional
+        The character budget of the compact JSON of ``commits`` (default
+        :data:`_FIND_CHANGES_PAYLOAD_BUDGET`). When ranked rows are cut,
+        :data:`_FIND_CHANGES_WITHHELD_BUDGET` of it is kept for
+        ``withheld``.
+    description_chars : int, optional
+        Cut each ``llm_description`` at this many characters. ``None``
+        (default) never cuts it.
+    body_chars : int, optional
+        When set, each row also carries the commit message after the subject
+        as ``body``, cut at this many characters; an empty body adds no key.
+        ``None`` (default) adds no ``body``.
+    fetch_with : str, optional
+        How the note tells the caller to fetch one commit (default
+        ``get_commit``, Chat's tool).
 
     Returns
     -------
@@ -843,15 +866,17 @@ def _find_changes_resource(
         <reason>}``, plus ``coverage`` when it is known; the reason is
         ``"no_key"``, ``"indexing"`` (no vector yet, or vectors for less
         than 90 percent of the default branch), ``"budget"``,
-        ``"timeout"`` or ``"provider_error"``. A fallback never fails the
+        ``"timeout"``, ``"provider_error"`` or ``"not_permitted"`` (the
+        caller may not spend). A fallback never fails the
         search. In semantic mode an unreadable full-text index is reported as
         ``"keyword_fallback": "index_error"`` in the block. Rows that the
         payload budget cut are named in
         ``"withheld"`` (SHA, subject, match). Each commit carries its
-        **full** ``llm_description`` — that is the payload, so it is never
-        clipped — plus stats and ``linked_prs`` as number + title. PR bodies,
-        comments, commit titles, and the commit ``body`` are omitted: together
-        they are 73% of the area-history payload that truncates today.
+        ``llm_description`` (in full unless ``description_chars`` is set:
+        that is the payload) plus stats and ``linked_prs`` as number + title.
+        PR bodies and comments are omitted, and the commit ``body`` unless
+        ``body_chars`` is set: together they are 73% of the area-history
+        payload that truncates today.
 
     Raises
     ------
@@ -860,12 +885,15 @@ def _find_changes_resource(
 
     Notes
     -----
-    Not registered in :func:`register` — the chat tool is its only caller, and
-    WhyGraph's MCP surface deliberately stays narrow. It is a **sibling** of
+    Not registered in :func:`register`. Its callers are Chat's
+    ``find_changes``, the MCP tool ``whygraph_search_history``
+    (:mod:`whygraph.mcp.history_search`, with a smaller budget and cut
+    texts) and ``scripts/search_eval.py``. It is a **sibling** of
     ``whygraph_area_history`` rather than a fix to it: that tool's uncapped
-    blobs are documented and deliberate, and the planner subagents consume it.
+    blobs are documented and deliberate. The query is never logged: it can
+    describe unpublished work.
     """
-    _log.debug("find changes: query=%r path=%r limit=%r", query, path, limit)
+    _log.debug("find changes: has_query=%s path=%r limit=%r", bool(query), path, limit)
     parsed = parse_query(query)
     ranked_search = bool(parsed.like_terms)
     path = (path or "").strip().removeprefix("./").rstrip("/")
@@ -935,16 +963,18 @@ def _find_changes_resource(
                     aliases,
                     predicates,
                     match=match_of[commit.sha],
+                    description_chars=description_chars,
+                    body_chars=body_chars,
                 )
                 cost = len(json.dumps(row, default=str))
-                if rows and spent + cost > _FIND_CHANGES_PAYLOAD_BUDGET:
+                if rows and spent + cost > payload_budget:
                     break
                 rows.append(row)
                 costs.append(cost)
                 spent += cost
             if ranked_search and len(rows) < len(commits):
                 # Make room to name the rows that do not fit.
-                room = _FIND_CHANGES_PAYLOAD_BUDGET - _FIND_CHANGES_WITHHELD_BUDGET
+                room = payload_budget - _FIND_CHANGES_WITHHELD_BUDGET
                 while len(rows) > 1 and spent > room:
                     rows.pop()
                     spent -= costs.pop()
@@ -988,14 +1018,14 @@ def _find_changes_resource(
                 f"{dropped} more matching commit(s) were withheld to keep this "
                 "result parseable — the descriptions are long. `withheld` "
                 "names the first of them, best first, and `omitted` counts "
-                "them all: fetch one with get_commit, narrow "
+                f"them all: fetch one with {fetch_with}, narrow "
                 "the query, or add a `path`."
             )
         else:
             result["note"] = (
                 f"{dropped} more matching commit(s) were withheld to keep this "
                 "result parseable — the descriptions are long. Narrow the "
-                "query, add a `path`, or fetch specific SHAs with get_commit."
+                f"query, add a `path`, or fetch specific SHAs with {fetch_with}."
             )
     return result
 
@@ -1154,15 +1184,20 @@ def _find_changes_row(
     aliases: set[str],
     predicates: list[tuple[str, str | None]] | None = None,
     match: str | None = None,
+    description_chars: int | None = None,
+    body_chars: int | None = None,
 ) -> dict:
     """One :func:`_find_changes_resource` result row — description first."""
+    description = commit.llm_description
+    if description_chars is not None:
+        description = _clip(description, description_chars)
     row = {
         "sha": commit.sha,
         # How the row matched a query ("all" / "some" / "semantic"); absent
         # without one.
         **({"match": match} if match is not None else {}),
-        # Never clipped: this is the payload, not a preview of it.
-        "llm_description": commit.llm_description,
+        # Never clipped for Chat: this is the payload, not a preview of it.
+        "llm_description": description,
         "subject": _truncate(commit.subject),
         "authored_at": commit.authored_at,
         "author_name": commit.author_name,
@@ -1170,6 +1205,9 @@ def _find_changes_row(
         "insertions": commit.insertions,
         "deletions": commit.deletions,
     }
+    body = (commit.body or "").strip()
+    if body_chars is not None and body:
+        row["body"] = _clip(body, body_chars)
     if path or predicates:
         # Which of the commit's files the filter actually hit — so a directory
         # search shows *where*, and an alias hit shows the pre-rename name.

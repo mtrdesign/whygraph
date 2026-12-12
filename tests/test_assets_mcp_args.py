@@ -104,3 +104,50 @@ def test_force_refresh_is_in_the_rationale_schema() -> None:
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     props = tools["whygraph_rationale_brief"].inputSchema["properties"]
     assert "force_refresh" in props
+
+
+_ALLOWED_WHYGRAPH = re.compile(r"mcp__whygraph__([a-z_]+)")
+
+
+def test_allowed_tools_name_only_registered_whygraph_tools() -> None:
+    """A skill's ``allowed-tools`` never names a tool the server lacks (plan 76)."""
+    registered = {t.name for t in asyncio.run(mcp.list_tools())}
+    bad: list[str] = []
+    skills = files("whygraph") / "assets" / "claude-code" / "skills"
+    for skill in skills.iterdir():
+        page = skill / "SKILL.md"
+        if not page.is_file():
+            continue
+        for line in page.read_text(encoding="utf-8").splitlines():
+            if line.startswith("allowed-tools:"):
+                for tool in _ALLOWED_WHYGRAPH.findall(line):
+                    if tool not in registered:
+                        bad.append(f"{skill.name}: {tool}")
+    assert not bad, bad
+
+
+def test_the_history_search_is_in_the_skills_that_use_it() -> None:
+    """Plan 76: wg-why's two steps and wg-plan-deep's fact line, with their tools."""
+    assets = files("whygraph") / "assets"
+    for tree in ("claude-code", "cursor"):
+        text = (assets / tree / "skills" / "wg-why" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        assert "call `whygraph_search_history` one time" in text, tree
+        assert "skip step 10." in text, tree
+        assert "10. If the task conflicts with protected behaviour" in text, tree
+    claude_why = (assets / "claude-code" / "skills" / "wg-why" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    allowed = next(
+        line for line in claude_why.splitlines() if line.startswith("allowed-tools:")
+    )
+    assert "mcp__whygraph__whygraph_search_history" in allowed
+    deep = assets / "claude-code" / "skills" / "wg-plan-deep"
+    assert (
+        "Call `whygraph_search_history` one time for each behaviour that the task adds."
+        in (deep / "planning.md").read_text(encoding="utf-8")
+    )
+    assert "mcp__whygraph__whygraph_search_history" in (deep / "SKILL.md").read_text(
+        encoding="utf-8"
+    )

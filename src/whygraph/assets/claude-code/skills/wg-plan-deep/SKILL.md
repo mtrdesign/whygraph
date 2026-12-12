@@ -3,7 +3,7 @@ name: wg-plan-deep
 description: This skill writes a deep plan for a large change, audits the plan and asks each decision before the approval. Then it does the plan and asks no question. Do not use it for a small change.
 argument-hint: "[task | plan file name]"
 disable-model-invocation: true
-allowed-tools: mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_impact, mcp__whygraph__whygraph_rationale_brief, mcp__whygraph__whygraph_evidence_for
+allowed-tools: mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_impact, mcp__whygraph__whygraph_rationale_brief, mcp__whygraph__whygraph_evidence_for, mcp__whygraph__whygraph_search_history
 ---
 
 # wg-plan-deep

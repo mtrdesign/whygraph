@@ -45,6 +45,7 @@ from whygraph.core.usage import UsageScope, count_agent_call, use_usage_sink
 from whygraph.mcp import (
     area_history,
     evidence,
+    history_search,
     notes,
     plans,
     prompts,
@@ -70,6 +71,7 @@ MCP_KINDS = sorted(
         "whygraph_evidence_for",
         "whygraph_rationale_brief",
         "whygraph_area_history",
+        "whygraph_search_history",
         "whygraph_propose_note",
         # resources
         "whygraph_commit",
@@ -176,7 +178,7 @@ def test_count_agent_call_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     assert logged == ["could not count an agent call of kind whygraph_issue"]
 
 
-def test_the_mcp_kinds_are_the_fourteen_registered_names(
+def test_the_mcp_kinds_are_the_fifteen_registered_names(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[tuple[str, str]] = []
@@ -191,6 +193,7 @@ def test_the_mcp_kinds_are_the_fourteen_registered_names(
         evidence,
         rationale,
         area_history,
+        history_search,
         notes,
         plans,
         resources,

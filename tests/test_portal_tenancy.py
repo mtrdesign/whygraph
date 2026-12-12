@@ -1465,6 +1465,7 @@ def test_another_orgs_run_ids_are_not_found_under_the_same_slug(
 MCP_TOOL_ARGS: dict[str, Callable[[OrgWorld], dict]] = {
     "whygraph_evidence_for": lambda o: {"qualified_name": o.qualified_name},
     "whygraph_area_history": lambda o: {"path": f"{o.mark}.py"},
+    "whygraph_search_history": lambda o: {"query": f"{o.mark} marker"},
     "whygraph_rationale_brief": lambda o: {"qualified_name": o.qualified_name},
     "whygraph_propose_note": lambda o: {
         "body": f"{o.mark} marker note",

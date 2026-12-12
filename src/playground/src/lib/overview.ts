@@ -9,6 +9,7 @@ const AGENT_KINDS: Record<string, string> = {
   whygraph_evidence_for: "Evidence lookups",
   whygraph_rationale_brief: "Rationale cards",
   whygraph_area_history: "Area history",
+  whygraph_search_history: "History search",
   whygraph_propose_note: "Note proposals",
   whygraph_repo_overview: "Repository overview",
   whygraph_commit: "Commit lookups",

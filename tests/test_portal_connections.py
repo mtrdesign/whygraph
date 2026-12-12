@@ -85,7 +85,7 @@ from whygraph.services.git import redact_tokens
 
 CONNECTIONS_REVISION = "c4e7a19b52d8"
 PREVIOUS_REVISION = "73bf248ea6fd"
-HEAD_REVISION = "6e1c4b9a2d57"
+HEAD_REVISION = "fab3a84b8711"
 
 
 # ---------------------------------------------------------------------------
@@ -985,8 +985,10 @@ def test_connections_migration_round_trip(empty_portal_database: str) -> None:
 
 
 _PROJECT = (
-    "INSERT INTO projects (org_id, slug, name, source, root, created_at, restricted) "
-    "VALUES (:org, :slug, :slug, :source, :root, 'now', false) RETURNING id"
+    "INSERT INTO projects (org_id, slug, name, source, root, created_at, restricted, "
+    "agent_endpoint, agent_endpoint_files) "
+    "VALUES (:org, :slug, :slug, :source, :root, 'now', false, false, false) "
+    "RETURNING id"
 )
 
 

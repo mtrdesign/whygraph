@@ -74,6 +74,13 @@ REVOKED_REASONS: tuple[str, ...] = (
     "user_deleted",
 )
 """Why a connection token was revoked (``connection_tokens.revoked_reason``)."""
+AGENT_TOKEN_REVOKED_REASONS: tuple[str, ...] = (
+    "revoked",
+    "project_deleted",
+    "org_deleted",
+    "idle",
+)
+"""Why an agent token was revoked (``agent_tokens.revoked_reason``)."""
 LINK_STATUSES: tuple[str, ...] = (
     "ok",
     "unreachable",
@@ -604,6 +611,12 @@ class Project(PortalBase, table=True):
     access_lost_at: str | None = Field(default=None, sa_type=Text)
     access_lost_reason: str | None = Field(default=None, sa_type=Text)
     restricted: bool = Field(default=False, sa_column=Column(Boolean, nullable=False))
+    agent_endpoint: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False)
+    )
+    agent_endpoint_files: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False)
+    )
     deleted_at: str | None = Field(default=None, sa_type=Text)
     deleted_by: int | None = Field(default=None)
 
@@ -905,6 +918,91 @@ class ConnectionToken(PortalBase, table=True):
     last_used_at: str | None = Field(default=None, sa_type=Text)
     revoked_at: str | None = Field(default=None, sa_type=Text)
     revoked_reason: str | None = Field(default=None, sa_type=Text)
+
+
+class AgentToken(PortalBase, table=True):
+    """An agent token: a project's agent endpoint credential (plan 77).
+
+    Issued by a project admin and pasted into an agent's own tooling; it
+    reaches one project's agent endpoint and nothing else. The table exists
+    in both modes (one schema).
+
+    Attributes
+    ----------
+    uid : str
+        Stable UUID4 - what lists and the security log name (never ``id``,
+        never the token).
+    org_id, project_id : int or None
+        The org and the one project the token reaches. Set to ``NULL`` when
+        the org / project is deleted.
+    token_hash : str
+        SHA-256 hex of the raw ``wga_...`` token; the token is never stored.
+    name : str
+        The label the admin gave the token (``[A-Za-z0-9._ -]{1,64}``).
+    created_by : int or None
+        The admin who issued it; ``NULL`` once that user is deleted.
+    created_at : str
+        ISO-8601 UTC timestamp.
+    last_used_at : str or None
+        When the token last authenticated a request; ``NULL`` = never used.
+    revoked_at, revoked_reason : str or None
+        When and why the token was revoked (one of
+        :data:`AGENT_TOKEN_REVOKED_REASONS`); ``NULL`` while it is live.
+    revoked_by : int or None
+        The admin who revoked it, when one did.
+    """
+
+    __tablename__ = "agent_tokens"
+    __table_args__ = (
+        UniqueConstraint("uid", name="uq_agent_tokens_uid"),
+        UniqueConstraint("token_hash", name="uq_agent_tokens_token_hash"),
+        CheckConstraint(
+            _in("revoked_reason", AGENT_TOKEN_REVOKED_REASONS),
+            name="ck_agent_tokens_revoked_reason",
+        ),
+        ForeignKeyConstraint(
+            ["org_id"],
+            ["organizations.id"],
+            name="fk_agent_tokens_org",
+            ondelete="SET NULL",
+        ),
+        ForeignKeyConstraint(
+            ["project_id"],
+            ["projects.id"],
+            name="fk_agent_tokens_project",
+            ondelete="SET NULL",
+        ),
+        ForeignKeyConstraint(
+            ["created_by"],
+            ["users.id"],
+            name="fk_agent_tokens_created_by",
+            ondelete="SET NULL",
+        ),
+        ForeignKeyConstraint(
+            ["revoked_by"],
+            ["users.id"],
+            name="fk_agent_tokens_revoked_by",
+            ondelete="SET NULL",
+        ),
+        Index(
+            "ix_agent_tokens_live_project_id",
+            "project_id",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True, sa_type=BigInteger)
+    uid: str = Field(default_factory=_uid, sa_type=Text)
+    org_id: int | None = Field(default=None)
+    project_id: int | None = Field(default=None)
+    token_hash: str = Field(sa_type=Text)
+    name: str = Field(sa_type=Text)
+    created_by: int | None = Field(default=None)
+    created_at: str = Field(default_factory=_now, sa_type=Text)
+    last_used_at: str | None = Field(default=None, sa_type=Text)
+    revoked_at: str | None = Field(default=None, sa_type=Text)
+    revoked_reason: str | None = Field(default=None, sa_type=Text)
+    revoked_by: int | None = Field(default=None)
 
 
 class PlatformLink(PortalBase, table=True):

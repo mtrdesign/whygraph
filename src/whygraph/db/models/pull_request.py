@@ -57,6 +57,10 @@ class PullRequest(WhygraphTable, table=True):
     comments_total : int or None
         GitHub's conversation-comment count (includes comments not stored);
         ``None`` until a crawl re-reads the row.
+    author_trusted : int or None
+        1 when the writer of the description is trusted (a human; on a public
+        repository an owner, member or collaborator), 0 when not; ``None`` on
+        a row stored before forge fields version 3.
     """
 
     number: int = Field(primary_key=True, nullable=True)
@@ -111,3 +115,4 @@ class PullRequest(WhygraphTable, table=True):
         default=0, sa_column_kwargs={"server_default": text("0")}
     )
     comments_total: int | None = Field(default=None)
+    author_trusted: int | None = Field(default=None)

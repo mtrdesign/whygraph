@@ -35,6 +35,8 @@ SQLMODEL_TABLES = {
     "imported_chat",
     "issue",
     "milestone",
+    "note_suggest_run",
+    "note_suggestion",
     "plan",
     "plan_link",
     "pr_issue_link",

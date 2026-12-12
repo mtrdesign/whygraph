@@ -5,13 +5,14 @@ script asks it a fixed list of questions on one WhyGraph project database and
 counts how often a commit that answers the question comes back, and where. It
 exists to compare search *arms* on the same questions, with the same rules:
 ``like`` (the old substring search, newest first, read only from a frozen
-baseline file), ``bm25`` (the live ranked search of the code under test) and
+baseline file), ``bm25`` (the live ranked search of the code under test),
 two other tier orders of the same building blocks, ``bm25_safe`` (the old
-substring set first) and ``bm25-or`` (any word first). Later steps add
-``vector`` and ``hybrid``.
+substring set first) and ``bm25-or`` (any word first), ``hybrid`` (the live
+semantic mode: the keyword list fused with the nearest commit vectors) and
+``vector`` (those vectors alone).
 
 Deliberately **not** pytest and never in CI: it reads a real project database
-that is not in this repository, and its later arms call a paid provider. It is
+that is not in this repository, and its vector arms call a paid provider. It is
 committed because it is the only measure of search quality. ``--self-test`` is
 the one offline mode; it runs on the synthetic ``search_eval_fixture.json``.
 
@@ -59,6 +60,32 @@ halves. ``--grid`` runs the BM25 column weights and the prefix switch on the
 tune halves, and reads the test halves for two settings only: the tune winner
 and the default. The **gate A** block at the end of a normal run reads the test
 halves of ``like`` and every live arm against acceptance criterion 1.
+``--sweep`` does the same for the two fusion knobs of ``hybrid`` (the constant
+``k`` and the vector weight, four settings), and reads the test halves for the
+tune winner, the shipped setting and the textbook setting (k = 60, weight 1)
+only. The **gate B** block, printed when ``bm25`` and ``hybrid`` ran, reads the
+test halves against acceptance criterion 8: the paired wins and losses of
+``hybrid`` against ``bm25`` on hit@5.
+
+Without ``--fusion`` the ``hybrid`` arm and the gate B block run at the two
+constants that ``whygraph.mcp.search`` ships (``RRF_K``, ``VECTOR_WEIGHT``):
+the script changes neither, and the header line names the setting that ran.
+
+The vector arms
+---------------
+``vector`` and ``hybrid`` need a vector for every commit and every question.
+They run on a temporary copy of ``--db`` whose ``[search]`` is the semantic
+mode on ``--embed-provider`` / ``--embed-model``. The copy is embedded by the
+real ``sync_embeddings()`` and the questions in batches; the provider's key is
+read from its environment variable (``OPENAI_API_KEY`` for ``openai``). The
+calls are priced from ``portal/prices.json`` before the first one (commit text
+bytes / 4 as tokens, plus the questions) and refused above ``--max-usd``.
+
+``--vectors`` names a cache file outside the repository. The first run saves
+every vector row and every question vector to it; a later run loads them into
+its copy and sends only what the file lacks, so a rerun on the same database
+and questions calls no provider and needs no key. Without a key and without a
+complete cache the two arms are skipped with one line, and the other arms run.
 
 The database is never written
 -----------------------------
@@ -109,13 +136,26 @@ Every path is an argument; none has a default::
       --golden GOLDEN.json --chat-provider openrouter --chat-model VENDOR/MODEL \
       --chat-cache SCRATCH/chat-queries.json
 
+    # the vector arms and the gate B block (paid on the first run only)
+    OPENAI_API_KEY=... uv run python scripts/search_eval.py --db COPY.db \
+      --golden GOLDEN.json --baseline BASELINE.json --vectors SCRATCH/vectors.npz \
+      --arms like,bm25,vector,hybrid
+
+    # the fusion sweep: tune halves, then winner, shipped and textbook on test
+    uv run python scripts/search_eval.py --db COPY.db --golden GOLDEN.json \
+      --vectors SCRATCH/vectors.npz --sweep
+
+    # `hybrid` at another fusion setting (k, vector weight), and gate B on it
+    uv run python scripts/search_eval.py --db COPY.db --golden GOLDEN.json \
+      --vectors SCRATCH/vectors.npz --arms bm25,hybrid --fusion 10,2
+
 Adding an arm
 -------------
 An arm is a function ``(queries, run) -> {query id: Found}`` in :data:`ARMS`.
 :func:`each_question` turns a function of one question into an arm, and
 :func:`variant_arm` turns a ranking function into one. The ``chat-query``
 variant rewrites the question (a model's own search words): it maps the test
-queries first and then calls the same arms.
+queries first and then calls the same keyword arms.
 """
 
 from __future__ import annotations
@@ -163,6 +203,37 @@ GRID_SUBJECT = (2.0, 3.0, 5.0, 10.0)
 GRID_BODY = (0.5, 1.0)
 GRID_DESCRIPTION = (1.0, 2.0)
 """The weight grid of plan 75: 16 weight triples, each with prefix on and off."""
+
+GATE_B_MARGIN = 3
+"""Criterion 8: paired wins minus losses of ``hybrid`` against ``bm25`` on
+hit@5, over the reworded golden questions plus the low-overlap issues queries
+of the test halves."""
+
+GATE_B_GOLDEN_NET_LOSS = 1
+"""Criterion 8: the most net losses (lost minus won) on hit@5 over the whole
+golden test half."""
+
+SWEEP_K = (10, 60)
+SWEEP_WEIGHT = (1.0, 2.0)
+"""The fusion sweep of plan 75: four settings of ``k`` and the vector weight."""
+
+VECTOR_ARMS = ("vector", "hybrid")
+"""The arms that read commit vectors and embed the question."""
+
+EMBED_ENV_VARS: dict[str, str | None] = {
+    "openai": "OPENAI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "ollama": None,
+}
+"""Where the key of each embedding provider is read from; Ollama needs none."""
+
+QUERY_BATCH = 64
+"""How many questions one query-embed call of the eval sends."""
+
+EVAL_EMBED_TIMEOUT_SEC = 30.0
+"""The timeout of one query-embed call of the eval (not of the search)."""
+
+VECTOR_CACHE_VERSION = 1
 
 CHAT_QUERY_MAX_TOKENS = 1000
 """The output cap of one ``chat-query`` call, and what the estimate prices."""
@@ -269,6 +340,89 @@ DEFAULT_SETTING = Setting()
 compares it with ``whygraph.mcp.search.BM25_WEIGHTS``)."""
 
 
+@dataclass(frozen=True)
+class Fusion:
+    """The two knobs of the ``hybrid`` arm's reciprocal rank fusion.
+
+    Attributes
+    ----------
+    k : int
+        The constant of the fusion (``whygraph.mcp.search.RRF_K``).
+    weight : float
+        What a rank in the vector list counts
+        (``whygraph.mcp.search.VECTOR_WEIGHT``).
+    """
+
+    k: int
+    weight: float
+
+    @property
+    def label(self) -> str:
+        """``k=60 weight=1``."""
+        return f"k={self.k} weight={self.weight:g}"
+
+
+TEXTBOOK_FUSION = Fusion(60, 1.0)
+"""The usual setting of reciprocal rank fusion: the sweep's fixed reference
+row. It is not what the code ships; :func:`shipped_fusion` reads that."""
+
+
+def shipped_fusion() -> Fusion:
+    """The fusion setting of the code under test, read from its two constants.
+
+    Call it outside :func:`semantic_mode`, which changes the constants for
+    the length of a run at another setting.
+    """
+    from whygraph.mcp import search
+
+    return Fusion(search.RRF_K, search.VECTOR_WEIGHT)
+
+
+@dataclass(frozen=True)
+class EmbedTarget:
+    """The embedding model of the vector arms.
+
+    Attributes
+    ----------
+    provider, model : str
+        What ``[search]`` names for the run.
+    price_in : float or None
+        USD per million input tokens, used only when
+        ``portal/prices.json`` has no row for the model.
+    """
+
+    provider: str = "openai"
+    model: str = "text-embedding-3-small"
+    price_in: float | None = None
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}:{self.model}"
+
+
+@dataclass
+class VectorState:
+    """What :func:`prepare_vectors` leaves for the vector arms.
+
+    Attributes
+    ----------
+    target : EmbedTarget
+        The embedding model.
+    space : str
+        The space key of the stored vectors.
+    queries : dict
+        ``{query key: vector}`` for every question of the run
+        (:func:`query_key`).
+    report : dict
+        The counts of the preparation, for the printed line and the JSON.
+    """
+
+    target: EmbedTarget
+    space: str
+    queries: dict
+    report: dict
+
+
 @dataclass
 class Run:
     """What an arm may need beyond the queries."""
@@ -278,6 +432,10 @@ class Run:
     vectors: Path | None = None
     max_usd: float = 0.05
     setting: Setting = field(default_factory=Setting)
+    embed: EmbedTarget = field(default_factory=EmbedTarget)
+    fusion: Fusion | None = None
+    """``None``: the constants that ``whygraph.mcp.search`` ships, untouched."""
+    semantic: VectorState | None = None
 
 
 Arm = Callable[[list[Query], Run], dict[str, Found]]
@@ -473,16 +631,24 @@ def issues_queries(conn: sqlite3.Connection, on_default: dict[str, str]) -> list
 # ---- arms -----------------------------------------------------------------
 
 
-def bound_project(db: Path):
+def bound_project(db: Path, embed: EmbedTarget | None = None):
     """Bind a project whose WhyGraph database is ``db``, as the portal does.
 
     The same call shape as ``scripts/eval_tool_choice.py``: the search code
     finds its database through the bound context, never through ``cwd``.
+    With ``embed`` the bound ``[search]`` is the semantic mode on that model;
+    without it the search is in keyword mode.
     """
     from whygraph.core import Config
+    from whygraph.core.config import SearchConfig
     from whygraph.core.context import ProjectContext, use_project
 
     config = dc_replace(Config.defaults(), whygraph_db=db)
+    if embed is not None:
+        search = SearchConfig(
+            mode="semantic", provider=embed.provider, model=embed.model
+        )
+        config = dc_replace(config, search=search)
     return use_project(
         ProjectContext(slug="search-eval", root=db.parent, config=config)
     )
@@ -740,14 +906,29 @@ def arm_bm25(queries: list[Query], run: Run) -> dict[str, Found]:
     return setting_arm(run.setting)(queries, run)
 
 
-ARMS: dict[str, Arm] = {
-    "like": arm_like,
-    "bm25": arm_bm25,
-    "bm25_safe": variant_arm(ranked_safe),
-    "bm25-or": variant_arm(ranked_or),
-}
-"""The arms that exist: ``like`` (frozen baseline), ``bm25`` (live code) and
-the two eval-only tier orders. Later steps add ``vector`` and ``hybrid``."""
+# ---- the vector arms (eval only around the real semantic path) ------------
+#
+# `hybrid` is the semantic mode of the code under test: the real
+# `_find_changes_resource` under a bound `[search]` in semantic mode. `vector`
+# is the same call with the keyword list ignored, so only the vector ranking
+# inside the filters is left. Both run on a temporary copy of the database,
+# because the vectors are rows of `commit_embedding` and `--db` is never
+# written.
+#
+# The commits are embedded by the real `sync_embeddings()`. The questions are
+# embedded before the arms run, in batches, and the search's own query embed
+# (`whygraph.mcp.search._embed_query`) is then answered from those vectors: a
+# provider timeout in the middle of an arm would otherwise turn some of its
+# rows into the keyword arm's. Everything a provider returned is kept in the
+# `--vectors` file, so a second run sends nothing that the file holds.
+#
+# This path was written without a provider key at hand: the self-test drives
+# it with a fake client, and the calls go through the repository's embedding
+# port, whose adapters have their own tests.
+
+
+class VectorArmsSkipped(Refusal):
+    """The vector arms cannot run; the other arms of the run still can."""
 
 
 def refuse_over_budget(estimate_usd: float, max_usd: float) -> None:
@@ -763,16 +944,530 @@ def refuse_over_budget(estimate_usd: float, max_usd: float) -> None:
         )
 
 
-def embedding_key() -> str:
-    """The embedding provider's key, for the vector arms only.
+def query_key(target: EmbedTarget, question: str) -> str:
+    """The cache key of a question's vector: provider, model and the text sent."""
+    from whygraph.mcp import search
 
-    Read from ``OPENAI_API_KEY`` in the environment at the moment an arm
-    needs it; no other arm calls this, and the key is never printed.
+    text = search.query_text(question)
+    return hashlib.sha256(
+        f"{target.provider}\n{target.model}\n{text}".encode()
+    ).hexdigest()
+
+
+def embed_price(target: EmbedTarget) -> float:
+    """USD per million input tokens of the embedding model.
+
+    From ``portal/prices.json``; from ``--embed-price-in`` only when the
+    table has no row for the model.
+
+    Raises
+    ------
+    Refusal
+        The model has no bundled price and no ``--embed-price-in``.
     """
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not key:
-        raise Refusal("the vector arms need OPENAI_API_KEY in the environment")
-    return key
+    from whygraph.portal.prices import NO_OVERRIDES, price_for
+
+    priced = price_for(
+        target.provider, target.model, NO_OVERRIDES, custom_endpoint=False
+    )
+    if priced is not None:
+        return float(priced[0].input)
+    if target.price_in is not None:
+        return target.price_in
+    raise Refusal(
+        f"{target.label} has no price in portal/prices.json, so the embedding "
+        "calls cannot be priced; pass --embed-price-in USD_PER_MILLION. "
+        "Nothing was sent"
+    )
+
+
+def embed_estimate(document_bytes: int, query_bytes: int, rate_in: float) -> float:
+    """Price the embedding calls in USD, before any is sent.
+
+    Four UTF-8 bytes count as one token; ``rate_in`` is USD per million
+    input tokens. An embedding has no output tokens.
+    """
+    return (document_bytes + query_bytes) / 4 * rate_in / 1e6
+
+
+def pending_documents(session, space: str, prefix: str) -> tuple[int, int]:
+    """The commits that a sync would send now: how many, and their bytes.
+
+    The same rule as the sync's own pick: a default-branch commit whose
+    current text hashes to another value than its stored row (or that has no
+    row), unless the text is empty. ``_text_hash`` is the sync's private
+    hash, used on purpose so that the estimate and the sync agree.
+    """
+    from sqlmodel import col, select
+
+    from whygraph.analyze import embeddings
+    from whygraph.db.models import Commit, CommitEmbedding
+
+    stored = dict(
+        session.exec(
+            select(CommitEmbedding.sha, CommitEmbedding.text_hash).where(
+                col(CommitEmbedding.model) == space
+            )
+        ).all()
+    )
+    linked = embeddings.linked_pr_titles(session)
+    count = size = 0
+    commits = session.exec(select(Commit).where(col(Commit.on_default_branch) == 1))
+    for commit in commits:
+        text = embeddings.embed_text(session, commit, linked=linked)
+        sent = prefix + text
+        if not text or stored.get(commit.sha) == embeddings._text_hash(space, sent):
+            continue
+        count += 1
+        size += len(sent.encode("utf-8"))
+    return count, size
+
+
+def read_vector_cache(path: Path, space: str) -> dict:
+    """Load the ``--vectors`` file, or start an empty cache.
+
+    Returns
+    -------
+    dict
+        ``rows``: a list of ``(sha, text_hash, status, dims, vector)`` with
+        ``vector`` ``None`` for a rejected row; ``queries``: ``{query key:
+        vector}``.
+
+    Raises
+    ------
+    Refusal
+        The file is unreadable, or it was written for another vector space.
+    """
+    import numpy as np
+
+    empty = {"rows": [], "queries": {}}
+    if not path.exists():
+        return empty
+    try:
+        with np.load(path, allow_pickle=False) as stored:
+            meta = json.loads(str(stored["meta"]))
+            arrays = {name: stored[name] for name in stored.files if name != "meta"}
+    except (OSError, ValueError, KeyError) as exc:
+        raise Refusal(f"cannot read --vectors {path}: {exc}") from exc
+    if meta.get("version") != VECTOR_CACHE_VERSION or meta.get("space") != space:
+        raise Refusal(
+            f"--vectors {path} was written for another embedding model "
+            f"({meta.get('space')}); pass a new file"
+        )
+    rows = [
+        (
+            str(sha),
+            str(text_hash),
+            str(status),
+            int(dims),
+            vector[: int(dims)].astype("<f4") if int(dims) else None,
+        )
+        for sha, text_hash, status, dims, vector in zip(
+            arrays["row_sha"],
+            arrays["row_hash"],
+            arrays["row_status"],
+            arrays["row_dims"],
+            arrays["row_vectors"],
+            strict=True,
+        )
+    ]
+    queries = {
+        str(key): vector.astype("<f4")
+        for key, vector in zip(
+            arrays["query_key"], arrays["query_vectors"], strict=True
+        )
+    }
+    return {"rows": rows, "queries": queries}
+
+
+def write_vector_cache(path: Path, space: str, rows: list, queries: dict) -> None:
+    """Write the cache through a rename, so a stopped run leaves a whole file.
+
+    ``rows`` and ``queries`` have the shapes of :func:`read_vector_cache`.
+    """
+    import numpy as np
+
+    width = max(
+        [dims for _sha, _hash, _status, dims, _vector in rows]
+        + [len(vector) for vector in queries.values()]
+        + [1]
+    )
+    matrix = np.zeros((len(rows), width), dtype="<f4")
+    for at, (_sha, _hash, _status, dims, vector) in enumerate(rows):
+        if vector is not None:
+            matrix[at, :dims] = vector
+    keys = sorted(queries)
+    asked = np.zeros((len(keys), width), dtype="<f4")
+    for at, key in enumerate(keys):
+        asked[at, : len(queries[key])] = queries[key]
+    scratch = path.with_name(path.name + ".tmp")
+    with scratch.open("wb") as handle:
+        np.savez(
+            handle,
+            meta=np.array(
+                json.dumps({"version": VECTOR_CACHE_VERSION, "space": space})
+            ),
+            row_sha=np.array([row[0] for row in rows], dtype=str),
+            row_hash=np.array([row[1] for row in rows], dtype=str),
+            row_status=np.array([row[2] for row in rows], dtype=str),
+            row_dims=np.array([row[3] for row in rows], dtype=np.int32),
+            row_vectors=matrix,
+            query_key=np.array(keys, dtype=str),
+            query_vectors=asked,
+        )
+    scratch.replace(path)
+
+
+class _CountingClient:
+    """An embedding client that counts the provider calls of the eval."""
+
+    def __init__(self, inner) -> None:
+        self.inner = inner
+        self.provider = inner.provider
+        self.model = inner.model
+        self.calls = 0
+
+    def embed(self, texts, *, purpose, timeout=None, max_retries=None):
+        self.calls += 1
+        return self.inner.embed(
+            texts, purpose=purpose, timeout=timeout, max_retries=max_retries
+        )
+
+
+class _CachedQueries:
+    """Answers the search's query embed from the prepared vectors; no network."""
+
+    def __init__(self, state: VectorState) -> None:
+        self.state = state
+        self.provider = state.target.provider
+        self.model = state.target.model
+
+    def embed(self, texts, *, purpose, timeout=None, max_retries=None):
+        import numpy as np
+
+        from whygraph.services.llm.embedding import EmbeddingResponse
+
+        vectors = []
+        for text in texts:
+            vector = self.state.queries.get(query_key(self.state.target, text))
+            if vector is None:
+                raise Refusal(
+                    "a question has no prepared vector; the vector arms embed "
+                    "every question before they run"
+                )
+            vectors.append(vector)
+        return EmbeddingResponse(
+            vectors=np.asarray(vectors, dtype=np.float32), model=self.model
+        )
+
+
+def _stored_rows(session, space: str) -> list:
+    """Every row of ``space`` in the copy, in the cache's row shape."""
+    import numpy as np
+    from sqlmodel import col, select
+
+    from whygraph.db.models import CommitEmbedding
+
+    rows = session.exec(
+        select(
+            CommitEmbedding.sha,
+            CommitEmbedding.text_hash,
+            CommitEmbedding.status,
+            CommitEmbedding.dims,
+            CommitEmbedding.vector,
+        )
+        .where(col(CommitEmbedding.model) == space)
+        .order_by(col(CommitEmbedding.sha))
+    ).all()
+    return [
+        (
+            sha,
+            text_hash,
+            status,
+            dims if blob else 0,
+            np.frombuffer(blob, dtype="<f4") if blob else None,
+        )
+        for sha, text_hash, status, dims, blob in rows
+    ]
+
+
+def prepare_vectors(
+    run: Run,
+    queries: list[Query],
+    environ: Mapping[str, str],
+    make_client: Callable[[object], object] | None = None,
+) -> VectorState:
+    """Give the temporary copy its vectors and embed the questions.
+
+    In order: load the ``--vectors`` cache into the copy's
+    ``commit_embedding``; count what is still missing (the commits a sync
+    would send, the questions with no cached vector); price that and refuse
+    above ``--max-usd``; run the real ``sync_embeddings()`` and embed the
+    missing questions; write the cache. With a complete cache nothing is
+    sent and no key is needed.
+
+    Parameters
+    ----------
+    run : Run
+        ``run.db`` must be the temporary copy, never ``--db`` itself.
+    queries : list of Query
+        Every query that a vector arm will be asked.
+    environ : mapping
+        Where the provider's key is looked for (``os.environ``).
+    make_client : callable, optional
+        ``(config) -> embedding client``; the repository's
+        ``make_embedding_client`` by default. The self-test passes a fake.
+
+    Returns
+    -------
+    VectorState
+        What the vector arms read.
+
+    Raises
+    ------
+    VectorArmsSkipped
+        ``--vectors`` was not given, or a call is needed and the provider's
+        key is not in the environment.
+    Refusal
+        The cache belongs to another model, the model has no price, the
+        estimate is above ``--max-usd``, or a provider call failed.
+    """
+    import numpy as np
+    from sqlmodel import select
+
+    from whygraph.analyze import embeddings
+    from whygraph.core import get_config
+    from whygraph.db import get_session
+    from whygraph.db.models import Commit, CommitEmbedding
+    from whygraph.mcp import search
+    from whygraph.services.llm import LlmError
+    from whygraph.services.llm.embedding import (
+        embedding_prefix,
+        make_embedding_client,
+    )
+
+    target = run.embed
+    if run.vectors is None:
+        raise VectorArmsSkipped(
+            "--vectors was not given: pass the cache file of the vector arms"
+        )
+    build = make_client or make_embedding_client
+    with bound_project(run.db, target):
+        config = get_config()
+        try:
+            space = embeddings.space_key(config)
+        except LlmError as exc:
+            raise Refusal(f"--embed-provider / --embed-model: {exc}") from exc
+        cache = read_vector_cache(run.vectors, space)
+        with get_session() as session:
+            known = set(session.exec(select(Commit.sha)).all())
+            for sha, text_hash, status, dims, vector in cache["rows"]:
+                if sha in known:
+                    session.merge(
+                        CommitEmbedding(
+                            sha=sha,
+                            model=space,
+                            dims=dims,
+                            text_hash=text_hash,
+                            vector=None if vector is None else vector.tobytes(),
+                            status=status,
+                            embedded_at="2026-01-01T00:00:00+00:00",
+                        )
+                    )
+        prefix = embedding_prefix(target.provider, target.model, "document")
+        with get_session() as session:
+            documents, document_bytes = pending_documents(session, space, prefix)
+        texts = {
+            query_key(target, query.question): search.query_text(query.question)
+            for query in queries
+        }
+        todo = {key: text for key, text in texts.items() if key not in cache["queries"]}
+        report = {
+            "space": space,
+            "rows_cached": len(cache["rows"]),
+            "rows_embedded": 0,
+            "queries_cached": len(texts) - len(todo),
+            "queries_embedded": 0,
+            "provider_calls": 0,
+            "estimate_usd": 0.0,
+        }
+        if documents or todo:
+            query_bytes = sum(len(text.encode("utf-8")) for text in todo.values())
+            env_var = EMBED_ENV_VARS.get(target.provider)
+            if env_var is not None and not environ.get(env_var, "").strip():
+                try:
+                    cost = embed_estimate(
+                        document_bytes, query_bytes, embed_price(target)
+                    )
+                    priced = f", priced at ${cost:.4f}"
+                except Refusal:
+                    priced = ""
+                raise VectorArmsSkipped(
+                    f"{env_var} is not set, and --vectors {run.vectors} lacks "
+                    f"{documents} commit vector(s) and {len(todo)} question "
+                    f"vector(s){priced}"
+                )
+            estimate = embed_estimate(document_bytes, query_bytes, embed_price(target))
+            refuse_over_budget(estimate, run.max_usd)
+            client = _CountingClient(build(config))
+            if documents:
+                real = embeddings.make_embedding_client
+                embeddings.make_embedding_client = lambda config=None, **_: client
+                try:
+                    synced = embeddings.sync_embeddings()
+                finally:
+                    embeddings.make_embedding_client = real
+                if synced.stop is not None or synced.error not in (
+                    None,
+                    embeddings.ERROR_INPUT_REJECTED,
+                ):
+                    raise Refusal(
+                        "the embedding sync of the copy stopped: "
+                        f"{synced.stop or synced.error}; the vector arms did not run"
+                    )
+                report["rows_embedded"] = synced.embedded
+                with get_session() as session:
+                    write_vector_cache(
+                        run.vectors,
+                        space,
+                        _stored_rows(session, space),
+                        cache["queries"],
+                    )
+            keys = sorted(todo)
+            for start in range(0, len(keys), QUERY_BATCH):
+                batch = keys[start : start + QUERY_BATCH]
+                try:
+                    response = client.embed(
+                        [todo[key] for key in batch],
+                        purpose="query",
+                        timeout=EVAL_EMBED_TIMEOUT_SEC,
+                    )
+                except LlmError as exc:
+                    raise Refusal(f"a question embed failed: {exc}") from exc
+                for key, vector in zip(batch, response.vectors, strict=True):
+                    cache["queries"][key] = np.asarray(vector, dtype="<f4")
+            with get_session() as session:
+                write_vector_cache(
+                    run.vectors, space, _stored_rows(session, space), cache["queries"]
+                )
+            report.update(
+                queries_embedded=len(todo),
+                provider_calls=client.calls,
+                estimate_usd=estimate,
+            )
+        with get_session() as session:
+            embedded, failed, total = embeddings.coverage(session, space)
+        report["coverage"] = {"embedded": embedded, "failed": failed, "total": total}
+    return VectorState(
+        target=target,
+        space=space,
+        queries={key: cache["queries"][key] for key in texts},
+        report=report,
+    )
+
+
+def print_vectors(report: dict) -> None:
+    """One line: where the vectors came from and what the run sent."""
+    cover = report["coverage"]
+    print(
+        f"vectors: space {report['space']}; {cover['embedded']} of "
+        f"{cover['total']} default-branch commits have a vector "
+        f"({cover['failed']} refused); {report['rows_cached']} row(s) from the "
+        f"cache, {report['rows_embedded']} embedded now; "
+        f"{report['queries_cached']} question vector(s) from the cache, "
+        f"{report['queries_embedded']} embedded now; "
+        f"{report['provider_calls']} provider call(s), priced at "
+        f"${report['estimate_usd']:.4f} before the first"
+    )
+
+
+@contextlib.contextmanager
+def semantic_mode(run: Run):
+    """Run the real resource in semantic mode on the prepared vectors.
+
+    For its duration: the bound ``[search]`` is semantic on the run's model;
+    the search's query embed is answered from the prepared vectors; the two
+    fusion constants of ``whygraph.mcp.search`` are the run's
+    :class:`Fusion`, or stay as shipped when the run names none; and a search
+    that falls back to keyword mode ends the run, because its rows would be
+    the keyword arm's. Everything is put back afterwards.
+
+    Raises
+    ------
+    Refusal
+        The vectors were not prepared, or a search fell back.
+    """
+    from whygraph.mcp import resources, search
+
+    state = run.semantic
+    if state is None:
+        raise Refusal(
+            "the `vector` and `hybrid` arms need the prepared vectors: pass "
+            "--vectors (and the provider's key for what the file lacks)"
+        )
+    real_client, real_ranked = search.make_embedding_client, resources.semantic_ranked
+    real_fusion = (search.RRF_K, search.VECTOR_WEIGHT)
+
+    def checked(*args, **kwargs):
+        result = real_ranked(*args, **kwargs)
+        if result.mode != search.MODE_SEMANTIC:
+            raise Refusal(
+                f"a vector arm fell back to keyword mode ({result.fallback}); "
+                "its numbers would not be the arm's"
+            )
+        return result
+
+    search.make_embedding_client = lambda config=None, **_: _CachedQueries(state)
+    resources.semantic_ranked = checked
+    if run.fusion is not None:
+        search.RRF_K, search.VECTOR_WEIGHT = run.fusion.k, run.fusion.weight
+    try:
+        with bound_project(run.db, state.target):
+            yield
+    finally:
+        search.make_embedding_client = real_client
+        resources.semantic_ranked = real_ranked
+        search.RRF_K, search.VECTOR_WEIGHT = real_fusion
+
+
+def no_keywords(session, parsed, conditions, *, want, pr_title_shas=frozenset()):
+    """The ``vector`` arm's keyword list: empty, so only the vectors rank."""
+    from whygraph.mcp import search
+
+    return search.KeywordResult()
+
+
+def arm_hybrid(queries: list[Query], run: Run) -> dict[str, Found]:
+    """The semantic mode of the code under test.
+
+    At the fusion constants that the code ships, unless the run names
+    another setting (``--fusion``, the sweep).
+    """
+    with semantic_mode(run):
+        return each_question(search_resource)(queries, run)
+
+
+def arm_vector(queries: list[Query], run: Run) -> dict[str, Found]:
+    """The vector ranking alone, inside the filters (eval only).
+
+    The real semantic path with an empty keyword list: every row is one of
+    the nearest commits, in the order of the vectors.
+    """
+    with semantic_mode(run), ranking(no_keywords):
+        return each_question(search_resource)(queries, run)
+
+
+ARMS: dict[str, Arm] = {
+    "like": arm_like,
+    "bm25": arm_bm25,
+    "bm25_safe": variant_arm(ranked_safe),
+    "bm25-or": variant_arm(ranked_or),
+    "vector": arm_vector,
+    "hybrid": arm_hybrid,
+}
+"""The arms that exist: ``like`` (frozen baseline), ``bm25`` (live code), the
+two eval-only tier orders, ``vector`` (eval only) and ``hybrid`` (the live
+semantic mode)."""
 
 
 # ---- the frozen baseline --------------------------------------------------
@@ -1124,8 +1819,12 @@ def grid_measure(
     settings: list[Setting],
     split: str,
     arm_for: Callable[[Setting], Arm] = setting_arm,
+    default: object = DEFAULT_SETTING,
 ) -> list[dict]:
     """Measure settings on one half of the sets; no other query is searched.
+
+    ``default`` is the setting that comes first on an exact tie (the fusion
+    sweep passes its own).
 
     Returns
     -------
@@ -1145,7 +1844,7 @@ def grid_measure(
         key=lambda at: (
             -lines[at]["numbers"]["pooled"]["hit5"],
             -lines[at]["numbers"]["pooled"]["mrr"],
-            lines[at]["setting"] != DEFAULT_SETTING,
+            lines[at]["setting"] != default,
             at,
         ),
     )
@@ -1329,7 +2028,7 @@ def gate_a(report_sets: dict) -> dict | None:
     dict or None
         ``None`` when a set, the ``like`` arm or a test half is missing.
         Otherwise ``golden`` and ``issues`` (the counts of ``like``) and
-        ``arms``: for each other arm the six counts, the result of
+        ``arms``: for each other keyword arm the six counts, the result of
         :func:`criterion_1` and the ids of the lost queries.
     """
     golden, issues = report_sets.get("golden"), report_sets.get("issues")
@@ -1341,7 +2040,8 @@ def gate_a(report_sets: dict) -> dict | None:
         return None
     arms = {}
     for arm in golden["summary"]:
-        if arm == "like":
+        # Criterion 1 is about keyword mode; gate B judges the vector arms.
+        if arm == "like" or arm in VECTOR_ARMS:
             continue
         counts = {
             "golden_n": like_golden["n"],
@@ -1408,6 +2108,305 @@ def print_gate_a(gate: dict) -> None:
                 f"{entry['id']} ({entry['rank'] or 'not in 15'})" for entry in lost
             )
             print(f"  {arm} {set_name}: {names or '-'}")
+
+
+# ---- the fusion sweep -----------------------------------------------------
+
+
+def fusion_settings() -> list[Fusion]:
+    """The four settings of the sweep, in a fixed order."""
+    return [Fusion(k, weight) for k in SWEEP_K for weight in SWEEP_WEIGHT]
+
+
+def fusion_arm(setting: Fusion) -> Arm:
+    """The ``hybrid`` arm at one fusion setting."""
+
+    def arm(queries: list[Query], run: Run) -> dict[str, Found]:
+        return arm_hybrid(queries, dc_replace(run, fusion=setting))
+
+    return arm
+
+
+def parse_fusion(text: str | None) -> Fusion | None:
+    """``K,WEIGHT`` as a fusion setting; ``None`` (as shipped) without a text."""
+    if text is None:
+        return None
+    try:
+        k_text, weight_text = text.split(",")
+        setting = Fusion(int(k_text), float(weight_text))
+    except ValueError as exc:
+        raise Refusal(f"--fusion {text!r}: pass two numbers, k,weight") from exc
+    if setting.k <= 0 or setting.weight <= 0:
+        raise Refusal(f"--fusion {text!r}: both numbers must be above zero")
+    return setting
+
+
+def _fusion_marks(setting: Fusion, roles: dict[str, Fusion]) -> str:
+    """``  <- shipped, textbook`` for the roles that ``setting`` holds."""
+    names = [name for name, held in roles.items() if held == setting]
+    return f"  <- {', '.join(names)}" if names else ""
+
+
+def print_sweep(
+    lines: list[dict], split: str, roles: dict[str, Fusion], ranked: bool = True
+) -> None:
+    """Print one line for each fusion setting: hit@5 and MRR by set and pooled.
+
+    ``roles`` names the settings to mark (``shipped``, ``textbook``, and
+    ``tune winner`` in the test table).
+    """
+    names = list(lines[0]["numbers"])
+    heads = "  ".join(f"{f'{name}-{split} hit@5':<17}  {'MRR':>5}" for name in names)
+    print(f"{'rank':>4}  {'k':>3}  {'weight':>6}  {heads}")
+    for place, line in enumerate(lines, start=1):
+        setting = line["setting"]
+        print(
+            f"{place if ranked else '-':>4}  {setting.k:>3}  {setting.weight:>6g}  "
+            f"{_grid_cells(line['numbers'], names)}{_fusion_marks(setting, roles)}"
+        )
+
+
+def run_sweep(
+    sets: dict[str, list[Query]],
+    run: Run,
+    arm_for: Callable[[Fusion], Arm] = fusion_arm,
+    shipped: Fusion | None = None,
+) -> dict:
+    """The sweep: every setting on the tune halves, up to three on the test halves.
+
+    The tune halves are searched at the four settings of the sweep, and at the
+    shipped setting when it is not one of them. The test halves are searched
+    only after the winner is chosen, for the tune winner, the shipped setting
+    (the two constants of ``whygraph.mcp.search``; ``shipped`` overrides the
+    read, for the self-test) and the textbook setting, which is the fixed
+    reference row. Two rows when two of the three are the same setting. No
+    other setting reads a test query. Each setting changes the two constants
+    for its own run (:func:`semantic_mode`), which puts them back.
+    """
+    shipped = shipped_fusion() if shipped is None else shipped
+    roles = {"shipped": shipped, "textbook": TEXTBOOK_FUSION}
+    settings = fusion_settings()
+    if shipped not in settings:
+        settings.append(shipped)
+    # On an exact tie the shipped setting comes first: a tie is no reason
+    # to change it.
+    tune = grid_measure(sets, run, settings, "tune", arm_for, default=shipped)
+    sizes = ", ".join(f"{name} {row['n']}" for name, row in tune[0]["numbers"].items())
+    print(
+        f"\n== sweep: {len(settings)} fusion settings on the tune halves ({sizes}) =="
+    )
+    print("sorted by pooled hit@5, then pooled MRR")
+    print_sweep(tune, "tune", roles)
+    winner = tune[0]["setting"]
+    rank_of = {line["setting"]: at for at, line in enumerate(tune, 1)}
+    print(
+        f"\ntune winner: {winner.label}; the shipped setting ({shipped.label}) "
+        f"is at rank {rank_of[shipped]} of {len(tune)}; the textbook setting "
+        f"({TEXTBOOK_FUSION.label}) is at rank {rank_of[TEXTBOOK_FUSION]}"
+    )
+    report = {
+        "tune": _grid_json(tune),
+        "winner": asdict(winner),
+        "shipped": asdict(shipped),
+        "shipped_rank": rank_of[shipped],
+        "textbook_rank": rank_of[TEXTBOOK_FUSION],
+    }
+    chosen = list(dict.fromkeys([winner, shipped, TEXTBOOK_FUSION]))
+    test = grid_measure(sets, run, chosen, "test", arm_for, default=shipped)
+    by_setting = {line["setting"]: line["numbers"] for line in test}
+    print(
+        "\n== sweep: the test halves; the tune winner, the shipped setting and "
+        "the textbook setting only =="
+    )
+    print_sweep(
+        [{"setting": s, "numbers": by_setting[s]} for s in chosen],
+        "test",
+        {"tune winner": winner, **roles},
+        ranked=False,
+    )
+    report["test"] = _grid_json(test)
+    if winner == shipped:
+        print("the tune winner is the shipped setting: nothing to change")
+        report["winner_is_better"] = False
+    else:
+        better = grid_verdict(by_setting[winner], by_setting[shipped])
+        report["winner_is_better"] = better
+        print(
+            f"on the test halves the winner is "
+            f"{'better than' if better else 'NOT better than'} the shipped "
+            "setting (hit@5 not lower on any set and higher on one; or equal "
+            "hit@5 and a higher MRR on every set)"
+        )
+    return report
+
+
+# ---- gate B ---------------------------------------------------------------
+
+
+def sign_test(won: int, lost: int) -> float:
+    """The exact two-sided sign-test p-value of ``won`` against ``lost``.
+
+    Under the null hypothesis a query that differs is a win or a loss with
+    equal chance, so the smaller count follows a binomial of ``won + lost``
+    trials at one half. Ties (both, neither) are left out. ``1.0`` when no
+    query differs.
+    """
+    trials = won + lost
+    if trials == 0:
+        return 1.0
+    tail = sum(math.comb(trials, hits) for hits in range(min(won, lost) + 1))
+    return min(1.0, 2 * tail / 2**trials)
+
+
+def criterion_8(*, won: int, lost: int, golden_won: int, golden_lost: int) -> dict:
+    """Acceptance criterion 8 of plan 75 from four counts of the test halves.
+
+    Parameters
+    ----------
+    won, lost : int
+        Queries that only ``hybrid``, or only ``bm25``, answers in the first
+        five rows, over the reworded golden questions plus the low-overlap
+        issues queries.
+    golden_won, golden_lost : int
+        The same two counts over the whole golden test half.
+
+    Returns
+    -------
+    dict
+        ``difference`` (won minus lost), ``golden_net_loss`` (lost minus won
+        on the golden test half), ``p_value`` (:func:`sign_test`, for
+        information), the checks ``ok_margin`` and ``ok_golden``, and
+        ``meets`` (both).
+    """
+    difference = won - lost
+    net_loss = golden_lost - golden_won
+    checks = {
+        "ok_margin": difference >= GATE_B_MARGIN,
+        "ok_golden": net_loss <= GATE_B_GOLDEN_NET_LOSS,
+    }
+    return {
+        "difference": difference,
+        "golden_net_loss": net_loss,
+        "p_value": sign_test(won, lost),
+        **checks,
+        "meets": all(checks.values()),
+    }
+
+
+GATE_B_GROUPS = (
+    ("golden", "subject/test"),
+    ("golden", "reworded/test"),
+    ("golden", "undescribed/test"),
+    ("golden", "test"),
+    ("issues", "low-overlap/test"),
+    ("issues", "test"),
+)
+"""The groups of the gate B block's table: per type, test halves only."""
+
+
+def gate_b(report_sets: dict, arm: str = "hybrid", base: str = "bm25") -> dict | None:
+    """The gate B numbers of ``arm`` against ``base``, test halves only.
+
+    Parameters
+    ----------
+    report_sets : dict
+        ``{set name: evaluate(...)}`` with the sets ``golden`` and ``issues``
+        and both arms.
+    arm, base : str
+        The arm that is read and the arm it is paired against.
+
+    Returns
+    -------
+    dict or None
+        ``None`` when a set, an arm or a test half is missing. Otherwise the
+        four counts of :func:`criterion_8`, its result, and ``groups``: for
+        each group of :data:`GATE_B_GROUPS` that has a query, its size, both
+        arms' hit@5 and the paired won and lost.
+    """
+    golden, issues = report_sets.get("golden"), report_sets.get("issues")
+    if golden is None or issues is None:
+        return None
+    try:
+        pairs = {
+            "golden": golden["paired"][arm][base],
+            "issues": issues["paired"][arm][base],
+        }
+    except KeyError:
+        return None
+    if "test" not in pairs["golden"] or "test" not in pairs["issues"]:
+        return None
+    summaries = {"golden": golden["summary"], "issues": issues["summary"]}
+    groups_: dict[str, dict] = {}
+    for set_name, group in GATE_B_GROUPS:
+        if group not in pairs[set_name]:
+            continue
+        hit5 = pairs[set_name][group]["hit5"]
+        groups_[f"{set_name} {group}"] = {
+            "n": summaries[set_name][arm][group]["n"],
+            base: summaries[set_name][base][group]["hit5"],
+            arm: summaries[set_name][arm][group]["hit5"],
+            "won": hit5["won"],
+            "lost": hit5["lost"],
+        }
+    nothing = {"won": 0, "lost": 0}
+    reworded = groups_.get("golden reworded/test", nothing)
+    low = groups_.get("issues low-overlap/test", nothing)
+    whole = groups_["golden test"]
+    counts = {
+        "won": reworded["won"] + low["won"],
+        "lost": reworded["lost"] + low["lost"],
+        "golden_won": whole["won"],
+        "golden_lost": whole["lost"],
+    }
+    return {
+        "arm": arm,
+        "base": base,
+        **counts,
+        **criterion_8(**counts),
+        "groups": groups_,
+    }
+
+
+def print_gate_b(gate: dict, fusion: Fusion, fusion_from: str) -> None:
+    """Print the gate B block: the table by type, the two sums, the verdict.
+
+    ``fusion`` is the setting that the arm ran at and ``fusion_from`` where
+    it came from (the shipped constants, or ``--fusion``).
+    """
+    arm, base = gate["arm"], gate["base"]
+    print("\n== gate B: criterion 8, the test halves only ==")
+    print(
+        f"criterion 8: `{arm}` against `{base}` on hit@5: won minus lost at "
+        f"least +{GATE_B_MARGIN} over the reworded golden questions plus the "
+        f"low-overlap issues queries; at most {GATE_B_GOLDEN_NET_LOSS} net "
+        f"loss over the golden test half. `{arm}` fusion: {fusion.label} "
+        f"({fusion_from})"
+    )
+    width = max(len(name) for name in gate["groups"])
+    print(
+        f"{'group':<{width}}  {'n':>4}  {f'{base} hit@5':>12}  "
+        f"{f'{arm} hit@5':>12}  {'won':>4}  {'lost':>4}"
+    )
+    for name, row in gate["groups"].items():
+        print(
+            f"{name:<{width}}  {row['n']:>4}  {row[base]:>12}  {row[arm]:>12}  "
+            f"{row['won']:>4}  {row['lost']:>4}"
+        )
+    print(
+        f"reworded golden + low-overlap issues: won {gate['won']}, lost "
+        f"{gate['lost']}, difference {gate['difference']:+d} (the gate needs "
+        f"+{GATE_B_MARGIN} or more); exact two-sided sign test p = "
+        f"{gate['p_value']:.4f} (for information)"
+    )
+    print(
+        f"golden test half: won {gate['golden_won']}, lost {gate['golden_lost']}, "
+        f"net loss {gate['golden_net_loss']} (the gate allows at most "
+        f"{GATE_B_GOLDEN_NET_LOSS})"
+    )
+    labels = {"ok_margin": "won minus lost", "ok_golden": "golden net loss"}
+    missed = [label for key, label in labels.items() if not gate[key]]
+    verdict = "MET" if gate["meets"] else f"NOT MET ({', '.join(missed)})"
+    print(f"gate B: {verdict}")
 
 
 # ---- the chat-query variant -----------------------------------------------
@@ -1759,13 +2758,15 @@ def parse_arms(text: str) -> list[str]:
 
 
 @contextlib.contextmanager
-def live_copy(db: Path):
+def live_copy(db: Path, always_copy: bool = False):
     """Give the live arms a database at the current schema.
 
     The ranked search reads ``commit_fts``. A frozen database from before that
     table is never upgraded in place: when the schema is not at head, the file
     is copied with SQLite's backup API (read-only source) into a temporary
     directory, the copy is upgraded, and it is deleted afterwards.
+    ``always_copy`` makes the copy even at head: the vector arms write
+    ``commit_embedding``, and ``--db`` is never written.
 
     Yields
     ------
@@ -1784,7 +2785,7 @@ def live_copy(db: Path):
         current = row and row[0]
     finally:
         conn.close()
-    if current == head:
+    if current == head and not always_copy:
         yield db, f"--db itself ({db})"
         return
 
@@ -1803,8 +2804,13 @@ def live_copy(db: Path):
             source.close()
         with bound_project(copy):
             command.upgrade(config, "head")
+        how = (
+            "a temporary copy (already at head)"
+            if current == head
+            else f"a temporary copy upgraded to head ({current} -> {head})"
+        )
         try:
-            yield copy, f"a temporary copy upgraded to head ({current} -> {head})"
+            yield copy, how
         finally:
             dispose_engine(copy)
 
@@ -1818,8 +2824,20 @@ def run_sets(sets: dict[str, list[Query]], arms: list[str], run: Run) -> dict:
         }
 
 
-def run_eval(args: argparse.Namespace) -> int:
-    """The normal mode: build the sets, run the arms, print the tables."""
+def run_eval(
+    args: argparse.Namespace,
+    *,
+    environ: Mapping[str, str] | None = None,
+    make_embed_client: Callable[[object], object] | None = None,
+) -> int:
+    """The normal mode: build the sets, run the arms, print the tables.
+
+    ``environ`` (``os.environ`` by default) is where the embedding provider's
+    key is looked for, and ``make_embed_client`` builds the embedding client
+    of the vector arms; the self-test passes both, so it never reaches a
+    provider.
+    """
+    environ = os.environ if environ is None else environ
     if args.db is None:
         raise Refusal("--db is required (or pass --self-test)")
     db = args.db.resolve()
@@ -1835,10 +2853,28 @@ def run_eval(args: argparse.Namespace) -> int:
             "--grid runs the `bm25` arm at its own settings: "
             "pass it without --arms, --weights and --no-prefix"
         )
+    if args.sweep and (
+        args.grid or args.arms or args.weights or args.no_prefix or args.fusion
+    ):
+        raise Refusal(
+            "--sweep runs the `hybrid` arm at its own fusion settings: pass it "
+            "without --grid, --arms, --weights, --no-prefix and --fusion"
+        )
     arms = parse_arms(
         args.arms or ("like,bm25" if args.baseline is not None else "bm25")
     )
     setting = Setting(parse_weights(args.weights), not args.no_prefix)
+    fusion = parse_fusion(args.fusion)
+    # What `hybrid` runs at, for the header, the gate B block and the JSON:
+    # the code's own constants unless --fusion names another setting.
+    ran_fusion = fusion if fusion is not None else shipped_fusion()
+    fusion_from = "--fusion" if fusion is not None else "the shipped constants"
+    embed = EmbedTarget(args.embed_provider, args.embed_model, args.embed_price_in)
+    if embed.provider not in EMBED_ENV_VARS:
+        raise Refusal(
+            f"--embed-provider {embed.provider!r} is not an embedding provider; "
+            f"available: {', '.join(EMBED_ENV_VARS)}"
+        )
     skip_chat = chat_query_skip(args.chat_provider, args.chat_model, os.environ)
     if skip_chat is None and args.chat_cache is None and not args.grid:
         raise Refusal(
@@ -1864,7 +2900,15 @@ def run_eval(args: argparse.Namespace) -> int:
     finally:
         conn.close()
 
-    run = Run(db=db, vectors=args.vectors, max_usd=args.max_usd, setting=setting)
+    run = Run(
+        db=db,
+        vectors=args.vectors,
+        max_usd=args.max_usd,
+        setting=setting,
+        embed=embed,
+        fusion=fusion,
+    )
+    every = [query for queries in sets.values() for query in queries]
     described = (
         f"database: {stamp['commits']} commits, {len(on_default)} on the default "
         f"branch, newest {stamp['newest_authored_at']}"
@@ -1874,21 +2918,52 @@ def run_eval(args: argparse.Namespace) -> int:
             run.db = live_db
             print(f"{described}; the grid ran on {how}")
             report = {"database": stamp, "grid": run_grid(sets, run)}
+    elif args.sweep:
+        with live_copy(db, always_copy=True) as (live_db, how):
+            run.db = live_db
+            run.semantic = prepare_vectors(run, every, environ, make_embed_client)
+            print(f"{described}; the sweep ran on {how}")
+            print_vectors(run.semantic.report)
+            report = {
+                "database": stamp,
+                "vectors": run.semantic.report,
+                "sweep": run_sweep(sets, run),
+            }
     else:
-        every = [query for queries in sets.values() for query in queries]
         if args.baseline is not None:
             run.baseline = read_baseline(args.baseline, stamp, every)
         live = [arm for arm in arms if arm != "like"]
         chat = None
+        vectors_skipped = None
         if live:
-            with live_copy(db) as (live_db, how):
+            wanted = [arm for arm in arms if arm in VECTOR_ARMS]
+            with live_copy(db, always_copy=bool(wanted)) as (live_db, how):
                 run.db = live_db
+                if wanted:
+                    try:
+                        run.semantic = prepare_vectors(
+                            run, every, environ, make_embed_client
+                        )
+                    except VectorArmsSkipped as exc:
+                        vectors_skipped = str(exc)
+                        arms = [arm for arm in arms if arm not in VECTOR_ARMS]
+                        live = [arm for arm in live if arm not in VECTOR_ARMS]
+                        if not arms:
+                            raise Refusal(
+                                f"the vector arms cannot run ({exc}) and no "
+                                "other arm was asked for"
+                            ) from exc
                 results = run_sets(sets, arms, run)
-                if skip_chat is None:
+                # The model's own words are new texts with no prepared vector,
+                # so the variant is scored in the keyword arms only.
+                worded = [arm for arm in live if arm not in VECTOR_ARMS]
+                if skip_chat is None and worded:
                     target = ChatTarget(
                         args.chat_provider, args.chat_model, args.chat_cache
                     )
-                    chat = chat_query_variant(sets, live, run, results, target)
+                    chat = chat_query_variant(sets, worded, run, results, target)
+                elif not worded:
+                    skip_chat = skip_chat or "no keyword arm ran"
         else:
             how = "no live arm"
             results = run_sets(sets, arms, run)
@@ -1897,16 +2972,24 @@ def run_eval(args: argparse.Namespace) -> int:
         like_from = "the frozen baseline" if "like" in arms else "-"
         print(
             f"{described}; `like` from {like_from}; live arms ran on {how}; "
-            f"`bm25` setting: {setting.label}"
+            f"`bm25` setting: {setting.label}; `hybrid` fusion: "
+            f"{ran_fusion.label} ({fusion_from})"
         )
+        if vectors_skipped is not None:
+            print(f"vector arms: skipped ({vectors_skipped})")
+        if run.semantic is not None:
+            print_vectors(run.semantic.report)
         if chat is None:
             print(f"chat-query: skipped ({skip_chat})")
         report = {
             "database": stamp,
             "arms": arms,
             "setting": asdict(setting),
+            "fusion": {**asdict(ran_fusion), "from": fusion_from},
             "sets": {},
         }
+        if run.semantic is not None:
+            report["vectors"] = run.semantic.report
         for set_name, queries in sets.items():
             numbers = evaluate(set_name, queries, results[set_name])
             print_set(set_name, queries, numbers)
@@ -1921,6 +3004,13 @@ def run_eval(args: argparse.Namespace) -> int:
             else:
                 print_gate_a(gate)
                 report["gate_a"] = gate
+        if "bm25" in arms and "hybrid" in arms:
+            gate = gate_b(report["sets"])
+            if gate is None:
+                print("\ngate B: not read (it needs --golden and both test halves)")
+            else:
+                print_gate_b(gate, ran_fusion, fusion_from)
+                report["gate_b"] = gate
     if args.json_out is not None:
         args.json_out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
         print(f"\nper-query results: {args.json_out}")
@@ -2064,6 +3154,46 @@ class _FakeChatClient:
             )
         )
         yield TurnDone()
+
+
+class _FakeEmbedClient:
+    """Stands in for an embedding provider: the fixture's vectors, calls counted.
+
+    A commit's text starts with its subject, which names its vector; a
+    question's text names its own. Any other text gets the fixture's
+    ``other`` vector of its kind.
+    """
+
+    provider = "openai"
+    model = "text-embedding-3-small"
+
+    def __init__(self, fixture: dict) -> None:
+        vectors = fixture["vectors"]
+        self.documents = {
+            row["subject"]: vectors["commits"].get(row["key"], vectors["other_commit"])
+            for row in fixture["commits"]
+        }
+        self.questions = {
+            " ".join(entry["question"].split()): vectors["questions"][entry["id"]]
+            for entry in fixture["questions"]
+            if entry["id"] in vectors["questions"]
+        }
+        self.other_question = vectors["other_question"]
+        self.calls: list[tuple[str, int]] = []
+
+    def embed(self, texts, *, purpose, timeout=None, max_retries=None):
+        import numpy as np
+
+        from whygraph.services.llm.embedding import EmbeddingResponse
+
+        self.calls.append((purpose, len(texts)))
+        if purpose == "document":
+            rows = [self.documents[text.split("\n", 1)[0]] for text in texts]
+        else:
+            rows = [self.questions.get(text, self.other_question) for text in texts]
+        matrix = np.asarray(rows, dtype=np.float32)
+        matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
+        return EmbeddingResponse(vectors=matrix, model=self.model)
 
 
 def _self_test_variants(check: _Checks, fixture: dict, ctx: dict) -> None:
@@ -2406,6 +3536,564 @@ def _self_test_variants(check: _Checks, fixture: dict, ctx: dict) -> None:
     )
 
 
+def _self_test_vectors(check: _Checks, fixture: dict, ctx: dict) -> None:
+    """The checks of the vector arms, the cache, the sweep and gate B."""
+    from whygraph.mcp import resources, search
+
+    db, folder, sets, run = ctx["db"], ctx["folder"], ctx["sets"], ctx["run"]
+    key_of = {_fixture_sha(row["key"]): row["key"] for row in fixture["commits"]}
+    every = [query for queries in sets.values() for query in queries]
+    keyed = {"OPENAI_API_KEY": "self-test"}
+    cache = folder / "vectors.npz"
+    real_client, real_ranked = search.make_embedding_client, resources.semantic_ranked
+
+    def no_client(_config):
+        raise SystemExit("self-test FAILED: an embedding client was built")
+
+    # The numbers, on values known by hand.
+    shipped = shipped_fusion()
+    check.equal(
+        "the shipped fusion is read from the code",
+        (shipped.k, shipped.weight),
+        (search.RRF_K, search.VECTOR_WEIGHT),
+    )
+    check.equal("the textbook fusion", TEXTBOOK_FUSION, Fusion(60, 1.0))
+    check.equal("no --fusion names no setting", parse_fusion(None), None)
+    check.equal("a run names no setting", Run(db=db).fusion, None)
+    check.equal("parse_fusion", parse_fusion("10,2"), Fusion(10, 2.0))
+    check.refused("one fusion number", lambda: parse_fusion("10"))
+    check.refused("a zero fusion weight", lambda: parse_fusion("10,0"))
+    check.equal(
+        "fusion settings",
+        fusion_settings(),
+        [Fusion(10, 1.0), Fusion(10, 2.0), Fusion(60, 1.0), Fusion(60, 2.0)],
+    )
+    check.equal("embed estimate", embed_estimate(3_000_000, 1_000_000, 0.02), 0.02)
+    for won, lost, want in ((5, 0, 0.0625), (0, 5, 0.0625), (3, 1, 0.625)):
+        check.equal(f"sign test {won}-{lost}", sign_test(won, lost), want)
+    check.equal("sign test 8-2", sign_test(8, 2), 0.109375)
+    check.equal("sign test 4-4", sign_test(4, 4), 1.0)
+    check.equal("sign test 0-0", sign_test(0, 0), 1.0)
+    limits = {"won": 4, "lost": 1, "golden_won": 0, "golden_lost": 1}
+    met = criterion_8(**limits)
+    check.equal(
+        "criterion 8 at its limits",
+        (met["difference"], met["golden_net_loss"], met["p_value"], met["meets"]),
+        (3, 1, 0.375, True),
+    )
+    for key, value, part in (("won", 3, "ok_margin"), ("golden_lost", 2, "ok_golden")):
+        missed = criterion_8(**{**limits, key: value})
+        check.equal(
+            f"criterion 8 with {key} = {value}",
+            (
+                missed["meets"],
+                [name for name in ("ok_margin", "ok_golden") if not missed[name]],
+            ),
+            (False, [part]),
+        )
+
+    with live_copy(db, always_copy=True) as (copy, how):
+        check.equal(
+            "a copy at head",
+            (copy != db, how),
+            (True, "a temporary copy (already at head)"),
+        )
+        first = dc_replace(run, db=copy, vectors=cache)
+
+        # Every refusal comes before a client exists.
+        check.refused(
+            "a vector arm without vectors",
+            lambda: arm_hybrid(sets["golden"][:1], first),
+        )
+        check.refused(
+            "no --vectors",
+            lambda: prepare_vectors(
+                dc_replace(first, vectors=None), every, keyed, no_client
+            ),
+        )
+        try:
+            prepare_vectors(first, every, {}, no_client)
+            reason = "no skip"
+        except VectorArmsSkipped as exc:
+            reason = str(exc)
+        check.equal(
+            "no key and no cache",
+            reason,
+            f"OPENAI_API_KEY is not set, and --vectors {cache} lacks 29 commit "
+            "vector(s) and 12 question vector(s), priced at $0.0000",
+        )
+        check.refused(
+            "vector arms over budget",
+            lambda: prepare_vectors(
+                dc_replace(first, max_usd=0.0), every, keyed, no_client
+            ),
+        )
+        unpriced = EmbedTarget("openai", "no-such-model")
+        check.refused(
+            "an unpriced model",
+            lambda: prepare_vectors(
+                dc_replace(first, embed=unpriced), every, keyed, no_client
+            ),
+        )
+        check.equal(
+            "--embed-price-in for an unpriced model",
+            embed_price(dc_replace(unpriced, price_in=0.5)),
+            0.5,
+        )
+        check.equal("no cache after a refusal", cache.exists(), False)
+
+        # The first run: one sync of the copy, one batch of questions.
+        fake = _FakeEmbedClient(fixture)
+        first.semantic = prepare_vectors(first, every, keyed, lambda _config: fake)
+        report = first.semantic.report
+        check.equal(
+            "first run",
+            {key: report[key] for key in report if key != "estimate_usd"},
+            {
+                "space": "openai|default|text-embedding-3-small",
+                "rows_cached": 0,
+                "rows_embedded": 29,
+                "queries_cached": 0,
+                "queries_embedded": 12,
+                "provider_calls": 2,
+                "coverage": {"embedded": 29, "failed": 0, "total": 29},
+            },
+        )
+        check.equal("first run: calls", fake.calls, [("document", 29), ("query", 12)])
+        check.equal(
+            "first run: priced before the calls",
+            0 < report["estimate_usd"] < 0.001,
+            True,
+        )
+        check.equal("cache written", cache.exists(), True)
+
+        # The two arms on fixed vectors. The fixture's `hybrid` rows are those
+        # of the textbook setting, whatever the code ships.
+        textbook = dc_replace(first, fusion=TEXTBOOK_FUSION)
+        with bound_project(copy):
+            for entry in fixture["vector_arms"]:
+                probe = Query(
+                    "probe", entry["question"], frozenset(), "subject", "tune"
+                )
+                found = arm_vector([probe], first)["probe"]
+                check.equal(
+                    f"vector: {entry['question']}",
+                    " ".join(key_of[sha] for sha in found.ranked[:4]),
+                    entry["vector"],
+                )
+                with semantic_mode(textbook):
+                    rows = _ranked_matches(entry["question"])
+                check.equal(
+                    f"hybrid: {entry['question']}",
+                    " ".join(f"{key_of[sha]}:{match}" for sha, match in rows[:5]),
+                    entry["hybrid"],
+                )
+            with semantic_mode(first), ranking(no_keywords):
+                rows = _ranked_matches(fixture["vector_arms"][0]["question"])
+            check.equal(
+                "vector: every row is a vector row",
+                {match for _sha, match in rows},
+                {search.MATCH_SEMANTIC},
+            )
+            other = fixture["fusion"]
+            setting = Fusion(other["k"], float(other["weight"]))
+            with semantic_mode(dc_replace(first, fusion=setting)):
+                check.equal(
+                    "fusion constants during a run",
+                    (search.RRF_K, search.VECTOR_WEIGHT),
+                    (setting.k, setting.weight),
+                )
+                rows = _ranked_matches(other["question"])
+            check.equal(
+                f"hybrid at {setting.label}",
+                " ".join(f"{key_of[sha]}:{match}" for sha, match in rows[:5]),
+                other["hybrid"],
+            )
+            # A run that names no setting runs at the code's two constants:
+            # change them, and the arm's rows follow.
+            at_textbook = next(
+                entry["hybrid"]
+                for entry in fixture["vector_arms"]
+                if entry["question"] == other["question"]
+            )
+            try:
+                for values, want in (
+                    ((setting.k, setting.weight), other["hybrid"]),
+                    ((TEXTBOOK_FUSION.k, TEXTBOOK_FUSION.weight), at_textbook),
+                ):
+                    search.RRF_K, search.VECTOR_WEIGHT = values
+                    check.equal(
+                        f"shipped_fusion at {values}", shipped_fusion(), Fusion(*values)
+                    )
+                    with semantic_mode(first):
+                        check.equal(
+                            f"no setting leaves the constants at {values}",
+                            (search.RRF_K, search.VECTOR_WEIGHT),
+                            values,
+                        )
+                        rows = _ranked_matches(other["question"])
+                    check.equal(
+                        f"hybrid follows the code's constants {values}",
+                        " ".join(f"{key_of[sha]}:{match}" for sha, match in rows[:5]),
+                        want,
+                    )
+            finally:
+                search.RRF_K, search.VECTOR_WEIGHT = shipped.k, shipped.weight
+            another = dc_replace(
+                first.semantic, target=EmbedTarget("openai", "text-embedding-3-large")
+            )
+            check.refused(
+                "a fallback inside a vector arm",
+                lambda: arm_hybrid(
+                    sets["golden"][:1], dc_replace(first, semantic=another)
+                ),
+            )
+        check.equal(
+            "the search is put back",
+            (
+                search.RRF_K,
+                search.VECTOR_WEIGHT,
+                search.make_embedding_client is real_client,
+                resources.semantic_ranked is real_ranked,
+            ),
+            (shipped.k, shipped.weight, True, True),
+        )
+        names = ["bm25", "vector", "hybrid"]
+        results = run_sets(sets, names, textbook)
+        numbers = {name: evaluate(name, sets[name], results[name]) for name in sets}
+        check.equal(
+            "hit@5 of the vector arms",
+            {
+                name: {
+                    arm: numbers[name]["summary"][arm]["all"]["hit5"]
+                    for arm in VECTOR_ARMS
+                }
+                for name in sets
+            },
+            fixture["vector_hit5"],
+        )
+
+        # The sweep: every setting reads the tune halves; the test halves are
+        # read for the winner, the shipped setting and the textbook setting.
+        split_by_id = {query.id: query.split for query in every}
+        asked: list[tuple[Fusion, str]] = []
+
+        def spy(setting: Fusion) -> Arm:
+            inner = fusion_arm(setting)
+
+            def arm(queries: list[Query], run_: Run) -> dict[str, Found]:
+                asked.extend((setting, split_by_id[query.id]) for query in queries)
+                return inner(queries, run_)
+
+            return arm
+
+        def swept(shipped_as: Fusion) -> tuple[dict, str]:
+            asked.clear()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                report = run_sweep(sets, first, spy, shipped=shipped_as)
+            return report, out.getvalue()
+
+        def read(split: str) -> set[Fusion]:
+            return {setting for setting, half_ in asked if half_ == split}
+
+        want = fixture["sweep"]
+        shipped_as = Fusion(**want["shipped"])
+        sweep, printed = swept(shipped_as)
+        winner = Fusion(**sweep["winner"])
+        check.equal("sweep: the numbers", {key: sweep[key] for key in want}, want)
+        check.equal(
+            "sweep: every setting on the tune halves",
+            read("tune"),
+            set(fusion_settings()),
+        )
+        check.equal(
+            "sweep: three settings on the test halves",
+            read("test"),
+            {winner, shipped_as, TEXTBOOK_FUSION},
+        )
+        check.equal(
+            "sweep: no test number in the tune lines",
+            {line["numbers"]["pooled"]["n"] for line in sweep["tune"]},
+            {sum(q.split == "tune" and q.type != "no_answer" for q in every)},
+        )
+        pooled = [line["numbers"]["pooled"]["hit5"] for line in sweep["tune"]]
+        check.equal("sweep: best first", pooled, sorted(pooled, reverse=True))
+        check.equal(
+            "sweep: the marks",
+            [
+                printed.count(mark)
+                for mark in ("<- shipped", "<- textbook", "<- tune winner", "default")
+            ],
+            [2, 2, 1, 0],
+        )
+        check.equal(
+            "sweep: the winner against the shipped setting",
+            (sweep["winner_is_better"], "than the shipped setting" in printed),
+            (False, True),
+        )
+        sweep, printed = swept(TEXTBOOK_FUSION)
+        check.equal(
+            "sweep: shipped is the textbook setting",
+            (
+                read("test"),
+                printed.count("<- shipped, textbook"),
+                sweep["shipped_rank"],
+            ),
+            ({winner, TEXTBOOK_FUSION}, 2, sweep["textbook_rank"]),
+        )
+        sweep, printed = swept(winner)
+        check.equal(
+            "sweep: shipped is the tune winner",
+            (
+                read("test"),
+                printed.count("<- tune winner, shipped"),
+                "the tune winner is the shipped setting" in printed,
+                sweep["winner_is_better"],
+            ),
+            ({winner, TEXTBOOK_FUSION}, 1, True, False),
+        )
+        outside = Fusion(30, 1.5)
+        sweep, printed = swept(outside)
+        check.equal(
+            "sweep: a shipped setting outside the four is measured too",
+            (read("tune"), read("test"), len(sweep["tune"])),
+            (
+                {*fusion_settings(), outside},
+                {Fusion(**sweep["winner"]), outside, TEXTBOOK_FUSION},
+                5,
+            ),
+        )
+        check.equal(
+            "sweep: the constants are put back",
+            (search.RRF_K, search.VECTOR_WEIGHT),
+            (shipped.k, shipped.weight),
+        )
+
+    # Gate B: on the fixture's own rows, then on made-up rows.
+    gate = gate_b(numbers)
+    check.equal(
+        "gate B of the fixture",
+        {
+            key: gate[key]
+            for key in ("won", "lost", "golden_won", "golden_lost", "meets")
+        },
+        {"won": 0, "lost": 0, "golden_won": 0, "golden_lost": 0, "meets": False},
+    )
+    check.equal(
+        "gate B groups",
+        list(gate["groups"]),
+        [f"{set_name} {group}" for set_name, group in GATE_B_GROUPS],
+    )
+    nothing = Found((), (), 0)
+
+    def made_up(base_misses: tuple[str, ...], arm_misses: tuple[str, ...]) -> dict:
+        rows = {
+            name: {
+                "bm25": {
+                    **results[name]["bm25"],
+                    **{
+                        key: nothing
+                        for key in base_misses
+                        if key in results[name]["bm25"]
+                    },
+                },
+                "hybrid": {
+                    **results[name]["bm25"],
+                    **{
+                        key: nothing
+                        for key in arm_misses
+                        if key in results[name]["bm25"]
+                    },
+                },
+            }
+            for name in sets
+        }
+        return gate_b({name: evaluate(name, sets[name], rows[name]) for name in sets})
+
+    # q06 is the reworded test question and issue 19 the low-overlap test query.
+    better = made_up(("golden:q06", "issues:19"), ())
+    check.equal(
+        "gate B: two wins",
+        {
+            key: better[key]
+            for key in ("won", "lost", "difference", "golden_net_loss", "p_value")
+        },
+        {"won": 2, "lost": 0, "difference": 2, "golden_net_loss": -1, "p_value": 0.5},
+    )
+    check.equal(
+        "gate B: two wins are not three",
+        (better["ok_margin"], better["ok_golden"], better["meets"]),
+        (False, True, False),
+    )
+    worse = made_up((), ("golden:q02", "golden:q08", "issues:19"))
+    check.equal(
+        "gate B: losses",
+        {
+            key: worse[key]
+            for key in ("won", "lost", "difference", "golden_net_loss", "ok_golden")
+        },
+        {
+            "won": 0,
+            "lost": 1,
+            "difference": -1,
+            "golden_net_loss": 2,
+            "ok_golden": False,
+        },
+    )
+    check.equal(
+        "gate B: a tune query is never read",
+        made_up(("golden:q05", "golden:q07"), ())["won"],
+        0,
+    )
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        print_gate_b(worse, TEXTBOOK_FUSION, "--fusion")
+    check.equal(
+        "gate B line",
+        "gate B: NOT MET (won minus lost, golden net loss)" in out.getvalue(),
+        True,
+    )
+    check.equal("gate B without golden", gate_b({"issues": numbers["issues"]}), None)
+    check.equal(
+        "gate B without hybrid",
+        gate_b(
+            {
+                name: evaluate(name, sets[name], {"bm25": results[name]["bm25"]})
+                for name in sets
+            }
+        ),
+        None,
+    )
+
+    # The rerun: a new copy, the cache, no key and no client.
+    with live_copy(db, always_copy=True) as (copy, _how):
+        second = dc_replace(run, db=copy, vectors=cache, fusion=TEXTBOOK_FUSION)
+        second.semantic = prepare_vectors(second, every, {}, no_client)
+        report = second.semantic.report
+        check.equal(
+            "rerun: nothing is sent",
+            {
+                key: report[key]
+                for key in (
+                    "rows_cached",
+                    "rows_embedded",
+                    "queries_cached",
+                    "queries_embedded",
+                    "provider_calls",
+                    "estimate_usd",
+                )
+            },
+            {
+                "rows_cached": 29,
+                "rows_embedded": 0,
+                "queries_cached": 12,
+                "queries_embedded": 0,
+                "provider_calls": 0,
+                "estimate_usd": 0.0,
+            },
+        )
+        check.equal(
+            "rerun: the same rows",
+            run_sets(sets, list(VECTOR_ARMS), second),
+            {name: {arm: results[name][arm] for arm in VECTOR_ARMS} for name in sets},
+        )
+        extra = Query(
+            "extra", "a question nobody asked before", frozenset(), "subject", "tune"
+        )
+        try:
+            prepare_vectors(second, [*every, extra], {}, no_client)
+            reason = "no skip"
+        except VectorArmsSkipped as exc:
+            reason = str(exc)
+        check.equal(
+            "rerun: a new question needs the key",
+            "lacks 0 commit vector(s) and 1 question vector(s)" in reason,
+            True,
+        )
+    check.refused(
+        "another model's cache",
+        lambda: read_vector_cache(cache, "openai|default|text-embedding-3-large"),
+    )
+    check.equal(
+        "no scratch file left", cache.with_name(cache.name + ".tmp").exists(), False
+    )
+
+    # Whole runs: the arms and gate B from the cache, the skip line, the sweep.
+    def whole(*extra_args: str, vectors: Path = cache) -> tuple[int, str]:
+        argv = ["--db", str(db), "--golden", str(folder / "golden.json")]
+        argv += ["--vectors", str(vectors), *extra_args]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = run_eval(
+                build_parser().parse_args(argv), environ={}, make_embed_client=no_client
+            )
+        return code, out.getvalue()
+
+    baseline = ["--baseline", str(ctx["baseline_path"])]
+    code, printed = whole(*baseline, "--arms", "like,bm25,vector,hybrid")
+    check.equal("a whole run with the vector arms", code, 0)
+    for label, line in (
+        ("copy", "live arms ran on a temporary copy (already at head)"),
+        ("the setting that ran", f"fusion: {shipped.label} (the shipped constants)"),
+        ("vectors line", "29 row(s) from the cache, 0 embedded now"),
+        ("no call", "0 provider call(s)"),
+        ("pairs against bm25", "hybrid against bm25"),
+        ("gate A block", "== gate A: criterion 1, the test halves only =="),
+        ("gate B block", "== gate B: criterion 8, the test halves only =="),
+    ):
+        check.equal(f"a whole run with the vector arms: {label}", line in printed, True)
+    check.equal(
+        "a whole run with the vector arms: the header and gate B name the setting",
+        printed.count(f"`hybrid` fusion: {shipped.label} (the shipped constants)"),
+        2,
+    )
+    code, printed = whole(
+        *baseline, "--arms", "like,bm25,hybrid", vectors=folder / "none.npz"
+    )
+    check.equal("a whole run without key and cache", code, 0)
+    for label, line, want in (
+        ("skip line", "vector arms: skipped (OPENAI_API_KEY is not set", True),
+        ("the other arms ran", "== gate A: criterion 1, the test halves only ==", True),
+        ("no gate B", "== gate B", False),
+        ("no hybrid rows", "hybrid against bm25", False),
+    ):
+        check.equal(
+            f"a whole run without key and cache: {label}", line in printed, want
+        )
+    check.refused(
+        "only vector arms, and they cannot run",
+        lambda: whole("--arms", "vector,hybrid", vectors=folder / "none.npz"),
+    )
+    code, printed = whole("--arms", "bm25,hybrid", "--fusion", "60,1")
+    check.equal(
+        "a whole run with --fusion",
+        (
+            code,
+            printed.count("`hybrid` fusion: k=60 weight=1 (--fusion)"),
+            "gate B: NOT MET (won minus lost)" in printed,
+        ),
+        (0, 2, True),
+    )
+    code, printed = whole("--sweep")
+    check.equal(
+        "a whole sweep",
+        (
+            code,
+            f"tune winner: k=10 weight=2; the shipped setting ({shipped.label})"
+            in printed,
+            "the textbook setting (k=60 weight=1) is at rank " in printed,
+        ),
+        (0, True, True),
+    )
+    check.refused("--sweep with --arms", lambda: whole("--sweep", "--arms", "hybrid"))
+    check.refused(
+        "--sweep without key and cache",
+        lambda: whole("--sweep", vectors=folder / "none.npz"),
+    )
+    check.refused(
+        "an unknown embedding provider",
+        lambda: whole("--arms", "hybrid", "--embed-provider", "anthropic"),
+    )
+
+
 def self_test() -> int:
     """Run the arm and the numbers on the synthetic fixture, offline."""
     from whygraph.db.engine import dispose_engine
@@ -2578,6 +4266,17 @@ def self_test() -> int:
                     "baseline_path": path,
                 },
             )
+            _self_test_vectors(
+                check,
+                fixture,
+                {
+                    "db": db,
+                    "folder": Path(folder),
+                    "sets": sets,
+                    "run": run,
+                    "baseline_path": path,
+                },
+            )
             check.equal("database untouched", file_digest(db), digest)
 
             writer = sqlite3.connect(db)
@@ -2626,7 +4325,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="refused: the baseline was written at the commit 'Plan 75 step 1'",
     )
     parser.add_argument(
-        "--vectors", type=Path, help="the vector cache of the vector arms"
+        "--vectors",
+        type=Path,
+        help="the cache file of the vector arms (.npz, outside the repository): "
+        "written on the first run, read on the next ones",
+    )
+    parser.add_argument(
+        "--embed-provider",
+        default="openai",
+        help="the embedding provider of the vector arms (default openai); its "
+        "key is read from that provider's environment variable",
+    )
+    parser.add_argument(
+        "--embed-model",
+        default="text-embedding-3-small",
+        help="the embedding model of the vector arms (default text-embedding-3-small)",
+    )
+    parser.add_argument(
+        "--embed-price-in",
+        type=float,
+        default=None,
+        metavar="USD_PER_MILLION",
+        help="the input price of the embedding model, used only when "
+        "portal/prices.json has no row for it",
+    )
+    parser.add_argument(
+        "--fusion",
+        default=None,
+        metavar="K,WEIGHT",
+        help="the fusion constant and the vector weight of the `hybrid` arm "
+        "(default: the two constants that whygraph.mcp.search ships)",
+    )
+    parser.add_argument(
+        "--sweep",
+        action="store_true",
+        help="run the `hybrid` arm at four fusion settings on the tune halves, "
+        "then the winner, the shipped setting and the textbook setting (k=60, "
+        "weight 1) on the test halves",
     )
     parser.add_argument(
         "--arms",
@@ -2639,7 +4374,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.05,
         metavar="USD",
-        help="refuse a run priced above this (the keyword arms cost nothing)",
+        help="refuse a run priced above this (default 0.05; the keyword arms "
+        "cost nothing)",
     )
     parser.add_argument(
         "--weights",

@@ -1,4 +1,8 @@
-"""The ranked keyword search behind Chat's ``find_changes`` (plan 75, step 3)."""
+"""The ranked search behind Chat's ``find_changes`` (plan 75, steps 3 and 9).
+
+The semantic tests use no network: fixed vectors are written straight into
+``commit_embedding`` and a fake embedding client answers the query embed.
+"""
 
 from __future__ import annotations
 
@@ -6,16 +10,27 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import whygraph.core as core
 import whygraph.db.engine as db_engine
 from whygraph.core.config import Config
+from whygraph.core.context import ProjectContext, use_project
+from whygraph.core.usage import UsageRecord, UsageScope, use_usage_sink
+from whygraph.mcp import search
 from whygraph.mcp.resources import (
     _FIND_CHANGES_PAYLOAD_BUDGET,
     _find_changes_resource,
 )
 from whygraph.mcp.search import fts_query, parse_query
+from whygraph.services.llm import LlmAuthError, LlmError, LlmKeyMissing
+from whygraph.services.llm.embedding import (
+    EMBED_RATE_LIMITED,
+    EMBED_UNREACHABLE,
+    EmbeddingClient,
+    EmbeddingResponse,
+)
 
 OLD = "2020-01-01T00:00:00+00:00"
 
@@ -343,3 +358,543 @@ def test_a_damaged_index_answers_with_the_substring_search(search_db, caplog) ->
     assert result["ranking"] == "recency"
     assert result["search"] == {"mode": "keyword", "fallback": "index_error"}
     assert "full-text index" in caplog.text
+
+
+# --- the semantic mode (plan 75, step 9) -------------------------------
+
+SPACE = "openai|default|text-embedding-3-small"
+QUERY_VECTOR = [1.0, 0.0, 0.0, 0.0]
+
+
+class FakeEmbedder(EmbeddingClient):
+    """An embedding client with no network: one fixed query vector."""
+
+    provider = "openai"
+
+    def __init__(self) -> None:
+        super().__init__(model="text-embedding-3-small")
+        self.calls: list[list[str]] = []
+        self.options: list[tuple[str, float | None, int | None]] = []
+        self.fail: BaseException | None = None
+        self.vector = QUERY_VECTOR
+
+    def embed(self, texts, *, purpose, timeout=None, max_retries=None):  # noqa: ANN001, ANN201
+        self.calls.append(list(texts))
+        self.options.append((purpose, timeout, max_retries))
+        if self.fail is not None:
+            raise self.fail
+        return EmbeddingResponse(
+            vectors=np.asarray([self.vector], dtype=np.float32),
+            model="text-embedding-3-small-served",
+            input_tokens=7,
+        )
+
+
+class CaptureSink:
+    """A usage sink that keeps the records; ``blocked`` stops the spend."""
+
+    def __init__(self, blocked: str | None = None) -> None:
+        self.scope = UsageScope(source="chat")
+        self.records: list[UsageRecord] = []
+        self.blocked = blocked
+
+    def record(self, rec: UsageRecord) -> None:
+        self.records.append(rec)
+
+    def blocked_scope(self) -> str | None:
+        return self.blocked
+
+
+def _semantic_config(root: Path, search_table: dict | None = None) -> Config:
+    table = {"mode": "semantic", "provider": "openai"}
+    return Config.from_dict(
+        {
+            "whygraph_db": str(root / "wg.db"),
+            "search": table if search_table is None else search_table,
+        },
+        root,
+    )
+
+
+TEST_RRF_K = 60
+TEST_VECTOR_WEIGHT = 1.0
+"""The fusion setting of the tests below, whatever the code ships with.
+
+The expected orders are worked out by hand for these two values, so the tests
+set them and stay true when an eval run moves the shipped constants.
+"""
+
+
+def _set_fusion(
+    monkeypatch: pytest.MonkeyPatch,
+    k: int = TEST_RRF_K,
+    weight: float = TEST_VECTOR_WEIGHT,
+) -> None:
+    monkeypatch.setattr(search, "RRF_K", k)
+    monkeypatch.setattr(search, "VECTOR_WEIGHT", weight)
+
+
+@pytest.fixture
+def semantic_db(search_db, monkeypatch: pytest.MonkeyPatch):
+    """``search_db`` in semantic mode on OpenAI, with a fake embedding client.
+
+    The fusion runs at ``TEST_RRF_K`` and ``TEST_VECTOR_WEIGHT``.
+    """
+    fake = FakeEmbedder()
+    _set_fusion(monkeypatch)
+    monkeypatch.setattr(core, "_config", _semantic_config(search_db))
+    monkeypatch.setattr(search, "make_embedding_client", lambda config=None: fake)
+    fake.root = search_db
+    return fake
+
+
+def _vectors(rows: dict[str, list[float] | None], space: str = SPACE) -> None:
+    """Write vectors straight into ``commit_embedding``; ``None`` is rejected."""
+    from whygraph.db import get_session
+    from whygraph.db.models import CommitEmbedding
+
+    with get_session() as session:
+        for sha, values in rows.items():
+            vector = None
+            if values is not None:
+                vector = np.asarray(values, dtype="<f4")
+                vector = (vector / np.linalg.norm(vector)).astype("<f4")
+            session.add(
+                CommitEmbedding(
+                    sha=sha,
+                    model=space,
+                    dims=0 if vector is None else int(vector.shape[0]),
+                    text_hash="hash",
+                    vector=None if vector is None else vector.tobytes(),
+                    status="rejected" if vector is None else "ok",
+                    embedded_at="2026-07-30T00:00:00+00:00",
+                )
+            )
+        session.commit()
+
+
+def _fusion_rows() -> None:
+    """Three keyword rows in a known order, and three vectors in another."""
+    _add(
+        [
+            {"sha": "kw-a", "subject": "session reload", "at": "2026-07-09"},
+            {"sha": "both", "subject": "session reload", "at": "2026-07-08"},
+            {"sha": "kw-b", "subject": "session reload", "at": "2026-07-07"},
+            {"sha": "vec", "subject": "state lost after refresh", "at": "2026-07-06"},
+            {"sha": "none", "subject": "unrelated work"},
+        ]
+    )
+    _vectors(
+        {
+            "vec": [1.0, 0.0, 0.0, 0.0],
+            "both": [0.9, 0.4, 0.0, 0.0],
+            "kw-b": [0.5, 0.8, 0.0, 0.0],
+        }
+    )
+
+
+def test_semantic_mode_fuses_the_keyword_and_the_vector_lists(semantic_db) -> None:
+    _fusion_rows()
+    result = _find_changes_resource(query="session reload")
+    # Keyword ranks: kw-a 1, both 2, kw-b 3. Vector ranks: vec 1, both 2,
+    # kw-b 3. At the tests' setting (k = 60, weight 1): both 2/62, kw-b 2/63,
+    # kw-a and vec 1/61 each, and that tie keeps the keyword row first.
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == [
+        ("both", "all"),
+        ("kw-b", "all"),
+        ("kw-a", "all"),
+        ("vec", "semantic"),
+    ]
+    assert result["ranking"] == "relevance"
+    assert result["search"] == {
+        "mode": "semantic",
+        "coverage": {"embedded": 3, "total": 5},
+    }
+    assert semantic_db.calls == [["session reload"]]
+
+
+def test_fuse_weighs_the_vector_list_and_breaks_ties_by_keyword_then_newest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keyword = [("a", "all"), ("b", "some")]
+    _set_fusion(monkeypatch, 60, 1.0)
+    assert search.fuse(keyword, ["c", "b", "d"], {"c": "2026-01-01"}) == [
+        ("b", "some"),  # 1/62 + 1/62
+        ("a", "all"),  # 1/61, the keyword row of the tie
+        ("c", "semantic"),  # 1/61
+        ("d", "semantic"),  # 1/63
+    ]
+    # Two rows that only the vectors found, with the same score: the newest.
+    _set_fusion(monkeypatch, 60, 0.0)
+    assert search.fuse([], ["old", "new"], {"old": "2025", "new": "2026"}) == [
+        ("new", "semantic"),
+        ("old", "semantic"),
+    ]
+    # Another setting gives another order: the two constants are read at
+    # each call.
+    _set_fusion(monkeypatch, 10, 2.0)
+    assert [sha for sha, _ in search.fuse(keyword, ["c", "b", "d"])] == [
+        "b",  # 1/12 + 2/12
+        "c",  # 2/11
+        "d",  # 2/13
+        "a",  # 1/11
+    ]
+
+
+def test_the_shipped_fusion_constants() -> None:
+    # The gate B sweep of plan 75 (2026-12-12) chose k = 10 with vector weight
+    # 2 on the tune halves of the eval. A change here needs a new sweep.
+    assert (search.RRF_K, search.VECTOR_WEIGHT) == (10, 2.0)
+
+
+def test_the_keyword_list_is_built_for_fifty_rows_not_for_the_limit(
+    semantic_db,
+) -> None:
+    _add(
+        [
+            {"sha": "every", "subject": "session reload"},
+            {"sha": "partial", "subject": "reload button moved"},
+        ]
+    )
+    _vectors({"partial": [1.0, 0.0, 0.0, 0.0]})
+    # A keyword list built for one row holds `every` alone (the partial
+    # matches fill a list only while it is short). `partial` would then be a
+    # vector-only row that ties with `every` and loses the tie.
+    assert _found(query="session reload", limit=1) == [("partial", "some")]
+
+
+def test_a_vector_match_under_the_path_beats_sixty_closer_ones_outside(
+    semantic_db,
+) -> None:
+    _add(
+        [{"sha": f"out{n:02d}", "path": f"docs/{n}.md"} for n in range(60)]
+        + [{"sha": "under", "subject": "another thing", "path": "src/ui/a.ts"}]
+    )
+    _vectors(
+        {f"out{n:02d}": [1.0, 0.0, 0.0, 0.0] for n in range(60)}
+        | {"under": [0.2, 1.0, 0.0, 0.0]}
+    )
+    assert _found(query="vanishing state", path="src/ui") == [("under", "semantic")]
+    without_path = _found(query="vanishing state", limit=50)
+    assert len(without_path) == 50 and ("under", "semantic") not in without_path
+
+
+def test_a_vector_row_outside_the_filters_is_never_returned(semantic_db) -> None:
+    recent = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    _add(
+        [
+            {"sha": "in", "path": "src/ui/a.ts", "at": recent},
+            {"sha": "outside", "path": "docs/a.md", "at": recent},
+            {"sha": "off", "path": "src/ui/b.ts", "on_main": 0, "at": recent},
+            {"sha": "old", "path": "src/ui/c.ts", "at": OLD},
+        ]
+    )
+    _vectors(
+        {sha: [1.0, 0.0, 0.0, 0.0] for sha in ("outside", "off", "old")}
+        | {"in": [0.1, 1.0, 0.0, 0.0]}
+    )
+    assert _found(query="vanishing state", path="src/ui", since_days=30) == [
+        ("in", "semantic")
+    ]
+    assert _found(
+        query="vanishing state", area="ui", area_predicates=[("src/ui/%", None)]
+    ) == [("old", "semantic"), ("in", "semantic")]
+    everywhere = {sha for sha, _ in _found(query="vanishing state")}
+    assert everywhere == {"in", "outside", "old"}  # never the off-branch row
+
+
+def test_a_half_built_index_reports_its_coverage(semantic_db) -> None:
+    _add(
+        [
+            {"sha": "embedded", "subject": "state lost after refresh"},
+            {"sha": "refused", "subject": "an empty one"},
+            {"sha": "new-words", "description": "The session reload is fixed."},
+            {"sha": "new-other", "subject": "unrelated work"},
+            {"sha": "off", "subject": "a branch", "on_main": 0},
+        ]
+    )
+    _vectors({"embedded": [1.0, 0.0, 0.0, 0.0], "off": [1.0, 0.0, 0.0, 0.0]})
+    _vectors({"refused": None})
+    _vectors({"new-other": [1.0, 0.0, 0.0, 0.0]}, space="openai|default|another")
+    result = _find_changes_resource(query="session reload")
+    assert result["search"] == {
+        "mode": "semantic",
+        "coverage": {"embedded": 1, "total": 4},
+    }
+    # A commit with no vector yet is found by its words.
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == [
+        ("new-words", "all"),
+        ("embedded", "semantic"),
+    ]
+
+
+def test_a_vector_of_another_length_is_not_scored(semantic_db) -> None:
+    _add([{"sha": "four"}, {"sha": "three"}])
+    _vectors({"four": [0.5, 0.5, 0.0, 0.0], "three": [1.0, 0.0, 0.0]})
+    assert _found(query="vanishing state") == [("four", "semantic")]
+
+
+def _tier_fixture() -> list[tuple[str, str]]:
+    """The three-tier rows, one vector, and what keyword mode returns."""
+    _add(
+        [
+            {"sha": "partial", "subject": "reload button moved", "at": "2026-07-09"},
+            {"sha": "substring", "subject": "presession reload", "at": "2026-07-08"},
+            {
+                "sha": "full",
+                "description": "The session token is cleared on reload.",
+                "at": "2026-07-01",
+            },
+            {"sha": "vec", "subject": "state lost after refresh"},
+        ]
+    )
+    return [("full", "all"), ("substring", "all"), ("partial", "some")]
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (LlmKeyMissing("no key"), "no_key"),
+        (LlmAuthError("openai embeddings error: HTTP 401"), "no_key"),
+        (LlmError("timed out", code=EMBED_UNREACHABLE), "timeout"),
+        (LlmError("openai embeddings error: HTTP 500"), "provider_error"),
+        (LlmError("HTTP 429", code=EMBED_RATE_LIMITED), "provider_error"),
+        (RuntimeError("anything else"), "provider_error"),
+    ],
+)
+def test_a_failed_query_embed_answers_with_the_keyword_result(
+    semantic_db, failure: BaseException, reason: str
+) -> None:
+    keyword_rows = _tier_fixture()
+    _vectors({"vec": [1.0, 0.0, 0.0, 0.0]})
+    semantic_db.fail = failure
+    result = _find_changes_resource(query="session reload")
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == keyword_rows
+    assert result["ranking"] == "relevance"
+    assert result["search"] == {
+        "mode": "keyword",
+        "fallback": reason,
+        "coverage": {"embedded": 1, "total": 4},
+    }
+    assert len(semantic_db.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "search_table",
+    [
+        {"mode": "semantic"},  # no provider
+        {"mode": "semantic", "provider": "ollama"},  # no model, no default
+    ],
+)
+def test_an_unusable_search_table_answers_no_key_without_a_call(
+    semantic_db, monkeypatch: pytest.MonkeyPatch, search_table: dict
+) -> None:
+    keyword_rows = _tier_fixture()
+    _vectors({"vec": [1.0, 0.0, 0.0, 0.0]})
+    monkeypatch.setattr(
+        core, "_config", _semantic_config(semantic_db.root, search_table)
+    )
+    result = _find_changes_resource(query="session reload")
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == keyword_rows
+    assert result["search"] == {"mode": "keyword", "fallback": "no_key"}
+    assert semantic_db.calls == []
+
+
+def test_no_vector_in_the_space_answers_indexing_without_a_call(semantic_db) -> None:
+    keyword_rows = _tier_fixture()
+    _vectors({"vec": [1.0, 0.0, 0.0, 0.0]}, space="openai|default|another")
+    result = _find_changes_resource(query="session reload")
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == keyword_rows
+    assert result["search"] == {
+        "mode": "keyword",
+        "fallback": "indexing",
+        "coverage": {"embedded": 0, "total": 4},
+    }
+    assert semantic_db.calls == []
+
+
+def test_an_exhausted_budget_answers_budget_without_a_call(semantic_db) -> None:
+    keyword_rows = _tier_fixture()
+    _vectors({"vec": [1.0, 0.0, 0.0, 0.0]})
+    sink = CaptureSink(blocked="project")
+    with use_usage_sink(sink):
+        result = _find_changes_resource(query="session reload")
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == keyword_rows
+    assert result["search"] == {
+        "mode": "keyword",
+        "fallback": "budget",
+        "coverage": {"embedded": 1, "total": 4},
+    }
+    assert semantic_db.calls == [] and sink.records == []
+
+
+def test_the_query_embed_has_a_three_second_timeout_and_no_retries(
+    semantic_db,
+) -> None:
+    _fusion_rows()
+    _find_changes_resource(query="  session   reload ")
+    assert semantic_db.calls == [["session reload"]]
+    assert semantic_db.options == [("query", 3.0, 0)]
+
+
+def test_the_query_embed_is_recorded_once_with_the_task_embed(semantic_db) -> None:
+    _fusion_rows()
+    sink = CaptureSink()
+    with use_usage_sink(sink):
+        _find_changes_resource(query="session reload")
+    assert len(sink.records) == 1
+    record = sink.records[0]
+    assert record.task == "embed"
+    assert (record.provider, record.model_requested) == (
+        "openai",
+        "text-embedding-3-small",
+    )
+    assert record.model_served == "text-embedding-3-small-served"
+    assert record.input_tokens == 7 and record.output_tokens is None
+    assert record.subject == "search-query"  # never the query text
+
+
+def test_a_failed_query_embed_records_no_usage(semantic_db) -> None:
+    _fusion_rows()
+    semantic_db.fail = LlmError("timed out", code=EMBED_UNREACHABLE)
+    sink = CaptureSink()
+    with use_usage_sink(sink):
+        _find_changes_resource(query="session reload")
+    assert sink.records == []
+
+
+def _bound(root: Path, request) -> ProjectContext:  # noqa: ANN001
+    return ProjectContext(
+        slug="demo",
+        root=root,
+        config=_semantic_config(root),
+        request_embed_sync=request,
+    )
+
+
+def test_a_commit_without_a_vector_requests_a_sync_through_the_seam(
+    semantic_db,
+) -> None:
+    _fusion_rows()  # `kw-a` and `none` have no vector
+    asked: list[str] = []
+    with use_project(_bound(semantic_db.root, lambda: asked.append("sync"))):
+        result = _find_changes_resource(query="session reload")
+    assert result["search"]["mode"] == "semantic"
+    assert asked == ["sync"]
+
+
+def test_the_indexing_fallback_requests_a_sync_too(semantic_db) -> None:
+    _tier_fixture()
+    asked: list[str] = []
+    with use_project(_bound(semantic_db.root, lambda: asked.append("sync"))):
+        result = _find_changes_resource(query="session reload")
+    assert result["search"]["fallback"] == "indexing"
+    assert asked == ["sync"]
+
+
+def test_no_sync_is_requested_when_every_commit_has_a_row(semantic_db) -> None:
+    _fusion_rows()
+    # A rejected row is a row: only the sync decides when to try it again.
+    _vectors({"kw-a": [0.0, 1.0, 0.0, 0.0], "none": None})
+    asked: list[str] = []
+    with use_project(_bound(semantic_db.root, lambda: asked.append("sync"))):
+        result = _find_changes_resource(query="session reload")
+    assert result["search"] == {
+        "mode": "semantic",
+        "coverage": {"embedded": 4, "total": 5},
+    }
+    assert asked == []
+
+
+def test_no_sync_is_requested_after_a_provider_failure(semantic_db) -> None:
+    _fusion_rows()
+    semantic_db.fail = LlmError("timed out", code=EMBED_UNREACHABLE)
+    asked: list[str] = []
+    with use_project(_bound(semantic_db.root, lambda: asked.append("sync"))):
+        result = _find_changes_resource(query="session reload")
+    assert result["search"]["fallback"] == "timeout"
+    assert asked == []
+
+
+def test_an_error_from_the_seam_never_fails_the_search(semantic_db, caplog) -> None:
+    _fusion_rows()
+
+    def broken() -> None:
+        raise RuntimeError("the portal is going down")
+
+    with use_project(_bound(semantic_db.root, broken)):
+        result = _find_changes_resource(query="session reload")
+    assert [c["sha"] for c in result["commits"]] == ["both", "kw-b", "kw-a", "vec"]
+    assert "could not request an embedding sync" in caplog.text
+    assert "going down" not in caplog.text
+
+
+def test_keyword_mode_makes_no_embedding_call(
+    search_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("keyword mode built an embedding client")
+
+    monkeypatch.setattr(search, "make_embedding_client", never)
+    monkeypatch.setattr(search, "space_key", never)
+    monkeypatch.setattr(search, "coverage", never)
+    _fusion_rows()
+    result = _find_changes_resource(query="session reload")
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == [
+        ("kw-a", "all"),
+        ("both", "all"),
+        ("kw-b", "all"),
+    ]
+    assert result["search"] == {"mode": "keyword"}
+
+
+def test_semantic_mode_without_words_makes_no_embedding_call(semantic_db) -> None:
+    _add([{"sha": "one", "path": "src/a.py"}])
+    _vectors({"one": [1.0, 0.0, 0.0, 0.0]})
+    result = _find_changes_resource(path="src")
+    assert [c["sha"] for c in result["commits"]] == ["one"]
+    assert "search" not in result and semantic_db.calls == []
+
+
+def _drop_the_index() -> None:
+    from sqlalchemy import text
+
+    from whygraph.db import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(text("DROP TABLE commit_fts_data"))
+
+
+def test_a_damaged_index_in_semantic_mode_keeps_the_vectors(semantic_db) -> None:
+    _fusion_rows()
+    _drop_the_index()
+    result = _find_changes_resource(query="session reload")
+    # The substring tier stands in for the keyword list, newest first, and
+    # the fusion still runs.
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == [
+        ("both", "all"),
+        ("kw-b", "all"),
+        ("kw-a", "all"),
+        ("vec", "semantic"),
+    ]
+    assert result["ranking"] == "relevance"
+    assert result["search"] == {
+        "mode": "semantic",
+        "coverage": {"embedded": 3, "total": 5},
+        "keyword_fallback": "index_error",
+    }
+
+
+def test_a_damaged_index_and_a_fallback_answer_by_recency(semantic_db) -> None:
+    _fusion_rows()
+    _drop_the_index()
+    semantic_db.fail = LlmError("timed out", code=EMBED_UNREACHABLE)
+    result = _find_changes_resource(query="session reload")
+    assert [c["sha"] for c in result["commits"]] == ["kw-a", "both", "kw-b"]
+    assert result["ranking"] == "recency"
+    assert result["search"] == {
+        "mode": "keyword",
+        "fallback": "timeout",
+        "coverage": {"embedded": 3, "total": 5},
+        "keyword_fallback": "index_error",
+    }

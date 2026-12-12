@@ -95,7 +95,14 @@ from .evidence import (
     local_push_status,
 )
 from .path_history import current_branch_scope, resolve_path_aliases
-from .search import ParsedQuery, keyword_ranked, parse_query
+from .search import (
+    MODE_KEYWORD,
+    MODE_SEMANTIC,
+    ParsedQuery,
+    keyword_ranked,
+    parse_query,
+    semantic_ranked,
+)
 from .targets import repo_root
 
 _log = logging.getLogger(__name__)
@@ -795,7 +802,11 @@ def _find_changes_resource(
         or through a linked pull request's **title**, newest first; then
         commits that hold some of the words. PR *bodies* are deliberately not
         searched — they are 39x the size of the titles and are the unreliable
-        prose this tool exists to route around.
+        prose this tool exists to route around. With ``[search].mode =
+        "semantic"`` the query is also embedded, and the commits nearest to
+        it **inside the same filters** are fused with that list
+        (:func:`whygraph.mcp.search.semantic_ranked`), so a commit worded
+        differently is found too.
     path : str, optional
         A repo-relative file or directory prefix, expanded through
         :func:`resolve_path_aliases` so a renamed file's earlier history is
@@ -824,7 +835,17 @@ def _find_changes_resource(
         "keyword"}``; with ``"fallback": "index_error"`` and ``"ranking":
         "recency"`` when the index could not be read), ``"words_dropped"`` when
         the query was cut, and each commit a ``"match"`` (``"all"`` or
-        ``"some"``). Rows that the payload budget cut are named in
+        ``"some"``). In semantic mode the block is ``{"mode": "semantic",
+        "coverage": {"embedded", "total"}}`` (default-branch commits with a
+        vector, and all of them), and a commit that only the vectors found
+        has ``"match": "semantic"``. When the vectors cannot take part, the
+        keyword result answers with ``{"mode": "keyword", "fallback":
+        <reason>}``, plus ``coverage`` when it is known; the reason is
+        ``"no_key"``, ``"indexing"`` (no vector yet), ``"budget"``,
+        ``"timeout"`` or ``"provider_error"``. A fallback never fails the
+        search. In semantic mode an unreadable full-text index is reported as
+        ``"keyword_fallback": "index_error"`` in the block. Rows that the
+        payload budget cut are named in
         ``"withheld"`` (SHA, subject, match). Each commit carries its
         **full** ``llm_description`` — that is the payload, so it is never
         clipped — plus stats and ``linked_prs`` as number + title. PR bodies,
@@ -876,6 +897,7 @@ def _find_changes_resource(
     withheld: list[dict] = []
     dropped = 0
     fallback: str | None = None
+    search: dict | None = None
 
     try:
         with get_session() as session:
@@ -886,8 +908,8 @@ def _find_changes_resource(
                 if path
                 else set()
             )
-            ranked, fallback = _find_changes_shas(
-                session, parsed, path, aliases, predicates, cutoff, limit
+            ranked, fallback, search = _find_changes_shas(
+                session, parsed, path, aliases, predicates, cutoff, limit, query=query
             )
             ranked = ranked[:limit]
             # The ranked order is the result order: load the rows by SHA and
@@ -951,10 +973,7 @@ def _find_changes_resource(
     }
     if ranked_search:
         result["ranking"] = "recency" if fallback else "relevance"
-        result["search"] = {
-            "mode": "keyword",
-            **({"fallback": fallback} if fallback else {}),
-        }
+        result["search"] = search
         if parsed.words_dropped:
             result["words_dropped"] = parsed.words_dropped
     if dropped:
@@ -1034,12 +1053,16 @@ def _find_changes_shas(
     predicates: list[tuple[str, str | None]] | None = None,
     cutoff: str | None = None,
     want: int = _FIND_CHANGES_MAX_LIMIT,
-) -> tuple[list[tuple[str, str | None]], str | None]:
+    *,
+    query: str | None = None,
+) -> tuple[list[tuple[str, str | None]], str | None, dict | None]:
     """The ordered candidates for :func:`_find_changes_resource`.
 
     The filter set comes first (:func:`_find_changes_filters`); the ranking
-    runs inside it (:func:`whygraph.mcp.search.keyword_ranked`). Without a
-    query the list is every commit inside the filters, newest first.
+    runs inside it (:func:`whygraph.mcp.search.keyword_ranked`, or
+    :func:`whygraph.mcp.search.semantic_ranked` when the bound config's
+    ``[search].mode`` is ``semantic``; ``query`` is the text it embeds).
+    Without a query the list is every commit inside the filters, newest first.
 
     A linked PR's **title** is a second haystack, resolved here — matching PR
     titles first, then expanding each to the commits it contains via
@@ -1049,10 +1072,12 @@ def _find_changes_shas(
     Returns
     -------
     tuple
-        ``(rows, fallback)``: ``rows`` is an ordered list of ``(sha, match)``
-        without duplicates, ``match`` being ``"all"``, ``"some"`` or ``None``
-        (no query); ``fallback`` is ``"index_error"`` when the full-text index
-        could not be read, else ``None``.
+        ``(rows, fallback, search)``: ``rows`` is an ordered list of
+        ``(sha, match)`` without duplicates, ``match`` being ``"all"``,
+        ``"some"``, ``"semantic"`` or ``None`` (no query); ``fallback`` is
+        ``"index_error"`` when the full-text index could not be read and the
+        rows are the substring search alone, newest first, else ``None``;
+        ``search`` is the result's ``search`` block, ``None`` without a query.
     """
     conditions = _find_changes_filters(path, aliases, predicates, cutoff)
     if not parsed.like_terms:
@@ -1062,7 +1087,7 @@ def _find_changes_shas(
             .order_by(col(Commit.authored_at).desc())
             .limit(want)
         ).all()
-        return [(sha, None) for sha in newest], None
+        return [(sha, None) for sha in newest], None, None
 
     # Second haystack: PR titles. A commit whose own text says nothing
     # useful — the common case for a squash merge — is still findable
@@ -1078,10 +1103,30 @@ def _find_changes_shas(
     for pr in session.exec(pr_stmt).all():
         pr_title_shas.update(_pr_commit_shas(pr))
 
+    if get_config().search.mode == MODE_SEMANTIC:
+        fused = semantic_ranked(
+            session,
+            query or "",
+            parsed,
+            conditions,
+            want=want,
+            pr_title_shas=pr_title_shas,
+            keyword=keyword_ranked,
+        )
+        return (
+            list(fused.rows),
+            fused.keyword_fallback if fused.by_recency else None,
+            fused.search_block(),
+        )
+
     found = keyword_ranked(
         session, parsed, conditions, want=want, pr_title_shas=pr_title_shas
     )
-    return list(found.rows), found.fallback
+    block = {
+        "mode": MODE_KEYWORD,
+        **({"fallback": found.fallback} if found.fallback else {}),
+    }
+    return list(found.rows), found.fallback, block
 
 
 def _matches_predicates(path: str, predicates: list[tuple[str, str | None]]) -> bool:
@@ -1111,7 +1156,8 @@ def _find_changes_row(
     """One :func:`_find_changes_resource` result row — description first."""
     row = {
         "sha": commit.sha,
-        # How the row matched a query ("all" / "some"); absent without one.
+        # How the row matched a query ("all" / "some" / "semantic"); absent
+        # without one.
         **({"match": match} if match is not None else {}),
         # Never clipped: this is the payload, not a preview of it.
         "llm_description": commit.llm_description,

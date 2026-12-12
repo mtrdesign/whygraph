@@ -42,6 +42,7 @@ METERED_FUNCTIONS = frozenset(
         ("analyze/project_purpose.py", "generate"),
         ("analyze/rationale_generator.py", "RationaleGenerator.generate"),
         ("chat/harness.py", "run_turn"),
+        ("mcp/search.py", "_embed_query"),
     }
 )
 """Where a metered call may live; each records it with ``record_usage``."""

@@ -25,21 +25,49 @@ query syntax passes through from a caller.
 A damaged or missing index never fails a search: the full-text tiers are
 skipped, tier 2 answers alone, and the result says ``fallback: "index_error"``.
 The read path never rebuilds the index; the scan child does.
+
+The semantic mode
+-----------------
+With ``[search].mode = "semantic"`` (:func:`semantic_ranked`) the query is
+embedded once and compared with the stored vectors of the commits **inside the
+same filter set**, so a commit that the filters exclude is never a candidate.
+The :data:`VECTOR_CANDIDATES` nearest commits and the first
+:data:`KEYWORD_CANDIDATES` rows of the keyword list are merged by reciprocal
+rank fusion. A row that only the vectors found says ``match: "semantic"``.
+
+The semantic mode never fails a search. With no usable provider or key, with
+no vector in the current space yet, over a hard-stopped budget, on a timeout
+and on any other provider error, the keyword list answers and the result
+names the reason (:data:`SEMANTIC_FALLBACKS`). The one provider call of a
+search is :func:`_embed_query`, recorded with
+:func:`~whygraph.core.usage.record_usage` (task ``embed``).
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass, field
-from typing import Sequence
+from typing import Callable, Sequence
 
+import numpy as np
 from sqlalchemy import func, literal_column, or_, table, text
 from sqlalchemy.exc import DatabaseError
 from sqlmodel import Session, col, select
 
+from whygraph.analyze.embeddings import coverage, load_vectors, space_key
+from whygraph.core import get_config
+from whygraph.core.context import current_project
+from whygraph.core.usage import record_usage, usage_blocked
 from whygraph.core.utils import LIKE_ESCAPE_CHAR, like_escape
 from whygraph.db.models import Commit
+from whygraph.services.llm import LlmAuthError, LlmError, LlmKeyMissing
+from whygraph.services.llm.embedding import (
+    EMBED_NOT_CONFIGURED,
+    EMBED_UNREACHABLE,
+    make_embedding_client,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -54,8 +82,67 @@ BM25_WEIGHTS = (3.0, 1.0, 2.0)
 
 MATCH_ALL = "all"
 MATCH_SOME = "some"
+MATCH_SEMANTIC = "semantic"
+"""``match`` of a row that only the vectors found."""
 
 FALLBACK_INDEX_ERROR = "index_error"
+
+MODE_KEYWORD = "keyword"
+MODE_SEMANTIC = "semantic"
+
+# Chosen by the gate B sweep of plan 75 (2026-12-12; k in {10, 60} x vector
+# weight in {1, 2}, on the tune halves of the eval): k = 10 with weight 2 found
+# 124 of 157 tune queries in the first five, against 118 for the textbook
+# k = 60 with weight 1, and 127 against 120 of 161 on the held-out halves.
+RRF_K = 10
+"""The constant ``k`` of reciprocal rank fusion: a row scores ``1 / (k + rank)``."""
+
+VECTOR_WEIGHT = 2.0
+"""What a rank in the vector list counts, against 1.0 for the keyword list."""
+
+VECTOR_CANDIDATES = 50
+"""How many nearest commits, inside the filters, the vector list holds."""
+
+KEYWORD_CANDIDATES = 50
+"""How many rows of the keyword list the fusion reads."""
+
+QUERY_TIMEOUT_SEC = 3.0
+"""The timeout of the one provider call of a semantic search; no retries."""
+
+QUERY_MAX_CHARS = 2_000
+"""Where the query text is cut before it is embedded."""
+
+QUERY_SUBJECT = "search-query"
+"""The usage ledger's ``subject`` for a query embed (never the query text)."""
+
+FALLBACK_NO_KEY = "no_key"
+FALLBACK_INDEXING = "indexing"
+FALLBACK_BUDGET = "budget"
+FALLBACK_TIMEOUT = "timeout"
+FALLBACK_PROVIDER_ERROR = "provider_error"
+
+SEMANTIC_FALLBACKS: tuple[str, ...] = (
+    FALLBACK_NO_KEY,
+    FALLBACK_INDEXING,
+    FALLBACK_BUDGET,
+    FALLBACK_TIMEOUT,
+    FALLBACK_PROVIDER_ERROR,
+)
+"""Why a search in semantic mode answered with the keyword list.
+
+``no_key``: ``[search]`` names no usable provider or model, the key is missing
+or the provider refused it. ``indexing``: no commit has a vector in the
+current space yet. ``budget``: an exhausted hard-stopped budget. ``timeout``:
+the provider did not answer in :data:`QUERY_TIMEOUT_SEC` or could not be
+reached. ``provider_error``: any other failure of the query embed.
+"""
+
+_MISSING_VECTOR_SQL = text(
+    'SELECT 1 FROM "commit" c LEFT JOIN commit_embedding e '
+    "ON e.sha = c.sha AND e.model = :space_key "
+    "WHERE c.on_default_branch = 1 AND e.sha IS NULL LIMIT 1"
+)
+"""Whether a default-branch commit has no row in the space (the sync trigger)."""
 
 _FTS = table("commit_fts")
 _TOKEN = re.compile(r'"([^"]*)"|(\S+)')
@@ -110,6 +197,67 @@ class KeywordResult:
 
     rows: list[tuple[str, str]] = field(default_factory=list)
     fallback: str | None = None
+
+
+Keyword = Callable[..., KeywordResult]
+"""The call shape of :func:`keyword_ranked`, as :func:`semantic_ranked` takes it."""
+
+
+@dataclass
+class SemanticResult:
+    """The ordered result of :func:`semantic_ranked`.
+
+    Attributes
+    ----------
+    rows : list of tuple
+        ``(sha, match)`` pairs, best first, without duplicates. ``match`` is
+        ``"all"``, ``"some"`` or ``"semantic"``.
+    mode : str
+        ``"semantic"`` when the vectors took part, ``"keyword"`` when the
+        keyword list answered alone.
+    fallback : str or None
+        One of :data:`SEMANTIC_FALLBACKS` with ``mode`` ``"keyword"``, else
+        ``None``.
+    coverage : tuple of int or None
+        ``(embedded, total)``: default-branch commits with a vector in the
+        current space, and all of them. ``None`` when no space is known.
+    keyword_fallback : str or None
+        :data:`FALLBACK_INDEX_ERROR` when the full-text index could not be
+        read and the substring tier stood in for the keyword list.
+    """
+
+    rows: list[tuple[str, str]] = field(default_factory=list)
+    mode: str = MODE_SEMANTIC
+    fallback: str | None = None
+    coverage: tuple[int, int] | None = None
+    keyword_fallback: str | None = None
+
+    @property
+    def by_recency(self) -> bool:
+        """Whether the rows are the substring tier alone, newest first."""
+        return self.mode == MODE_KEYWORD and self.keyword_fallback is not None
+
+    def search_block(self) -> dict:
+        """The ``search`` block of a result.
+
+        Returns
+        -------
+        dict
+            ``{"mode": "semantic", "coverage": {"embedded", "total"}}`` for a
+            fused result; ``{"mode": "keyword", "fallback": <reason>}`` plus
+            ``coverage`` when it is known for a fallback. Both carry
+            ``"keyword_fallback": "index_error"`` when the full-text index
+            could not be read.
+        """
+        block: dict = {"mode": self.mode}
+        if self.fallback is not None:
+            block["fallback"] = self.fallback
+        if self.coverage is not None:
+            embedded, total = self.coverage
+            block["coverage"] = {"embedded": embedded, "total": total}
+        if self.keyword_fallback is not None:
+            block["keyword_fallback"] = self.keyword_fallback
+        return block
 
 
 def parse_query(query: str | None) -> ParsedQuery:
@@ -332,3 +480,321 @@ def _commit_table_missing(exc: DatabaseError) -> bool:
     """Whether the error is an unscanned database, not a damaged index."""
     message = str(getattr(exc, "orig", exc)).lower()
     return "no such table" in message and "commit_fts" not in message
+
+
+# ---- the semantic mode -------------------------------------------------
+
+
+def _embed_query(query_text: str) -> np.ndarray:
+    """Embed a search query with the bound project's embedding client.
+
+    One provider call with a timeout of :data:`QUERY_TIMEOUT_SEC` and no
+    retries, recorded right after it returns under the usage sink that the
+    caller bound (in Chat, the turn's member sink).
+
+    Returns
+    -------
+    numpy.ndarray
+        The L2-normalised ``float32`` query vector, one dimension.
+
+    Raises
+    ------
+    whygraph.services.llm.LlmError
+        On any provider failure, and when the answer is not one vector.
+    """
+    client = make_embedding_client(get_config())
+    started = time.monotonic()
+    response = client.embed(
+        [query_text], purpose="query", timeout=QUERY_TIMEOUT_SEC, max_retries=0
+    )
+    record_usage(
+        "embed",
+        response,
+        provider=client.provider,
+        model_requested=client.model,
+        subject=QUERY_SUBJECT,
+        started=started,
+    )
+    vectors = np.asarray(response.vectors, dtype=np.float32)
+    if vectors.ndim != 2 or vectors.shape[0] != 1 or not vectors.shape[1]:
+        raise LlmError(f"{client.provider} embeddings error: malformed response")
+    return vectors[0]
+
+
+def query_text(query: str) -> str:
+    """The text of a query as it is embedded: one line, cut at a fixed length.
+
+    Parameters
+    ----------
+    query : str
+        The caller's text.
+
+    Returns
+    -------
+    str
+        ``query`` with every run of whitespace as one space, cut at
+        :data:`QUERY_MAX_CHARS` characters.
+    """
+    return " ".join(query.split())[:QUERY_MAX_CHARS]
+
+
+def _embed_fallback(exc: BaseException) -> str:
+    """The fallback reason of a failed query embed; never its text."""
+    if isinstance(exc, (LlmKeyMissing, LlmAuthError)):
+        return FALLBACK_NO_KEY
+    code = getattr(exc, "code", None)
+    if code == EMBED_NOT_CONFIGURED:
+        return FALLBACK_NO_KEY
+    if code == EMBED_UNREACHABLE:
+        return FALLBACK_TIMEOUT
+    return FALLBACK_PROVIDER_ERROR
+
+
+def vector_ranked(
+    session: Session,
+    space: str,
+    query_vector: np.ndarray,
+    conditions: Sequence,
+    *,
+    count: int = VECTOR_CANDIDATES,
+) -> tuple[list[str], dict[str, str]]:
+    """The commits nearest to a query vector, inside the caller's filters.
+
+    Only the commits that pass ``conditions`` are read and scored, so the
+    ``count`` nearest are the nearest **inside** the filter set: a closer
+    vector outside it cannot take a place.
+
+    Parameters
+    ----------
+    session : Session
+        An open session on the project database.
+    space : str
+        The space key of the query vector
+        (:func:`whygraph.analyze.embeddings.space_key`).
+    query_vector : numpy.ndarray
+        The L2-normalised query vector.
+    conditions : sequence
+        The filter set as SQLAlchemy clauses on ``commit``, as
+        :func:`keyword_ranked` takes it.
+    count : int, optional
+        How many commits to return.
+
+    Returns
+    -------
+    tuple
+        ``(shas, authored_at)``: the SHAs, nearest first (ties to the newest),
+        and the ``authored_at`` of every commit inside the filters, by SHA.
+    """
+    authored_at = dict(
+        session.exec(select(Commit.sha, Commit.authored_at).where(*conditions)).all()
+    )
+    if not authored_at:
+        return [], authored_at
+    shas, matrix = load_vectors(
+        session, space, list(authored_at), dims=int(query_vector.shape[0])
+    )
+    if not shas:
+        return [], authored_at
+    scores = matrix @ query_vector.astype(np.float32, copy=False)
+    if len(shas) > count:
+        # Every row that scores as well as the count-th best, so a tie at the
+        # cut is decided by the newest rule below, not by the partition.
+        floor = np.partition(scores, len(shas) - count)[len(shas) - count]
+        nearest = np.flatnonzero(scores >= floor)
+    else:
+        nearest = np.arange(len(shas))
+    best = sorted(shas[i] for i in nearest)
+    best.sort(key=lambda sha: authored_at.get(sha) or "", reverse=True)
+    score_of = {shas[i]: float(scores[i]) for i in nearest}
+    best.sort(key=lambda sha: score_of[sha], reverse=True)
+    return best[:count], authored_at
+
+
+def fuse(
+    keyword_rows: Sequence[tuple[str, str]],
+    vector_shas: Sequence[str],
+    authored_at: dict[str, str] | None = None,
+) -> list[tuple[str, str]]:
+    """Merge the keyword list and the vector list by reciprocal rank fusion.
+
+    A row scores ``1 / (RRF_K + rank)`` for its place in the keyword list plus
+    ``VECTOR_WEIGHT / (RRF_K + rank)`` for its place in the vector list, with
+    ranks from 1. A tie keeps the keyword order, then goes to the newest.
+
+    Parameters
+    ----------
+    keyword_rows : sequence of tuple
+        ``(sha, match)`` pairs of the keyword list, best first.
+    vector_shas : sequence of str
+        The SHAs of the vector list, nearest first.
+    authored_at : dict, optional
+        ``authored_at`` by SHA, for the tie between two rows that only the
+        vectors found.
+
+    Returns
+    -------
+    list of tuple
+        ``(sha, match)`` pairs, best first. A row of the keyword list keeps
+        its ``match``; a row that only the vectors found gets
+        :data:`MATCH_SEMANTIC`.
+    """
+    when = authored_at or {}
+    match_of: dict[str, str] = {}
+    keyword_rank: dict[str, int] = {}
+    score: dict[str, float] = {}
+    for rank, (sha, match) in enumerate(keyword_rows, start=1):
+        if sha in keyword_rank:
+            continue
+        keyword_rank[sha] = rank
+        match_of[sha] = match
+        score[sha] = 1.0 / (RRF_K + rank)
+    seen: set[str] = set()
+    for rank, sha in enumerate(vector_shas, start=1):
+        if sha in seen:
+            continue
+        seen.add(sha)
+        match_of.setdefault(sha, MATCH_SEMANTIC)
+        score[sha] = score.get(sha, 0.0) + VECTOR_WEIGHT / (RRF_K + rank)
+    # Stable sorts, the last key first: SHA, newest, keyword order, score.
+    order = sorted(score)
+    order.sort(key=lambda sha: when.get(sha) or "", reverse=True)
+    last = len(keyword_rank) + 1
+    order.sort(key=lambda sha: keyword_rank.get(sha, last))
+    order.sort(key=lambda sha: score[sha], reverse=True)
+    return [(sha, match_of[sha]) for sha in order]
+
+
+def _request_sync_if_behind(session: Session, space: str) -> None:
+    """Ask for an embedding sync when a default-branch commit has no vector.
+
+    The check is one anti-join; only the sync compares text hashes. The
+    request goes through the project context's ``request_embed_sync`` seam,
+    is never awaited, and never fails the search.
+    """
+    project = current_project()
+    request = getattr(project, "request_embed_sync", None)
+    if request is None:
+        return
+    try:
+        behind = session.exec(
+            _MISSING_VECTOR_SQL,  # type: ignore[call-overload]
+            params={"space_key": space},
+        ).first()
+        if behind is not None:
+            request()
+    except Exception as exc:  # noqa: BLE001 -- a trigger never fails a search
+        _log.warning(
+            "find changes: could not request an embedding sync (%s)",
+            type(exc).__name__,
+        )
+
+
+def semantic_ranked(
+    session: Session,
+    query: str,
+    parsed: ParsedQuery,
+    conditions: Sequence,
+    *,
+    want: int,
+    pr_title_shas: frozenset[str] | set[str] = frozenset(),
+    keyword: Keyword | None = None,
+) -> SemanticResult:
+    """Rank the commits that answer a query, by its words and by its meaning.
+
+    The semantic mode of the search: the keyword list of
+    :func:`keyword_ranked` and the commits nearest to the query's vector,
+    both inside the caller's filters, merged by :func:`fuse`. When the
+    vectors cannot take part, the keyword list answers as in keyword mode
+    and the result names the reason; this function never raises for a
+    provider or an index-coverage reason.
+
+    Parameters
+    ----------
+    session : Session
+        An open session on the project database.
+    query : str
+        The caller's text; it is what the provider embeds.
+    parsed : ParsedQuery
+        The same query, from :func:`parse_query`; it must hold a term.
+    conditions : sequence
+        The filter set as SQLAlchemy clauses on ``commit``. The keyword
+        tiers and the vector candidates all stay inside it.
+    want : int
+        How many rows the caller can use.
+    pr_title_shas : set of str, optional
+        Commits of the pull requests whose title holds every raw term, for
+        the keyword list.
+    keyword : callable, optional
+        The keyword ranking, with the call shape of :func:`keyword_ranked`
+        (default). A caller passes its own to rank the words another way.
+
+    Returns
+    -------
+    SemanticResult
+        At most ``want`` rows for a fused result. A fallback holds the rows
+        that :func:`keyword_ranked` returns for ``want``.
+
+    Notes
+    -----
+    In order: resolve the space (``no_key``), count the vectors
+    (``indexing``), ask the budget (``budget``), embed the query
+    (``timeout``, ``no_key``, ``provider_error``), score the vectors of the
+    commits inside the filters, build the keyword list for
+    :data:`KEYWORD_CANDIDATES` rows, fuse. After a fused result and after
+    ``indexing``, a commit without a vector starts a sync through the project
+    context's ``request_embed_sync``, when the portal set one.
+    """
+    rank_words = keyword if keyword is not None else keyword_ranked
+
+    def keyword_answer(reason: str, counts: tuple[int, int] | None) -> SemanticResult:
+        found = rank_words(
+            session, parsed, conditions, want=want, pr_title_shas=pr_title_shas
+        )
+        return SemanticResult(
+            rows=list(found.rows),
+            mode=MODE_KEYWORD,
+            fallback=reason,
+            coverage=counts,
+            keyword_fallback=found.fallback,
+        )
+
+    try:
+        space = space_key(get_config())
+    except LlmError:
+        return keyword_answer(FALLBACK_NO_KEY, None)
+    embedded, _failed, total = coverage(session, space)
+    counts = (embedded, total)
+    if not embedded:
+        result = keyword_answer(FALLBACK_INDEXING, counts)
+        _request_sync_if_behind(session, space)
+        return result
+    if usage_blocked() is not None:
+        return keyword_answer(FALLBACK_BUDGET, counts)
+    try:
+        query_vector = _embed_query(query_text(query))
+    except Exception as exc:  # noqa: BLE001 -- a fallback never fails the search
+        reason = _embed_fallback(exc)
+        _log.warning(
+            "find changes: the query embed failed, keyword mode answers: "
+            "reason=%s (%s)",
+            reason,
+            type(exc).__name__,
+        )
+        return keyword_answer(reason, counts)
+
+    nearest, authored_at = vector_ranked(session, space, query_vector, conditions)
+    found = rank_words(
+        session,
+        parsed,
+        conditions,
+        want=KEYWORD_CANDIDATES,
+        pr_title_shas=pr_title_shas,
+    )
+    fused = fuse(found.rows[:KEYWORD_CANDIDATES], nearest, authored_at)
+    _request_sync_if_behind(session, space)
+    return SemanticResult(
+        rows=fused[:want],
+        mode=MODE_SEMANTIC,
+        coverage=counts,
+        keyword_fallback=found.fallback,
+    )

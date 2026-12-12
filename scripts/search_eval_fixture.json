@@ -1,5 +1,5 @@
 {
-  "about": "Synthetic data for `scripts/search_eval.py --self-test`: the history of an invented ferry booking service. Every name, commit, pull request and issue is made up. `key` stands for a commit; the script turns it into a 40-digit SHA. `repeat` repeats a description so that six rows pass the result budget. `rank` is the answer's place in the result of the ranked search (null: not returned) and `delivered` says whether the answer survives the budget. `arms` gives, for a question, the ranked rows of each tier order as `key:match` words, best first. `settings` gives the order of the `bm25` arm at one setting of its weights (subject, body, description) and its prefix switch. `golden_hit5` is the hit@5 count of each live arm on the nine questions. `chat_query` is what the fake chat model of the self-test answers for a question: the tool it calls and the search words; for any other question it calls find_changes with the question itself.",
+  "about": "Synthetic data for `scripts/search_eval.py --self-test`: the history of an invented ferry booking service. Every name, commit, pull request and issue is made up. `key` stands for a commit; the script turns it into a 40-digit SHA. `repeat` repeats a description so that six rows pass the result budget. `rank` is the answer's place in the result of the ranked search (null: not returned) and `delivered` says whether the answer survives the budget. `arms` gives, for a question, the ranked rows of each tier order as `key:match` words, best first. `settings` gives the order of the `bm25` arm at one setting of its weights (subject, body, description) and its prefix switch. `golden_hit5` is the hit@5 count of each live arm on the nine questions. `chat_query` is what the fake chat model of the self-test answers for a question: the tool it calls and the search words; for any other question it calls find_changes with the question itself. `vectors` holds made-up commit and question vectors of four numbers for the vector arms: the fake embedding client of the self-test answers with the vector of the commit whose subject starts the text, or of the question, and with the `other` vector of its kind for the rest. `vector_arms` gives, for a question, the first rows of the `vector` arm as keys and of the `hybrid` arm as `key:match` words, at the textbook fusion setting (k = 60, weight 1) and not at what the code ships. `fusion` gives the first `hybrid` rows of one question at another fusion setting. `vector_hit5` is the hit@5 count of the two arms on each set at the textbook setting. `sweep` gives, for a sweep whose shipped setting is `shipped`, the winner on the tune halves and the ranks of the shipped and the textbook settings.",
   "commits": [
     {
       "key": "c01",
@@ -446,5 +446,123 @@
       "tool": "find_changes",
       "query": "LED display driver"
     }
+  },
+  "vectors": {
+    "dims": 4,
+    "other_commit": [
+      0.1,
+      0.1,
+      0.1,
+      1.0
+    ],
+    "other_question": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "commits": {
+      "c05": [
+        0.9,
+        0.3,
+        0.0,
+        0.1
+      ],
+      "c04": [
+        0.5,
+        0.4,
+        0.0,
+        0.5
+      ],
+      "c30": [
+        0.3,
+        0.9,
+        0.0,
+        0.1
+      ],
+      "c19": [
+        0.1,
+        0.6,
+        0.0,
+        0.6
+      ],
+      "c29": [
+        0.0,
+        0.0,
+        0.95,
+        0.2
+      ],
+      "c12": [
+        0.0,
+        0.1,
+        0.5,
+        0.7
+      ]
+    },
+    "questions": {
+      "q05": [
+        1.0,
+        0.2,
+        0.0,
+        0.0
+      ],
+      "q07": [
+        0.2,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "q09": [
+        0.0,
+        0.0,
+        1.0,
+        0.1
+      ]
+    }
+  },
+  "vector_arms": [
+    {
+      "question": "Why do two tickets appear when someone taps pay twice?",
+      "vector": "c05 c04 c30 c19",
+      "hybrid": "c30:some c05:some c25:some c17:some c08:some"
+    },
+    {
+      "question": "How is a place kept for a traveller while they pay?",
+      "vector": "c30 c19 c04 c05",
+      "hybrid": "c30:some c08:some c19:semantic c04:semantic c05:semantic"
+    },
+    {
+      "question": "Is there a route that reports whether the service is alive?",
+      "vector": "c29 c12 c27 c26",
+      "hybrid": "c12:some c25:some c23:some c22:some c24:some"
+    }
+  ],
+  "fusion": {
+    "question": "Is there a route that reports whether the service is alive?",
+    "k": 10,
+    "weight": 2,
+    "hybrid": "c12:some c25:some c23:some c29:semantic c24:some"
+  },
+  "vector_hit5": {
+    "golden": {
+      "vector": 4,
+      "hybrid": 7
+    },
+    "issues": {
+      "vector": 1,
+      "hybrid": 2
+    }
+  },
+  "sweep": {
+    "shipped": {
+      "k": 60,
+      "weight": 2.0
+    },
+    "winner": {
+      "k": 10,
+      "weight": 2.0
+    },
+    "shipped_rank": 2,
+    "textbook_rank": 4
   }
 }

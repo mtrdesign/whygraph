@@ -59,7 +59,8 @@ tokens on every task. It sets the ground rules:
 
 - Find code with CodeGraph, not grep.
 - Run `wg-why` before you change existing code. It reads up to three rationale cards and the notes,
-  and quotes each constraint word for word with its source.
+  and quotes each constraint word for word with its source. When the task adds a behaviour, it also
+  searches the history one time, so a removed attempt and its reason come up before the change.
 - Run `wg-why` before you write a new UI file too. It holds the UI steps: obey the convention notes,
   match an existing page of the same kind, and reuse shared components and tokens.
 - Keep protected behaviour. When the task conflicts with it, stop and tell the user.

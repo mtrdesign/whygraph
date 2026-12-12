@@ -6,7 +6,7 @@ signatures, see the [MCP reference](../reference/mcp.md).
 
 ## The tools
 
-Four tools cover the two questions - evidence and rationale - plus one write-back, a proposed note.
+Five tools cover the two questions - evidence and rationale - plus a search by topic and one write-back, a proposed note.
 
 **Reaching for history?** Use the evidence tools:
 
@@ -19,6 +19,14 @@ Four tools cover the two questions - evidence and rationale - plus one write-bac
 Both return compact items (no bodies or comments) unless you pass `detail="full"`, which adds
 commit bodies to the items and the pull request and issue prose once, in top-level maps keyed by
 number; see [Evidence items](../reference/mcp.md#evidence-items).
+
+**Reaching for a topic?** Use the history search:
+
+- `whygraph_search_history(query, path=None, limit=8)` - the commits of the default branch that
+  answer a question in behaviour words, such as "was a response cache tried before", best first. Use
+  it when you have no symbol or path yet, or when the task adds a behaviour that may have been tried
+  and removed: blame cannot see a removed behaviour. Each row carries the start of the commit message.
+  See [`whygraph_search_history`](../reference/mcp.md#whygraph_search_history).
 
 **Reaching for the *why*?** Use the rationale tool:
 
@@ -141,6 +149,8 @@ server for you and serves it as a second server named `codegraph`, with four rea
 needs "who calls this?", it asks `codegraph`; `codegraph_node` shows a symbol's callers and callees,
 and `codegraph_impact` the transitive dependents. WhyGraph stays focused on why the code exists and how
 it got here. The tools are listed under [The CodeGraph endpoint](../reference/mcp.md#the-codegraph-endpoint).
+`whygraph_search_history` searches commit messages and descriptions, not code: to find code, use
+`codegraph_search`.
 
 ## Freshness { #freshness }
 

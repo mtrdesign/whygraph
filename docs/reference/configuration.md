@@ -266,6 +266,8 @@ Paths are only compared with the file paths recorded in history; nothing opens t
 ## Search { #search }
 
 `[search]` is how the chat assistant's [history search](../guide/chat.md#search-modes) finds a commit.
+The coding agents' MCP tool [`whygraph_search_history`](mcp.md#whygraph_search_history) uses the same
+mode.
 
 ```toml
 [search]

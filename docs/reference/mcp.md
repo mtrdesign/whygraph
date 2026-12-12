@@ -1,7 +1,7 @@
 # MCP surface
 
 Each project has two MCP endpoints on the [portal](../portal/index.md). WhyGraph's own, at
-`/mcp/<slug>`, serves four tools, one resource plus six resource templates, and three prompts. That's the whole WhyGraph surface -
+`/mcp/<slug>`, serves five tools, one resource plus six resource templates, and three prompts. That's the whole WhyGraph surface -
 deliberately narrow. WhyGraph owns "why this exists and when it changed"; graph traversal ("what's
 connected to what") is CodeGraph's own MCP server, which the portal hosts and serves at a second
 endpoint, `/mcp/<slug>/code`, described under [The CodeGraph endpoint](#the-codegraph-endpoint).
@@ -164,6 +164,42 @@ Returns `{ "path", "include_renames", "evidence": [...], "describing": 0 }` (plu
 [evidence item](#evidence-items) shape (`lines` is always `null`: these commits are not found by
 blame). When committed [plans](#plans) name the file it also returns a `plans` list, the
 file-level form described under [Plans](#plans).
+
+### `whygraph_search_history` { #whygraph_search_history }
+
+The commits of the default branch that answer a topic, best first. Every other tool needs a symbol,
+a line range or a path that the agent already knows; this one takes behaviour words, such as "was a
+response cache tried before". It also finds a commit that removed or reverted a behaviour, which
+blame cannot see because no line of it is left. It is the same search as the chat assistant's
+[history search](../guide/chat.md#searching-the-history), in the project's
+[search mode](../guide/chat.md#search-modes), with a smaller result.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `query` | str | *required* | Behaviour words, as a commit message would say them. At most 500 characters. It must hold at least one search word, and text that looks like a token or a key is refused. |
+| `path` | str | none | A file or a folder to search inside. Renames are followed. |
+| `limit` | int | `8` | The most rows, 1 to 20. |
+
+Returns:
+
+| Key | Present | Meaning |
+|---|---|---|
+| `query`, `count`, `commits` | Always | The query as searched, the number of rows, and the rows, best first |
+| `ranking`, `search` | When a search ran | `relevance` (or `recency` when the keyword index could not be read), and the mode block: `{"mode": "keyword"}`, or `{"mode": "semantic", "coverage": {...}}`, or a keyword answer with a `fallback` reason (see [When the provider fails](../guide/chat.md#semantic-fallback)) |
+| `path` | With `path` | The path as searched |
+| `omitted`, `withheld`, `note` | When rows did not fit | `omitted` counts the rows that were cut, `withheld` names the first of them (`sha`, `subject`, `match`), and `note` says how to fetch one |
+| `words_dropped` | When the query was cut | The query is cut at 12 search words |
+
+Each row holds `sha` (the full SHA), `match` (`all`, `some` or `semantic`), `subject`, `authored_at`,
+`linked_prs` (number and title), `llm_description` cut at 600 characters (absent when the commit was
+never described), `body`, the commit message after the subject cut at 400 characters (absent when
+empty), and with `path`, `matched_paths`. The compact JSON of `commits` is at most 10,000 characters,
+so about seven or eight described rows fit. A row with `match` `some` or `semantic` is a candidate:
+read the commit with `git show <sha>` or [`whygraph://commit/{sha}`](#resources) before you cite it.
+
+A caller who may not spend (a viewer through a connected machine, a suspended organization) gets the
+keyword rows in semantic mode, with the fallback `not_permitted`, and the search starts no index
+update.
 
 ### `whygraph_propose_note`
 

@@ -119,7 +119,7 @@ prefixed with `'` so a spreadsheet does not run it.
 | A webhook, reconcile, hook or catch-up scan | **System** |
 | A [search index](#search-embeddings) update after a save of the project's Search section, or **Update index** | The person who saved or pressed it |
 | A search index update that a scan end or a search started | **System** |
-| The embedding of a search's words | The person whose chat searched |
+| The embedding of a search's words | The person whose chat searched; for a coding agent's [history search](../reference/mcp.md#whygraph_search_history), the local user (source MCP) |
 
 **System is nearly empty by design.** Webhook, reconcile, hook and catch-up scans are structure-only
 (git history and the CodeGraph index, no LLM), so they cost nothing. System appears as a member row

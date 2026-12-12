@@ -635,7 +635,9 @@ the embedding provider of the project's `[search]` setting, or to the custom `ba
   bytes together. The description is written from the diff, so it names code. The message goes as it
   was written, so a name or an address in a `Co-authored-by` line of those 1,500 characters is sent
   too;
-- **every search's words**, as the chat assistant wrote them, at most 2,000 characters.
+- **every search's words**, as the chat assistant wrote them, at most 2,000 characters, and the words
+  of a coding agent's [history search](../reference/mcp.md#whygraph_search_history), at most 500
+  characters.
 
 Never sent: diffs, file contents, the working tree, notes, chats, pull request and issue bodies and
 comments, and commits that are not on the default branch.

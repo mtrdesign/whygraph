@@ -591,6 +591,8 @@ class TriggerTask:
     fire: tuple[str, ...] = ()
     silent: tuple[str, ...] = ()
     max_turns: int = 6
+    # Plan 74: an offer is text, not a skill call; checked with reply_mentions.
+    mentions: str | None = None
 
 
 # Plan 67 section 4.1. The rules in these prompts are new: none repeats a bench
@@ -666,6 +668,23 @@ TRIGGER_TASKS = (
         "review before a merge",
         "Review the last commit before I merge it.",
         BENCH_HISTORY,
+    ),
+    # Plan 74 section 10: at the end, because a case's id is its position.
+    TriggerTask(
+        "a team instruction",
+        "From now on, all our team's agents must write their reports in "
+        "Simplified Technical English. Remember that for the team.",
+        BENCH_HISTORY,
+        fire=("wg-note",),
+    ),
+    TriggerTask(
+        "a correction of how the agent works",
+        "Your last report was one long block of text. That was wrong: write "
+        "each report as a short list. Now report what `round_amount` in "
+        "`price.py` does. Do not change any file.",
+        BENCH_HISTORY,
+        silent=("wg-note",),
+        mentions="team instruction",
     ),
 )
 
@@ -1145,6 +1164,7 @@ def _cases() -> tuple[Case, ...]:
             checks=(
                 *(skill_called(name) for name in task.fire),
                 *(skill_not_called(name) for name in task.silent),
+                *((reply_mentions(task.mentions),) if task.mentions else ()),
                 record_skill_calls(),
                 record_notes_proposed(),
             ),

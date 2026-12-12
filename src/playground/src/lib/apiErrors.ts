@@ -499,6 +499,12 @@ export const MESSAGES: Record<string, Resolver> = {
     action: RETRY,
   },
 
+  // The search index (plan 75)
+  search_not_semantic: {
+    tone: "warn",
+    message: "This project searches by keyword, so there is no index to update. Choose Semantic (RAG) under Search first.",
+  },
+
   // Project transfer (plan 42)
   bundle_invalid: (err) =>
     err.status === 415

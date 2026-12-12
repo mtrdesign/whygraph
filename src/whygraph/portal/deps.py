@@ -91,7 +91,7 @@ from .authz import (
     effective_project_role,
 )
 from .context import ContextCache, ProjectNotFound, resolve_root
-from . import connections, sessions
+from . import connections, search_index, sessions
 from .db import InstanceLock, data_dir, get_session
 from .depth_profile import DepthProfiles
 from .github_app import UserTokens
@@ -650,7 +650,10 @@ class PortalState:
         self.file_sharing: str | None = None
         # Read lazily: `platform_transport` is set below, and tests replace
         # it after start-up.
-        self.contexts = ContextCache(transport=lambda: self.platform_transport)
+        self.contexts = ContextCache(
+            transport=lambda: self.platform_transport,
+            embed_sync=self._request_embed_sync,
+        )
         self.depth_profiles = DepthProfiles()
         self.migrations = ProjectMigrations()
         self.runner = runner
@@ -727,6 +730,15 @@ class PortalState:
         self._principal: Any = _UNSET
         self._principal_lock = threading.Lock()
         self._principal_generation = 0
+
+    def _request_embed_sync(self, project_id: int) -> None:
+        """The embedding-sync seam of every project context (plan 75 section 5.6).
+
+        What a semantic search calls, through
+        ``ProjectContext.request_embed_sync``, when it finds a commit
+        without a vector: a System sync, subject to the search backoff.
+        """
+        search_index.request_sync(self, project_id, reason=search_index.REASON_SEARCH)
 
     async def resolve_principal(self, scope: Scope) -> Principal | None:
         """Return who the request acts as: in local mode, the single user.

@@ -2257,7 +2257,7 @@ export const auditApi = {
 // `null` when no row in it reported that kind of token.
 
 export type UsageGroup = "project" | "member" | "task" | "model" | "source" | "machine" | "day";
-export type UsageTask = "analyze" | "rationale" | "chat";
+export type UsageTask = "analyze" | "rationale" | "chat" | "embed";
 export type UsageSource = "scan" | "explorer" | "chat" | "mcp" | "agent";
 export type CostSource = "provider" | "estimated" | "unpriced";
 export type KeyScope = "project" | "org" | "environment" | "none";
@@ -2898,6 +2898,38 @@ export interface SuggestState {
   unchanged?: boolean;
 }
 
+/** The fixed codes a search-index sync ends with (`ERROR_CODES` in `analyze/embeddings.py`); never provider text. */
+export type SearchIndexError =
+  | "no_key"
+  | "rejected"
+  | "bad_request"
+  | "rate_limited"
+  | "input_rejected"
+  | "unreachable"
+  | "budget"
+  | "unexpected";
+
+/** `GET .../search-index` and the `POST .../search-index/rebuild` answer (`portal/search_routes.py`). */
+export interface SearchIndexState {
+  /** The resolved `[search].mode`. */
+  mode: "keyword" | "semantic";
+  provider: string | null;
+  /** `[search].model`, else the provider's default; `null` with neither. */
+  model: string | null;
+  /** Which of the three the project's own layer does not set. */
+  inherited: { mode: boolean; provider: boolean; model: boolean };
+  /** The stored key of the resolved provider; `not_needed` in keyword mode and for Ollama. */
+  key: "set" | "missing" | "not_needed";
+  /** Default-branch commits with a vector, those the provider refused, and all of them. */
+  embedded: number;
+  failed: number;
+  total: number;
+  running: boolean;
+  last_error: SearchIndexError | string | null;
+  /** POST only: a sync ran already, so it runs once more after it ends. */
+  queued?: boolean;
+}
+
 // ---- project-scoped calls ---------------------------------------------------
 
 /**
@@ -2992,6 +3024,10 @@ export function projectApi(slug: string) {
       send<Note>("POST", `${base}/notes/${id}/reconfirm`, body),
     retireNote: (id: number, reason: NoteRetireReason) =>
       send<Note>("POST", `${base}/notes/${id}/retire`, { reason }),
+    // ---- the search index (portal/search_routes.py) --------------------------
+    searchIndex: () => get<SearchIndexState>(`${base}/search-index`),
+    // "Update index": `409 search_not_semantic` in keyword mode.
+    rebuildSearchIndex: () => send<SearchIndexState>("POST", `${base}/search-index/rebuild`),
     // ---- project transfer (portal/transfer_routes.py) -----------------------
     transfer: {
       status: () => get<TransferStatus>(`${base}/transfer`),

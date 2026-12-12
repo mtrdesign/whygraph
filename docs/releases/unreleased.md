@@ -1,6 +1,6 @@
 # Unreleased
 
-Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, `/wg-claude-md` for a short project `CLAUDE.md` and **team instructions** that every member's Claude Code follows, **Suggest notes** drafts a project's first notes from its history, the UI inventory is removed, and the hook helpers close a letter-case gap.
+Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, `/wg-claude-md` for a short project `CLAUDE.md` and **team instructions** that every member's Claude Code follows, **Suggest notes** drafts a project's first notes from its history, Chat ranks its history search and can also search by meaning, the UI inventory is removed, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
@@ -21,6 +21,31 @@ Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, `/wg-claude
   rule file under `.claude/rules/`, and accounts for every rule of the old file in a ledger that you
   see before anything is written. Only when you type it. See
   [Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md).
+- **Chat ranks its history search.** `find_changes`, the tool that finds a commit from a description
+  of behaviour, now returns the best matches first and no longer needs every word to be in one
+  commit: commits that hold every word come first, then commits that hold some of them, marked
+  `match: some`. A word matches its other forms, a path or an area narrows the search before the
+  ranking, and the rows that do not fit a result are named so the assistant can fetch them. Before,
+  a question in words that no commit held returned nothing. Every project gets this with its next
+  portal start; it needs no key and costs nothing. See
+  [Searching the history](../guide/chat.md#searching-the-history).
+- **Semantic search, by choice.** A new **Search** section in Settings offers two modes for that
+  search: **Keyword (BM25)**, the default for every project, and **Semantic (RAG)**, which also finds
+  commits worded differently from the question. Semantic mode needs an embedding provider (OpenAI,
+  OpenRouter or Ollama) and a model. It builds a vector index of the default branch in the
+  background and keeps it current after each scan; until the index exists, and whenever the provider
+  fails, the search answers by keyword and says why. Organization owners set the default, project
+  admins set it for a project, and a repository's `whygraph.toml` cannot switch it on. Semantic mode
+  sends each commit's subject, linked pull request titles, description and message, and the words of
+  each search, to the embedding provider; keyword search sends nothing. The calls appear on Usage &
+  cost as **Search embeddings** and count against the budgets. Semantic mode helps most on questions
+  worded differently from the commit text; keyword mode stays exact for identifiers, file names and
+  issue numbers. Nothing changes for a project until an admin switches the mode. See
+  [Search modes](../guide/chat.md#search-modes), [`[search]`](../reference/configuration.md#search)
+  and [Security model](../portal/security.md#semantic-search).
+- **The notes search takes several words.** The search box of the Notes page and Chat's `find_notes`
+  find the notes that hold every word, in any order. A phrase in double quotes is still found as
+  written.
 - **Suggest notes.** A new card on the Notes page proposes up to ten notes from what your team already
   wrote: review comments, pull request descriptions, reverts, fixes and rule documents. Each proposal
   shows the exact words it comes from, with a link, and waits for a person to confirm it. Project admins

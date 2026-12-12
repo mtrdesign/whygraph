@@ -1,0 +1,568 @@
+{
+  "about": "Synthetic data for `scripts/search_eval.py --self-test`: the history of an invented ferry booking service. Every name, commit, pull request and issue is made up. `key` stands for a commit; the script turns it into a 40-digit SHA. `repeat` repeats a description so that six rows pass the result budget. `rank` is the answer's place in the result of the ranked search (null: not returned) and `delivered` says whether the answer survives the budget. `arms` gives, for a question, the ranked rows of each tier order as `key:match` words, best first. `settings` gives the order of the `bm25` arm at one setting of its weights (subject, body, description) and its prefix switch. `golden_hit5` is the hit@5 count of each live arm on the nine questions. `chat_query` is what the fake chat model of the self-test answers for a question: the tool it calls and the search words; for any other question it calls find_changes with the question itself. `vectors` holds made-up commit and question vectors of four numbers for the vector arms: the fake embedding client of the self-test answers with the vector of the commit whose subject starts the text, or of the question, and with the `other` vector of its kind for the rest. `vector_arms` gives, for a question, the first rows of the `vector` arm as keys and of the `hybrid` arm as `key:match` words, at the textbook fusion setting (k = 60, weight 1) and not at what the code ships. `fusion` gives the first `hybrid` rows of one question at another fusion setting. `vector_hit5` is the hit@5 count of the two arms on each set at the textbook setting. `sweep` gives, for a sweep whose shipped setting is `shipped`, the winner on the tune halves and the ranks of the shipped and the textbook settings.",
+  "commits": [
+    {
+      "key": "c01",
+      "date": "2026-01-05",
+      "subject": "Initial project skeleton",
+      "body": "",
+      "description": null
+    },
+    {
+      "key": "c02",
+      "date": "2026-01-08",
+      "subject": "Add timetable model and seed data",
+      "body": "",
+      "description": "Adds the Timetable and Sailing tables with a migration, and a seed script that loads the winter schedule for the two island routes."
+    },
+    {
+      "key": "c03",
+      "date": "2026-01-12",
+      "subject": "Parse operator CSV timetables",
+      "body": "",
+      "description": "Introduces a CSV importer that reads the operator's schedule file, normalises departure times to UTC and rejects rows with an unknown berth code."
+    },
+    {
+      "key": "c04",
+      "date": "2026-01-15",
+      "subject": "Booking form with passenger count",
+      "body": "",
+      "description": "Adds the booking form component with fields for route, date and passenger count, and client-side validation that blocks more than nine passengers per booking."
+    },
+    {
+      "key": "c05",
+      "date": "2026-01-19",
+      "subject": "Fix double booking on fast double click",
+      "body": "",
+      "description": "The submit button is now disabled while the request is in flight and the server rejects a second booking with the same idempotency key, so a fast double click no longer creates two tickets."
+    },
+    {
+      "key": "c06",
+      "date": "2026-01-22",
+      "subject": "Send ticket confirmation email",
+      "body": "",
+      "description": "Adds a mailer job that sends the ticket as a PDF attachment after payment succeeds, with a retry queue for bounced messages."
+    },
+    {
+      "key": "c07",
+      "date": "2026-01-26",
+      "subject": "Cache sailing availability",
+      "body": "",
+      "description": "Seat availability for each sailing is cached for thirty seconds, and the cache entry is dropped when a booking or a cancellation changes the count."
+    },
+    {
+      "key": "c08",
+      "date": "2026-01-29",
+      "subject": "Refund flow for cancelled sailings",
+      "body": "",
+      "description": "When an operator cancels a sailing, every paid ticket is refunded through the payment provider and the passenger gets a notice with the refund reference."
+    },
+    {
+      "key": "c09",
+      "date": "2026-02-02",
+      "subject": "Bump dependencies",
+      "body": "",
+      "description": null
+    },
+    {
+      "key": "c10",
+      "date": "2026-02-05",
+      "subject": "Vehicle deck capacity limits",
+      "body": "",
+      "description": "Adds a per-sailing limit for cars and vans on the vehicle deck, checked in the booking transaction so the deck cannot be oversold."
+    },
+    {
+      "key": "c11",
+      "date": "2026-02-09",
+      "subject": "Fix timezone shift in departure board",
+      "body": "",
+      "description": "The departure board rendered times in the browser's zone; it now formats them in the port's local zone, which fixes sailings shown one hour early after the clock change."
+    },
+    {
+      "key": "c12",
+      "date": "2026-02-12",
+      "subject": "Rate limit the login endpoint",
+      "body": "",
+      "description": "Adds a sliding-window limiter to the sign-in route: five failed attempts per account in ten minutes lock further tries and log a security event."
+    },
+    {
+      "key": "c13",
+      "date": "2026-02-16",
+      "subject": "Squash: accessibility pass",
+      "body": "",
+      "description": "Bulk edit."
+    },
+    {
+      "key": "c14",
+      "date": "2026-02-19",
+      "subject": "Weather warning banner",
+      "body": "Shows the harbour master's storm notice above the departure board.",
+      "description": null
+    },
+    {
+      "key": "c15",
+      "date": "2026-02-23",
+      "subject": "Seasonal pricing rules",
+      "body": "",
+      "description": "Fares now come from a rules table keyed by season and passenger type, replacing the hard-coded summer and winter constants."
+    },
+    {
+      "key": "c16",
+      "date": "2026-02-26",
+      "subject": "Fix rounding of child fares",
+      "body": "",
+      "description": "Child fares were rounded per ticket before the group discount; the total is now rounded once at the end, which removes the one-cent drift on family bookings."
+    },
+    {
+      "key": "c17",
+      "date": "2026-03-02",
+      "subject": "QR code on mobile ticket",
+      "body": "",
+      "description": "The mobile ticket page renders a QR code that encodes the booking reference and a signature, so crew can scan it offline at the ramp."
+    },
+    {
+      "key": "c18",
+      "date": "2026-03-05",
+      "subject": "Crew scanner app: offline queue",
+      "body": "Scans are stored locally and uploaded when the handset is back in range.",
+      "description": null
+    },
+    {
+      "key": "c19",
+      "date": "2026-03-09",
+      "subject": "Waitlist for sold-out sailings",
+      "body": "",
+      "description": "Passengers can join a waitlist for a full sailing; when a seat frees up the first person in line gets a hold for fifteen minutes."
+    },
+    {
+      "key": "c20",
+      "date": "2026-03-10",
+      "subject": "Signage: driver for the pier LED display",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a driver for the LED panel, with brightness control and a watchdog that restarts a frozen panel. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c21",
+      "date": "2026-03-11",
+      "subject": "Signage: scroll long destination names",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a scroller for destination names that are wider than the panel. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c22",
+      "date": "2026-03-12",
+      "subject": "Signage: show delay minutes",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a delay column that shows the minutes behind schedule in amber. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c23",
+      "date": "2026-03-13",
+      "subject": "Signage: night dimming schedule",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a dimming schedule that lowers the brightness between dusk and dawn. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c24",
+      "date": "2026-03-14",
+      "subject": "Signage: fallback text when the feed is down",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a fallback message that it shows when the timetable feed gives no answer. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c25",
+      "date": "2026-03-15",
+      "subject": "Signage: bilingual announcements",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains announcements in two languages that alternate every ten seconds. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c26",
+      "date": "2026-03-18",
+      "subject": "Export daily manifest as CSV",
+      "body": "",
+      "description": "Adds an admin export of the passenger manifest for one sailing day, with vehicle registrations, for the port authority."
+    },
+    {
+      "key": "c27",
+      "date": "2026-03-20",
+      "subject": "Fix manifest export encoding",
+      "body": "",
+      "description": "The manifest export now writes UTF-8 with a byte order mark so names with accents open correctly in office tools."
+    },
+    {
+      "key": "c28",
+      "date": "2026-03-23",
+      "subject": "Experimental: loyalty points",
+      "body": "",
+      "description": "Adds a loyalty points ledger for frequent passengers.",
+      "on_default_branch": 0
+    },
+    {
+      "key": "c29",
+      "date": "2026-03-25",
+      "subject": "Health check endpoint",
+      "body": "",
+      "description": null
+    },
+    {
+      "key": "c30",
+      "date": "2026-03-27",
+      "subject": "Hold seats during payment",
+      "body": "",
+      "description": "A seat hold row is written when checkout starts and expires after ten minutes, so two passengers cannot pay for the last seat at the same time."
+    }
+  ],
+  "pull_requests": [
+    {
+      "number": 12,
+      "title": "Keyboard navigation and screen reader labels for the booking wizard",
+      "merge_commit": "c13"
+    },
+    {
+      "number": 20,
+      "title": "Manifest export fixes",
+      "merge_commit": "c27"
+    },
+    {
+      "number": 25,
+      "title": "Loyalty points",
+      "merge_commit": "c28"
+    }
+  ],
+  "issues": [
+    {
+      "number": 11,
+      "title": "Keyboard navigation for the booking wizard"
+    },
+    {
+      "number": 19,
+      "title": "Accented passenger names are garbled in the downloaded spreadsheet"
+    },
+    {
+      "number": 24,
+      "title": "Reward frequent travellers"
+    }
+  ],
+  "links": [
+    {
+      "pr": 12,
+      "issue": 11
+    },
+    {
+      "pr": 20,
+      "issue": 19
+    },
+    {
+      "pr": 25,
+      "issue": 24
+    }
+  ],
+  "questions": [
+    {
+      "id": "q01",
+      "question": "timezone departure board",
+      "answers": [
+        "c11"
+      ],
+      "type": "subject",
+      "split": "tune",
+      "rank": 1,
+      "delivered": true
+    },
+    {
+      "id": "q02",
+      "question": "screen reader labels",
+      "answers": [
+        "c13"
+      ],
+      "type": "subject",
+      "split": "test",
+      "rank": 1,
+      "delivered": true
+    },
+    {
+      "id": "q03",
+      "question": "Signage",
+      "answers": [
+        "c24"
+      ],
+      "type": "subject",
+      "split": "tune",
+      "rank": 5,
+      "delivered": false
+    },
+    {
+      "id": "q04",
+      "question": "pier signage",
+      "answers": [
+        "c20"
+      ],
+      "type": "subject",
+      "split": "test",
+      "rank": 6,
+      "delivered": false
+    },
+    {
+      "id": "q05",
+      "question": "Why do two tickets appear when someone taps pay twice?",
+      "answers": [
+        "c05"
+      ],
+      "type": "reworded",
+      "split": "tune",
+      "rank": 3,
+      "delivered": true
+    },
+    {
+      "id": "q06",
+      "question": "one-cent drift family",
+      "answers": [
+        "c16"
+      ],
+      "type": "reworded",
+      "split": "test",
+      "rank": 1,
+      "delivered": true
+    },
+    {
+      "id": "q07",
+      "question": "How is a place kept for a traveller while they pay?",
+      "answers": [
+        "c30"
+      ],
+      "type": "reworded",
+      "split": "tune",
+      "rank": 2,
+      "delivered": true
+    },
+    {
+      "id": "q08",
+      "question": "storm notice",
+      "answers": [
+        "c14"
+      ],
+      "type": "undescribed",
+      "split": "test",
+      "rank": 1,
+      "delivered": true
+    },
+    {
+      "id": "q09",
+      "question": "Is there a route that reports whether the service is alive?",
+      "answers": [
+        "c29"
+      ],
+      "type": "undescribed",
+      "split": "tune",
+      "rank": null,
+      "delivered": false
+    },
+    {
+      "id": "q10",
+      "question": "gift vouchers",
+      "answers": [],
+      "type": "no_answer",
+      "split": "test",
+      "rank": null,
+      "delivered": false
+    }
+  ],
+  "arms": [
+    {
+      "question": "names with",
+      "bm25": "c21:all c27:all",
+      "bm25_safe": "c27:all c21:all",
+      "bm25-or": "c21:all c27:all"
+    },
+    {
+      "question": "booking wizard",
+      "bm25": "c13:all c04:some c05:some c10:some c07:some c17:some c16:some",
+      "bm25_safe": "c13:all c04:some c05:some c10:some c07:some c17:some c16:some",
+      "bm25-or": "c04:some c05:some c10:some c07:some c17:some c16:some c13:all"
+    },
+    {
+      "question": "the booking",
+      "bm25": "c04:all c05:all c10:all c07:all c17:all c16:all c13:all",
+      "bm25_safe": "c04:all c05:all c10:all c07:all c17:all c16:all c13:all",
+      "bm25-or": "c04:all c05:all c10:all c07:all c17:all c16:all c13:all"
+    },
+    {
+      "question": "port",
+      "bm25": "c26:all c11:all c27:all c03:all",
+      "bm25_safe": "c26:all c11:all c27:all c03:all",
+      "bm25-or": "c26:all c11:all c27:all c03:all"
+    }
+  ],
+  "settings": [
+    {
+      "question": "timetable",
+      "weights": [
+        3,
+        1,
+        2
+      ],
+      "prefix": true,
+      "order": "c24 c02 c03"
+    },
+    {
+      "question": "timetable",
+      "weights": [
+        10,
+        1,
+        2
+      ],
+      "prefix": true,
+      "order": "c02 c03 c24"
+    },
+    {
+      "question": "sign",
+      "weights": [
+        3,
+        1,
+        2
+      ],
+      "prefix": false,
+      "order": "c12 c25 c24 c23 c22 c21 c20 c17"
+    }
+  ],
+  "golden_hit5": {
+    "bm25": 7,
+    "bm25_safe": 7,
+    "bm25-or": 7
+  },
+  "chat_query": {
+    "q02": {
+      "tool": "search_symbols",
+      "query": "ScreenReaderLabel"
+    },
+    "q04": {
+      "tool": "find_changes",
+      "query": "LED display driver"
+    }
+  },
+  "vectors": {
+    "dims": 4,
+    "other_commit": [
+      0.1,
+      0.1,
+      0.1,
+      1.0
+    ],
+    "other_question": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "commits": {
+      "c05": [
+        0.9,
+        0.3,
+        0.0,
+        0.1
+      ],
+      "c04": [
+        0.5,
+        0.4,
+        0.0,
+        0.5
+      ],
+      "c30": [
+        0.3,
+        0.9,
+        0.0,
+        0.1
+      ],
+      "c19": [
+        0.1,
+        0.6,
+        0.0,
+        0.6
+      ],
+      "c29": [
+        0.0,
+        0.0,
+        0.95,
+        0.2
+      ],
+      "c12": [
+        0.0,
+        0.1,
+        0.5,
+        0.7
+      ]
+    },
+    "questions": {
+      "q05": [
+        1.0,
+        0.2,
+        0.0,
+        0.0
+      ],
+      "q07": [
+        0.2,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "q09": [
+        0.0,
+        0.0,
+        1.0,
+        0.1
+      ]
+    }
+  },
+  "vector_arms": [
+    {
+      "question": "Why do two tickets appear when someone taps pay twice?",
+      "vector": "c05 c04 c30 c19",
+      "hybrid": "c30:some c05:some c25:some c17:some c08:some"
+    },
+    {
+      "question": "How is a place kept for a traveller while they pay?",
+      "vector": "c30 c19 c04 c05",
+      "hybrid": "c30:some c08:some c19:semantic c04:semantic c05:semantic"
+    },
+    {
+      "question": "Is there a route that reports whether the service is alive?",
+      "vector": "c29 c12 c27 c26",
+      "hybrid": "c12:some c25:some c23:some c22:some c24:some"
+    }
+  ],
+  "fusion": {
+    "question": "Is there a route that reports whether the service is alive?",
+    "k": 10,
+    "weight": 2,
+    "hybrid": "c12:some c25:some c23:some c29:semantic c24:some"
+  },
+  "vector_hit5": {
+    "golden": {
+      "vector": 4,
+      "hybrid": 7
+    },
+    "issues": {
+      "vector": 1,
+      "hybrid": 2
+    }
+  },
+  "sweep": {
+    "shipped": {
+      "k": 60,
+      "weight": 2.0
+    },
+    "winner": {
+      "k": 10,
+      "weight": 2.0
+    },
+    "shipped_rank": 2,
+    "textbook_rank": 4
+  }
+}

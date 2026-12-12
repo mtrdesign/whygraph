@@ -20,6 +20,13 @@ notes back to your machine, or to seed a second portal. To move a **whole** port
 | Rationale cards | Other people's chats, and ratings |
 | Your chats, when you tick **Include my chats** | Scan settings (`[scan]`), hooks, the organization's `[areas]` and every [organization-only limit](projects.md#settings) |
 | A few settings: the models (`llm.model`, `llm.<provider>.model`) and the `[analyze]`, `[rationale]`, `[chat]` and project-level `areas` sections - only when you opt in | Usage and cost records |
+| | The search indexes: the keyword index, the commit vectors of [semantic search](../guide/chat.md#search-modes) and the `[search]` setting |
+
+**The search indexes are rebuilt, not moved.** The keyword index follows the target's own commits
+and the imported descriptions at once. Vectors are derived data: a bundle never holds them, and the
+target does not get the source's search mode. If the target is in semantic mode, its next index
+update embeds again the commits whose description the import changed, on the target's key and budget
+(the update starts at the next scan, or with **Update index**).
 
 A confirmed suggested note travels without its quote and without the list of sources that were already
 read, so **Suggest notes** on the target can propose a rule again. A bundle that holds one needs a target

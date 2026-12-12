@@ -374,7 +374,8 @@ function TeamInstructionsCard({ slug }: { slug: string }) {
 /** This month's spend on the project against its budget, by task. */
 function UsageCard({ usage, slug }: { usage: NonNullable<ProjectOverview["usage"]>; slug: string }) {
   const pct = usage.pct;
-  const taskLabel = (task: string) => TASKS.find((t) => t.id === task)?.label ?? task;
+  const taskLabel = (task: string) =>
+    task === "embed" ? "Search embeddings" : (TASKS.find((t) => t.id === task)?.label ?? task);
   return (
     <section className={CARD} data-testid="usage-card" aria-labelledby="usage-title">
       <div className="flex flex-wrap items-baseline justify-between gap-2">

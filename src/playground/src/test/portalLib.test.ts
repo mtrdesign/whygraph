@@ -136,6 +136,23 @@ describe("config form mapping", () => {
     });
   });
 
+  it("round-trips [search] under its own flag and prunes an empty table", () => {
+    const stored = { search: { mode: "semantic", provider: "openrouter", model: "openai/text-embedding-3-small" } };
+    const v = layerToValues(stored);
+    expect([v.searchMode, v.searchProvider, v.searchModel]).toEqual(["semantic", "openrouter", "openai/text-embedding-3-small"]);
+    expect(valuesToLayer(stored, v, { scan: false, search: true })).toEqual(stored);
+    const none = layerToValues({});
+    expect([none.searchMode, none.searchProvider, none.searchModel]).toEqual(["", "", ""]);
+    // Each key is dropped on its own; the last one takes the table with it.
+    expect(valuesToLayer(stored, { ...v, searchProvider: "", searchModel: "  " }, { scan: false, search: true })).toEqual({
+      search: { mode: "semantic" },
+    });
+    expect(valuesToLayer(stored, { ...v, searchMode: "", searchProvider: "", searchModel: "" }, { scan: false, search: true })).toEqual({});
+    // Another section's save never writes the table.
+    expect(valuesToLayer(stored, { ...v, searchMode: "keyword" }, { scan: false })).toEqual(stored);
+    expect(valuesToLayer({}, { ...none, searchMode: "semantic" }, { scan: false })).toEqual({});
+  });
+
   it("reads and writes [chat].effort, dropping the key when it is cleared", () => {
     const stored = { chat: { provider: "openai", effort: "high", max_tool_rounds: 4 } };
     const v = layerToValues(stored);

@@ -159,6 +159,7 @@ from .notes_routes import notes_read_router, notes_write_router
 from .plans_routes import plans_read_router
 from .instructions_routes import instructions_router
 from .purpose_routes import purpose_read_router, purpose_write_router
+from .search_routes import search_read_router, search_write_router
 from .transfer_routes import transfer_router
 from .platform_routes import platform_router
 from .port_change import reconcile_port
@@ -466,6 +467,21 @@ def create_portal_app(
                         usage_source=suggest_usage,
                     )
                 )
+            ],
+        )
+    # The search index (plan 75 section 5.8), both modes: the read needs
+    # project.read, "Update index" project.configure. The sync binds its own
+    # usage sink on its own thread, so the mount binds none. A linked
+    # project's history, and so its index, lives on its platform.
+    for search_router, search_action in (
+        (search_read_router, Action.PROJECT_READ),
+        (search_write_router, Action.PROJECT_CONFIGURE),
+    ):
+        app.include_router(
+            search_router,
+            prefix="/api/projects/{slug}/search-index",
+            dependencies=[
+                Depends(project_db_access(search_action, guard=linked_guard("Search")))
             ],
         )
     # Project transfer (plan 42): export, import and removing imported

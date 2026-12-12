@@ -107,6 +107,12 @@ class ProjectContext:
         *now*, or ``None``. A callable rather than a value because the
         context is cached across scans. ``None`` (the default) where
         there is no portal row (tests).
+    request_embed_sync : callable or None
+        Asks the portal to start an embedding sync of this project in the
+        background and returns at once. The semantic search calls it when
+        it finds a default-branch commit without a vector
+        (:mod:`whygraph.mcp.search`). ``None`` (the default) for a linked
+        project and where there is no portal (tests).
     """
 
     slug: str
@@ -118,6 +124,9 @@ class ProjectContext:
     llm_block_scope: str | None = None
     key_scopes: Mapping[str, str] = field(default_factory=dict, hash=False)
     scanned_head: Callable[[], str | None] | None = field(
+        default=None, hash=False, compare=False
+    )
+    request_embed_sync: Callable[[], None] | None = field(
         default=None, hash=False, compare=False
     )
 

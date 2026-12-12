@@ -24,9 +24,11 @@ One row per **successful provider round trip**:
   hard stop refuses it with `budget_exceeded` before anything is sent;
 - each [Suggest notes](../guide/notes.md#suggested-notes) run: one or two rows, task `analyze`, subject
   `note-suggestions`, source `explorer`, under the same rules. The budget is checked again before the
-  second call.
+  second call;
+- each [search embedding](#search-embeddings) call of a project in semantic search mode: one row for
+  each batch of commits that is indexed, and one for each search. Task `embed`.
 
-A row holds the organization, project, task (`analyze`, `rationale` or `chat`), who triggered it, the
+A row holds the organization, project, task (`analyze`, `rationale`, `chat` or `embed`), who triggered it, the
 provider, the model asked for and the model that answered, which key paid (the project's or the
 organization's; older rows may say the portal's environment), the tokens (input, output, cache reads
 and writes, reasoning), the cost and where it came from, and a short **subject**: a commit hash, a file path or a
@@ -82,7 +84,7 @@ each view:
 | **Prices** | The price table and your overrides. See [Prices](#prices-and-overrides) |
 
 Click a row in a breakdown to open the Calls tab filtered to it. A call row shows its time, project,
-who (production only), what it was (**Chat**, **Describe** or **Rationale card**), model, tokens and
+who (production only), what it was (**Chat**, **Describe**, **Rationale card** or **Search embeddings**), model, tokens and
 cost, and links to the **Scan** or **Chat** it belongs to. Another member's chat reads "Chat (another
 member)" and does not link. Every Calls filter applies as soon as you change it (the Model box waits
 until you stop typing), and a filter that came from a link shows as a chip: "This scan: Full rescan -
@@ -115,10 +117,15 @@ prefixed with `'` so a spreadsheet does not run it.
 | A full rescan, **Describe core** or **Describe all** | The person who started it. When requests merge, the first person who asked for analysis; when a queued core run is widened (to all by a Describe all or a Full rescan, or to include large commits' file changes by a Describe core with them), the person who widened it |
 | A connected machine's agent | The connection's owner, with the connection and machine name |
 | A webhook, reconcile, hook or catch-up scan | **System** |
+| A [search index](#search-embeddings) update after a save of the project's Search section, or **Update index** | The person who saved or pressed it |
+| A search index update that a scan end or a search started | **System** |
+| The embedding of a search's words | The person whose chat searched |
 
 **System is nearly empty by design.** Webhook, reconcile, hook and catch-up scans are structure-only
 (git history and the CodeGraph index, no LLM), so they cost nothing. System appears as a member row
-(filter `member=system`) only if something unattended ever calls a model.
+(filter `member=system`) only if something unattended ever calls a model. The one such caller is the
+search index of a project in semantic mode: it embeds the new commits after a scan, with nobody at
+the keyboard.
 
 In local mode there is one user, and the calls are simply "you": the Calls tab has no Who column,
 and the top budget is called the **Portal budget** (the **Organization budget** in production).
@@ -141,6 +148,33 @@ and the top budget is called the **Portal budget** (the **Organization budget** 
     **Machines** has one row per connected machine. Calls that did not come through one (chat, the
     Explorer, scans) are grouped as **Portal**. A connection that has since been deleted shows its
     machine name, or **Unknown machine** when even that is gone.
+
+## Search embeddings { #search-embeddings }
+
+A project in [semantic search mode](../guide/chat.md#search-modes) calls an embedding provider. Every
+such call is a row with the task `embed`, shown as **Search embeddings** in the task filter, on the
+Calls tab and on the project's Overview.
+
+| Call | When | Source | Attributed to | Subject |
+|---|---|---|---|---|
+| Index update | One row for each batch of at most 64 commits | `scan` (counted under **scans started**) | The member who saved the Search section or pressed **Update index**; **System** when a scan end or a search started it | `search-index` |
+| Search | One row for each semantic search of the chat assistant | `chat` (counted under **interactive**) | The person whose chat searched | `search-query`, never the words of the search |
+
+An embedding row has input tokens only: there is no output, cache or reasoning figure. The bundled
+table prices OpenAI's `text-embedding-3-small` and `text-embedding-3-large`, and
+`openai/text-embedding-3-small` on OpenRouter; when OpenRouter's answer carries its own cost, that
+cost is used. Ollama and every
+other model are **unpriced** unless you add a [price override](#prices-and-overrides), and a changed
+`base_url` or `host` is never priced from the bundled table, as for every other call.
+
+**Budgets apply.** An embedding call counts against the organization's and the project's budget, and
+against the member's when a member is charged. A System row counts against the organization's and
+the project's only. When a [hard stop](#the-hard-stop) is reached, an index update ends before its
+next batch, and a search answers by keyword and says so; neither fails a chat turn that is already
+running. The vectors already written stay.
+
+A save of the organization's defaults starts no call. Each project that inherits semantic mode
+builds its index at its own next scan or search, under its own budget.
 
 ## Budgets and the hard stop
 
@@ -242,7 +276,7 @@ Nothing is sent outside the portal: no email, no Slack, no webhook.
 
 WhyGraph ships a price table with each release (the Prices tab shows its date) for the Anthropic,
 OpenAI and DeepSeek models it knows (DeepSeek at its peak rates), per million tokens: input, output,
-cache reads and cache writes. An owner or admin can **override** the price of any provider and model
+cache reads and cache writes. An embedding model has an input price only. An owner or admin can **override** the price of any provider and model
 for their organization (to match a negotiated rate, to price DeepSeek at its off-peak rate or a
 custom-endpoint model, or to correct a model the table lacks), and **revert** it to the bundled
 value. Overrides apply to calls made **from then on**: past rows keep the price they were written
@@ -301,7 +335,7 @@ need a signed-in session (in local mode, the portal's own page).
 | `GET`, `PUT`, `DELETE /api/prices` | The price table and overrides |
 
 Filters are `from`, `to` (`YYYY-MM-DD`, `to` exclusive), `project`, `member` (a member id, or `system`),
-`task`, `source`, `model`, `scan_run`, `chat_session`, `sort` (`time` or `cost`) and `before` (the
+`task` (`analyze`, `rationale`, `chat` or `embed`), `source`, `model`, `scan_run`, `chat_session`, `sort` (`time` or `cost`) and `before` (the
 cursor `next` returned). A bad value is a `422` (`bad_date`, `bad_range`, `range_too_long`,
 `bad_filter`, `bad_group`, `bad_sort`, `bad_cursor`). A report that takes too long answers **`503
 usage_timeout`**: narrow the range and retry. Money is a JSON number in US dollars; token counts are

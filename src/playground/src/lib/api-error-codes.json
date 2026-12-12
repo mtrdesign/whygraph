@@ -146,6 +146,7 @@
   "range_too_long",
   "root_missing",
   "runner_unavailable",
+  "search_not_semantic",
   "self_delete",
   "self_disable",
   "self_session",

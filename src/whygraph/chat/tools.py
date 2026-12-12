@@ -131,9 +131,9 @@ _SPECS: tuple[ToolSpec, ...] = (
         name="search_symbols",
         description=(
             "Find code symbols (functions, classes, files, modules) by name "
-            "in the CodeGraph index. Matching is a CASE-SENSITIVE substring "
+            "in the CodeGraph index. Matching is a case-insensitive substring "
             "match on the symbol name — try 'runTurn' and 'run_turn' "
-            "separately if unsure. Start here when you know roughly what a "
+            "separately if unsure (the underscore differs). Start here when you know roughly what a "
             "thing is called but not where it lives."
         ),
         parameters={
@@ -289,10 +289,16 @@ _SPECS: tuple[ToolSpec, ...] = (
             "resets'), and the diff descriptions are the only text written in "
             "that vocabulary. search_symbols cannot find these — it matches "
             "symbol NAMES only, so a behaviour spread across three files, or a "
-            "property inside an object literal, is invisible to it. Keywords "
-            "are AND-ed, case-insensitive substrings, matched against each "
-            "commit's description / subject / body and against the TITLES of "
-            "its pull requests. `path` accepts a DIRECTORY as well as a file "
+            "property inside an object literal, is invisible to it. Results "
+            "are ranked: commits that hold every word come first, then "
+            "partial matches (match: some). In semantic mode also commits "
+            "worded differently (match: semantic). Rows with match some or "
+            "semantic are candidates: read them with get_commit before you "
+            "cite them. If no row clearly answers, say so. When "
+            "search.coverage.embedded < total, some commits have no vector "
+            "yet and are found only by their words. Words are matched, "
+            "case-insensitively, against each commit's description / subject "
+            "/ body and against the TITLES of its pull requests. `path` accepts a DIRECTORY as well as a file "
             "(unlike get_area_history) and follows rename chains. `area` "
             "restricts to a configured area (see the overview); area paths "
             "are matched by prefix and do not follow renames. Pass at least "
@@ -304,9 +310,11 @@ _SPECS: tuple[ToolSpec, ...] = (
                 "query": {
                     "type": "string",
                     "description": (
-                        "Space-separated keywords, all of which must appear. "
-                        "Prefer behavioural words over symbol names — this "
-                        "searches prose, not code."
+                        "A few words or one sentence that says what the "
+                        "change did, as a commit note would (e.g. 'clear the "
+                        "session token on page reload'). Every word helps the "
+                        "ranking; add synonyms. Prefer behavioural words over "
+                        "symbol names — this searches prose, not code."
                     ),
                 },
                 "path": {
@@ -332,7 +340,7 @@ _SPECS: tuple[ToolSpec, ...] = (
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Max commits, newest first. Default 15, max 50.",
+                    "description": "Max commits, best first. Default 15, max 50.",
                 },
             },
         },
@@ -546,7 +554,10 @@ _SPECS: tuple[ToolSpec, ...] = (
                 },
                 "query": {
                     "type": "string",
-                    "description": "Words to look for in the note text.",
+                    "description": (
+                        "Words that must all be in the note text, in any "
+                        'order. A "quoted span" is one phrase.'
+                    ),
                 },
                 "project_wide": {
                     "type": "boolean",

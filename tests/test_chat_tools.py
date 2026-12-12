@@ -1504,9 +1504,14 @@ def test_find_changes_matches_description_content_case_insensitively(
 
 def test_find_changes_ands_every_term(searchable_history: Path) -> None:
     registry = ToolRegistry(max_rationale_generations=0)
-    assert _shas(registry, query="dropdown refresh") == ["hit"]
-    # Both terms must appear in the same commit.
-    assert _shas(registry, query="dropdown quicksort") == []
+    full = _result(registry, "find_changes", query="dropdown refresh")
+    assert [(c["sha"], c["match"]) for c in full["commits"]] == [("hit", "all")]
+    assert full["ranking"] == "relevance"
+    assert full["search"] == {"mode": "keyword"}
+    # No commit holds both terms: the partial matches come back, marked.
+    partial = _result(registry, "find_changes", query="dropdown quicksort")
+    assert ("hit", "some") in [(c["sha"], c["match"]) for c in partial["commits"]]
+    assert all(c["match"] == "some" for c in partial["commits"])
 
 
 def test_find_changes_requires_a_filter(searchable_history: Path) -> None:

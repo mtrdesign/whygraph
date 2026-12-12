@@ -4,8 +4,17 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import type { ConfigDict, KeyScope, KeyTestResult, SecretStatus } from "../api";
-import { CHAT_PROVIDER_TAGS, KEYED_PROVIDERS, TASKS, splitModel, type ModelPick, type TaskName } from "./configForm";
-import { effortLabel, modeLabel, providerLabel } from "./labels";
+import {
+  CHAT_PROVIDER_TAGS,
+  DEFAULT_EMBED_MODELS,
+  EMBED_PROVIDERS,
+  KEYED_PROVIDERS,
+  TASKS,
+  splitModel,
+  type ModelPick,
+  type TaskName,
+} from "./configForm";
+import { effortLabel, modeLabel, providerLabel, searchModeLabel } from "./labels";
 
 const obj = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -211,10 +220,89 @@ export function inheritedEndpointText(
   return inherited ? `Inherited: ${inherited} ${inheritedFrom(mode)}` : fallback;
 }
 
-/** After a key or endpoint change: refetch model suggestions and Chat's provider/model lists, every scope. */
+/**
+ * The provider a task resolves to across a project's layer and the org layer: each key
+ * inherits on its own (`merge_v2`), then the default model's provider, then Anthropic.
+ */
+export function resolvedTaskProvider(projectLayer: ConfigDict | null, orgLayer: ConfigDict | null, task: TaskName): string {
+  return taskProvider(
+    {
+      [task]: { ...obj(orgLayer?.[task]), ...obj(projectLayer?.[task]) },
+      llm: { model: str(obj(projectLayer?.llm).model) || str(obj(orgLayer?.llm).model) },
+    },
+    task,
+  );
+}
+
+/** The `[search]` values a project inherits: the org layer's, else the built-in default (keyword, nothing else). */
+export function inheritedSearch(orgLayer: ConfigDict | null): { mode: string; provider: string; model: string } {
+  const search = obj(orgLayer?.search);
+  const provider = str(search.provider);
+  return {
+    mode: str(search.mode) === "semantic" ? "semantic" : "keyword",
+    provider: EMBED_PROVIDERS.includes(provider) ? provider : "",
+    model: str(search.model),
+  };
+}
+
+/**
+ * Whether a project names an embedding provider other than the one it inherits. Config
+ * layers merge key by key, so the inherited model would then be another provider's: it
+ * must not apply. Never true on the org defaults, which inherit nothing (pass `""`).
+ */
+export function searchProviderChanged(ownProvider: string, orgLayer: ConfigDict | null): boolean {
+  return !!ownProvider && ownProvider !== inheritedSearch(orgLayer).provider;
+}
+
+/** The empty option of a project's search Mode select: the mode it inherits and where from. */
+export function inheritedSearchModeText(orgLayer: ConfigDict | null, mode: string | null | undefined): string {
+  return `Inherited: ${searchModeLabel(inheritedSearch(orgLayer).mode)} ${inheritedFrom(mode)}`;
+}
+
+/**
+ * The empty option of the embedding Provider select: on a project, the provider it
+ * inherits and where from; with none to inherit, a prompt to choose one.
+ */
+export function inheritedSearchProviderText(
+  projectScope: boolean,
+  orgLayer: ConfigDict | null,
+  mode: string | null | undefined,
+): string {
+  const provider = projectScope ? inheritedSearch(orgLayer).provider : "";
+  return provider ? `Inherited: ${providerLabel(provider)} ${inheritedFrom(mode)}` : "Choose a provider";
+}
+
+/**
+ * The placeholder of an empty embedding Model field: the inherited model and where
+ * from (a project that keeps the inherited provider), else the default model of
+ * `provider`, which Ollama does not have.
+ */
+export function embedModelPlaceholder({
+  provider,
+  projectScope,
+  orgLayer,
+  mode,
+}: {
+  /** The provider in effect (this layer's, else the inherited one); "" when none. */
+  provider: string;
+  /** A project whose provider is the inherited one: a blank model inherits. */
+  projectScope: boolean;
+  orgLayer: ConfigDict | null;
+  mode: string | null | undefined;
+}): string {
+  const inherited = projectScope ? inheritedSearch(orgLayer).model : "";
+  if (inherited) return `Inherited: ${inherited} ${inheritedFrom(mode)}`;
+  if (provider === "ollama") return "No default: enter a model";
+  return DEFAULT_EMBED_MODELS[provider] ?? "Provider default";
+}
+
+/**
+ * After a config, key or endpoint change: refetch model suggestions, Chat's provider/model
+ * lists and each project's search index state (its mode and key state), every scope.
+ */
 export function invalidateKeyDependents(qc: QueryClient) {
   return qc.invalidateQueries({
     predicate: ({ queryKey: k }) =>
-      k[1] === "models" || (k[1] === "chat" && (k[2] === "providers" || k[2] === "models")),
+      k[1] === "models" || k[1] === "search-index" || (k[1] === "chat" && (k[2] === "providers" || k[2] === "models")),
   });
 }

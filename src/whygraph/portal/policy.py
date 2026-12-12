@@ -47,7 +47,9 @@ from typing import Any, Mapping
 from whygraph.core.config import (
     CONFIG_FILENAME,
     EFFORT_LEVELS,
+    EMBED_PROVIDERS,
     MODE_IDS,
+    SEARCH_MODES,
     AnalyzeConfig,
     ChatConfig,
     ConfigError,
@@ -134,6 +136,7 @@ PUT_ALLOWLIST: Spec = {
         **IMPORT_ALLOWLIST["rationale"],
         **{key: True for key in _PUT_ONLY},
     },
+    "search": {"mode": True, "provider": True, "model": True},
     "llm": {
         "model": True,
         **{
@@ -522,6 +525,18 @@ def invalid_values(
         same = isinstance(old_chat, Mapping) and old_chat.get("mode") == mode
         if mode is not None and not same and mode not in MODE_IDS:
             found["chat.mode"] = f"must be one of {', '.join(MODE_IDS)}"
+
+    search = layer.get("search")
+    old_search = old.get("search")
+    old_search = old_search if isinstance(old_search, Mapping) else {}
+    if isinstance(search, Mapping):
+        for key, allowed in (("mode", SEARCH_MODES), ("provider", EMBED_PROVIDERS)):
+            if key not in search:
+                continue
+            value = search[key]
+            same = old_search.get(key) == value
+            if value is not None and not same and value not in allowed:
+                found[f"search.{key}"] = f"must be one of {', '.join(allowed)}"
 
     plans = layer.get("plans")
     if isinstance(plans, Mapping) and "dir" in plans:

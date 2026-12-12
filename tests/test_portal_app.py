@@ -1660,6 +1660,9 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     # Suggested notes (plan 72): a run is project.scan_full
     (f"{_P}/note-suggestions", "GET"): _READ,
     (f"{_P}/note-suggestions", "POST"): "project.scan_full",
+    # The search index (plan 75 section 5.8): "Update index" is a project admin's
+    (f"{_P}/search-index", "GET"): _READ,
+    (f"{_P}/search-index/rebuild", "POST"): _CONFIGURE,
     # Project transfer (plan 42 D2, Q8): export, import and removing imported
     # rationale cards are a project admin's
     (f"{_P}/transfer", "GET"): _CONFIGURE,
@@ -2336,6 +2339,59 @@ def test_defaults_refuse_chat_mode_but_keep_effort(ready: TestClient) -> None:
     assert bad.json()["keys"] == ["chat.mode"]
     ok = ready.put("/api/portal/defaults", json={"config": {"chat": {"effort": "low"}}})
     assert ok.status_code == 200
+
+
+def test_search_config_put_refuses_unknown_values_and_resolves(
+    ready: TestClient, env: SimpleNamespace
+) -> None:
+    add_local(ready, make_repo(env.shared, "demo"))
+    for bad in ({"mode": "fuzzy"}, {"provider": "voyage"}):
+        response = ready.put(
+            "/api/projects/demo/config", json={"config": {"search": bad}}
+        )
+        assert response.status_code == 422, bad
+        assert response.json()["keys"] == [f"search.{next(iter(bad))}"]
+    # The org defaults hold the provider; the project sets only the mode.
+    org = ready.put(
+        "/api/portal/defaults",
+        json={"config": {"search": {"provider": "openai", "model": "m"}}},
+    )
+    assert org.status_code == 200, org.text
+    contexts = ready.app.state.portal.contexts
+    pid = _project_id("demo")
+    assert contexts.get(pid).config.search.mode == "keyword"
+    assert contexts.get(pid).config.search.provider == "openai"
+    ok = ready.put(
+        "/api/projects/demo/config", json={"config": {"search": {"mode": "semantic"}}}
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["config"]["search"] == {"mode": "semantic"}
+    search = contexts.get(pid).config.search
+    assert (search.mode, search.provider, search.model) == ("semantic", "openai", "m")
+    # A project value wins over the org value.
+    ready.put(
+        "/api/projects/demo/config",
+        json={
+            "config": {
+                "search": {
+                    "mode": "semantic",
+                    "provider": "ollama",
+                    "model": "nomic",
+                }
+            }
+        },
+    )
+    search = contexts.get(pid).config.search
+    assert (search.mode, search.provider, search.model) == (
+        "semantic",
+        "ollama",
+        "nomic",
+    )
+    bad_org = ready.put(
+        "/api/portal/defaults", json={"config": {"search": {"mode": "fuzzy"}}}
+    )
+    assert bad_org.status_code == 422
+    assert bad_org.json()["keys"] == ["search.mode"]
 
 
 def test_invalid_chat_mode_is_dropped_on_import() -> None:

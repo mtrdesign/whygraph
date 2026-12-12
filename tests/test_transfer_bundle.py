@@ -1183,6 +1183,7 @@ NOT_TRANSFERRED: dict[str, str] = {
     "plan_link": "rebuilt by the next scan",
     "note_suggest_run": "run bookkeeping; its ids mean nothing on the target (plan 72)",
     "note_suggestion": "quotes of the source repository stay there (plan 72)",
+    "commit_embedding": "derived vectors; the target's own sync rebuilds them (plan 75)",
 }
 """Tables that never travel, with why."""
 

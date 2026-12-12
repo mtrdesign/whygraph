@@ -82,6 +82,12 @@ MODE_IDS: tuple[str, ...] = ("engineer", "lead")
 
 Pinned against the mode registry in ``whygraph.chat.modes`` by a test."""
 
+EMBED_PROVIDERS: tuple[str, ...] = ("openai", "openrouter", "ollama")
+"""Provider tags that can serve embeddings (``[search].provider``)."""
+
+SEARCH_MODES: tuple[str, ...] = ("keyword", "semantic")
+"""The search modes a project can run (``[search].mode``)."""
+
 TASKS: tuple[str, ...] = ("analyze", "rationale", "chat")
 """The tasks :meth:`Config.model_for` resolves a ``(provider, model)`` for."""
 
@@ -1129,6 +1135,54 @@ def _build_rationale_config(raw: dict) -> RationaleConfig:
     return RationaleConfig(**{k: v for k, v in raw.items() if k in known})
 
 
+@dataclass(frozen=True, slots=True)
+class SearchConfig:
+    """Configuration for the search mode of the history search tools.
+
+    Loaded from the ``[search]`` table. Not a member of :data:`TASKS`: a
+    task falls back to a chat model, which is wrong for embeddings.
+
+    Attributes
+    ----------
+    mode : str
+        One of :data:`SEARCH_MODES`; ``"keyword"`` (default). An unknown
+        stored value loads as ``"keyword"`` with a warning.
+    provider : str or None
+        Embedding provider, one of :data:`EMBED_PROVIDERS`, read only when
+        ``mode`` is ``"semantic"``. An unknown stored value loads as
+        ``None`` with a warning.
+    model : str or None
+        Embedding model. ``None`` (default; an empty string normalizes to
+        it) lets the provider's default apply.
+    """
+
+    mode: str = "keyword"
+    provider: str | None = None
+    model: str | None = None
+
+    def __post_init__(self) -> None:
+        """Normalize an empty model to ``None``."""
+        if self.model == "":
+            object.__setattr__(self, "model", None)
+
+
+def _build_search_config(raw: dict) -> SearchConfig:
+    """Parse a raw ``[search]`` dict into a typed :class:`SearchConfig`."""
+    known = {f.name for f in fields(SearchConfig)}
+    for unknown in set(raw) - known:
+        _log.warning("ignoring unknown key in [search]: %r", unknown)
+    kept = {k: v for k, v in raw.items() if k in known}
+    mode = kept.get("mode")
+    if mode is not None and mode not in SEARCH_MODES:
+        _log.warning("ignoring unknown [search].mode %r; using keyword", mode)
+        del kept["mode"]
+    provider = kept.get("provider")
+    if provider is not None and provider not in EMBED_PROVIDERS:
+        _log.warning("ignoring unknown [search].provider %r", provider)
+        del kept["provider"]
+    return SearchConfig(**kept)
+
+
 def _build_chat_config(raw: dict) -> ChatConfig:
     """Parse a raw ``[chat]`` dict into a typed :class:`ChatConfig`."""
     known = {f.name for f in fields(ChatConfig)}
@@ -1461,6 +1515,9 @@ class Config:
         Settings for the portal's Chat assistant. Loaded from the
         ``[chat]`` table; consumed by :mod:`whygraph.chat` and
         :mod:`whygraph.serve.chat`.
+    search : SearchConfig
+        Search mode and embedding provider. Loaded from the ``[search]``
+        table.
     plans : PlansConfig
         Settings for the committed-plans index. Loaded from the
         ``[plans]`` table.
@@ -1483,6 +1540,7 @@ class Config:
     analyze: AnalyzeConfig = field(default_factory=AnalyzeConfig)
     rationale: RationaleConfig = field(default_factory=RationaleConfig)
     chat: ChatConfig = field(default_factory=ChatConfig)
+    search: SearchConfig = field(default_factory=SearchConfig)
     plans: PlansConfig = field(default_factory=PlansConfig)
     areas: tuple[AreaConfig, ...] = ()
 
@@ -1726,6 +1784,10 @@ class Config:
         chat_raw = data.pop("chat", {}) or {}
         if chat_raw:
             data["chat"] = _build_chat_config(chat_raw)
+
+        search_raw = data.pop("search", {}) or {}
+        if search_raw:
+            data["search"] = _build_search_config(search_raw)
 
         plans_raw = data.pop("plans", {}) or {}
         if plans_raw:

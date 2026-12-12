@@ -37,6 +37,7 @@ from whygraph.db.models.author import Author
 from whygraph.db.models.chat_message import ChatMessage
 from whygraph.db.models.chat_session import ChatSession
 from whygraph.db.models.commit import Commit
+from whygraph.db.models.commit_embedding import CommitEmbedding
 from whygraph.db.models.commit_file_change import CommitFileChange
 from whygraph.db.models.core import (
     CoreBulkPair,
@@ -68,6 +69,7 @@ __all__ = [
     "ChatMessage",
     "ChatSession",
     "Commit",
+    "CommitEmbedding",
     "CommitFileChange",
     "CoreBulkPair",
     "CoreCommit",

@@ -5,6 +5,7 @@ import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROJECT_ACTIONS } from "../lib/permissions";
 import { formatPct, formatTokens, formatUsd } from "../lib/format";
+import { whatLabel } from "../lib/usageLabels";
 import { addDays, formatRange, formatResetsAt, formatResetsOn, matchPreset, monthRange, presetRange } from "../lib/usageRange";
 import { AMOUNT_HINT, parseAmount } from "../components/usage/BudgetsTab";
 import { parseRates } from "../components/usage/PricesTab";
@@ -522,6 +523,7 @@ describe("breakdowns, drill-down and calls", () => {
           call(1, { chat_session_id: 4 }),
           call(2, { user_uid: "u2", actor_label: "Ben (@ben)", chat_session_id: 9 }),
           call(3, { source: "scan", task: "analyze", scan_run_id: 12, subject: "abc123", cost_source: "unpriced", cost_usd: null }),
+          call(4, { source: "scan", task: "embed", subject: "search-index", user_uid: null, actor_label: "System" }),
         ],
         next: "cursor-2",
       });
@@ -536,6 +538,9 @@ describe("breakdowns, drill-down and calls", () => {
     expect(scanRow).toHaveTextContent("unpriced");
     // "What" reads as a label, not the ledger key.
     expect(scanRow).toHaveTextContent("Describe");
+    // An index update's row names the task in words too ("embed" is the ledger key).
+    expect(screen.getByTestId("call-4")).toHaveTextContent("Search embeddings");
+    expect(whatLabel("embed")).toBe("Search embeddings");
     expect(fake.calls.some((c) => c.path === "/api/usage/calls" && c.search.includes("project=alpha"))).toBe(true);
 
     // Every filter applies as it changes: there is no Filter button (CN-2).

@@ -255,7 +255,8 @@ ADMIN_SESSION = "df854cdd4f03"
 ADMIN_ORGS = "7a2e5c9d1b48"
 ADMIN_METRICS = "3c8f1b6d4e92"
 ADMIN_CONFIG = "5d9e2a7c3f18"
-HEAD = ADMIN_CONFIG
+USAGE_EMBED = "6e1c4b9a2d57"
+HEAD = USAGE_EMBED
 
 
 def _seed_m2a(conn) -> dict[str, int]:  # noqa: ANN001
@@ -1283,6 +1284,33 @@ def test_chat_tools_downgrade_narrows_the_source_check(
         ids = _seed_usage_org(conn)
     with pytest.raises(IntegrityError), portal_db.get_engine().begin() as conn:
         _agent_call(conn, ids, source="chat", legacy=True)
+    portal_db._reset_engine()
+    command.upgrade(portal_db.alembic_config(), "head")
+
+
+def test_usage_embed_task_check_and_downgrade(empty_portal_database: str) -> None:
+    portal_db.ensure_initialized()
+    with portal_db.get_engine().begin() as conn:
+        ids = _seed_usage_org(conn)
+        _usage_event(conn, ids, task="embed")
+    with pytest.raises(IntegrityError, match="ck_usage_events_task"):
+        with portal_db.get_engine().begin() as conn:
+            _usage_event(conn, ids, task="paint")
+    portal_db._reset_engine()
+    with pytest.raises(RuntimeError, match="embed usage rows"):
+        command.downgrade(portal_db.alembic_config(), ADMIN_CONFIG)
+    portal_db._reset_engine()
+    with portal_db.get_engine().begin() as conn:
+        assert conn.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar() == (HEAD)
+        conn.execute(text("DELETE FROM usage_events WHERE task = 'embed'"))
+    portal_db._reset_engine()
+    command.downgrade(portal_db.alembic_config(), ADMIN_CONFIG)
+    portal_db._reset_engine()
+    with pytest.raises(IntegrityError, match="ck_usage_events_task"):
+        with portal_db.get_engine().begin() as conn:
+            _usage_event(conn, ids, task="embed")
     portal_db._reset_engine()
     command.upgrade(portal_db.alembic_config(), "head")
 

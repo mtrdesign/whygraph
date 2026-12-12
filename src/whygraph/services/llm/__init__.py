@@ -23,6 +23,10 @@ yielding :class:`TextDelta` / :class:`ToolCallMade` / :class:`TurnDone`.
 It exists beside :class:`LlmClient` rather than widening it — see that
 module's docstring for why.
 
+The **embedding port** is a third one, for the semantic search mode
+(:mod:`whygraph.services.llm.embedding`): :class:`EmbeddingClient` +
+:func:`make_embedding_client`, returning an :class:`EmbeddingResponse`.
+
 Examples
 --------
 Direct construction with explicit arguments::
@@ -64,6 +68,14 @@ from .chat import (
 )
 from .client import LlmClient
 from .deepseek import DeepSeekAdapter
+from .embedding import (
+    EmbeddingClient,
+    EmbeddingResponse,
+    OllamaEmbeddingAdapter,
+    OpenAIEmbeddingAdapter,
+    embedding_prefix,
+    make_embedding_client,
+)
 from .exceptions import LlmAuthError, LlmError, LlmKeyMissing
 from .factory import LlmClientFactory
 from .ollama import OllamaAdapter
@@ -86,6 +98,8 @@ __all__ = [
     "CompletionRequest",
     "CompletionResponse",
     "DeepSeekAdapter",
+    "EmbeddingClient",
+    "EmbeddingResponse",
     "LlmClient",
     "LlmClientFactory",
     "LlmAuthError",
@@ -94,8 +108,10 @@ __all__ = [
     "Message",
     "ModelInfo",
     "OllamaAdapter",
+    "OllamaEmbeddingAdapter",
     "OpenAIAdapter",
     "OpenAIChatAdapter",
+    "OpenAIEmbeddingAdapter",
     "OpenRouterAdapter",
     "ReasoningDelta",
     "TextDelta",
@@ -104,6 +120,8 @@ __all__ = [
     "ToolSpec",
     "TurnDone",
     "chat_provider_env_var",
+    "embedding_prefix",
     "fallback_models",
     "make_chat_client",
+    "make_embedding_client",
 ]

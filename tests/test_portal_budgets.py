@@ -17,6 +17,7 @@ directly where a test is about the budget, not the call that spent it.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -204,6 +205,13 @@ def test_unpriced_calls_never_count_toward_a_budget() -> None:
     spend.add(_row(cost="5", cost_source="unpriced"))
     assert book.blocked_scope(1, 10, 100) is None
     assert deferred == []
+
+
+def test_an_embedding_call_counts_toward_a_budget() -> None:
+    book, spend, _ = _book()
+    book.set_org(1, OrgBudgets(org_slug="acme", org=_limit(1, "org", "0.01")))
+    spend.add(dataclasses.replace(_row(cost="0.02"), task="embed"))
+    assert book.blocked_scope(1, 10, 100) == "org"
 
 
 def test_soft_budgets_only_alert() -> None:

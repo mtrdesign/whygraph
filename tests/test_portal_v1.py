@@ -1970,6 +1970,20 @@ def test_org_max_depth_set_on_defaults_not_per_project(v1: V1World) -> None:
     assert response.status_code == 422, response.text
 
 
+def test_org_search_defaults_owner_only_and_production_put(v1: V1World) -> None:
+    config = {"search": {"mode": "semantic", "provider": "openrouter"}}
+    assert set_defaults(v1, config).status_code == 200
+    assert set_defaults(v1, config, who="fay").status_code == 403
+    assert set_defaults(v1, {"search": {"mode": "fuzzy"}}).status_code == 422
+    signed_in(v1.client, v1.ids["ben"])
+    response = v1.client.put(
+        f"{at(ORG)}/api/projects/{SLUG}/config",
+        json={"config": {"search": {"mode": "keyword"}}},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["config"]["search"] == {"mode": "keyword"}
+
+
 def test_project_put_depth_and_ceiling(v1: V1World) -> None:
     """A depth / max_depth PUT works up to the org ceiling, then 422 ``depth_above_ceiling``."""
     url = f"{at(ORG)}/api/projects/{SLUG}/config"

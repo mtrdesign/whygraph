@@ -385,6 +385,13 @@ is this:
   organization's covers everyone, owners included. Reading and quick scans keep working.
 - A **Viewer** and a member whose hard stop engaged are different: the role is permanent, the stop
   lifts itself. When both apply, the role is what the notice says.
+- **Semantic search is off until someone chooses it.** An owner can make it the organization's
+  default and a project admin can choose it for a project
+  ([Search modes](../guide/chat.md#search-modes)). The portal process then calls the embedding
+  provider (OpenAI, OpenRouter or Ollama), which is one more outbound destination if your deployment
+  restricts them; an Ollama host must be reachable from the portal container. The calls are metered
+  as **Search embeddings**, as **System** when a push started the index update, and the budgets
+  above cap them.
 
 ### Restricted projects and the default
 

@@ -1260,6 +1260,14 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     ("POST", "/api/projects/{slug}/note-suggestions"): Call(
         422, shows=lambda o: ["suggest_no_input"]
     ),
+    # The search index (plan 75; test_portal_search.py drives it): every
+    # project here searches by keyword, so "Update index" is the route's 409.
+    ("GET", "/api/projects/{slug}/search-index"): Call(
+        200, shows=lambda o: ['"mode":"keyword"']
+    ),
+    ("POST", "/api/projects/{slug}/search-index/rebuild"): Call(
+        409, shows=lambda o: ["search_not_semantic"]
+    ),
     # Project transfer (plan 42; test_portal_transfer.py drives it). The
     # export is a zip (its rows are checked there); the sweep sends no body,
     # so the import stops at the content type before any upload.
@@ -1791,6 +1799,8 @@ def test_the_admin_routes_are_the_planned_ones() -> None:
         ("POST", "/api/projects/{slug}/purpose"),
         # Running Suggest notes (plan 72: project.scan_full)
         ("POST", "/api/projects/{slug}/note-suggestions"),
+        # "Update index" (plan 75 section 5.8)
+        ("POST", "/api/projects/{slug}/search-index/rebuild"),
         # Project transfer (plan 42 D2): export, import, removing imported cards
         ("GET", "/api/projects/{slug}/transfer"),
         ("GET", "/api/projects/{slug}/transfer/export"),

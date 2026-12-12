@@ -25,6 +25,7 @@ dependencies = [
     "sqlalchemy>=2.0.16",
     "argon2-cffi>=23.1",
     "httpx>=0.27",
+    "numpy>=1.26",
 ]
 
 [project.scripts]

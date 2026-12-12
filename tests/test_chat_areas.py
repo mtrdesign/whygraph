@@ -147,8 +147,9 @@ def test_find_changes_area_filters_with_escaping(monkeypatch) -> None:
     assert _result(reg, "find_changes", area="wild")["commits"] == []
     assert _result(reg, "find_changes", area="gone")["commits"] == []
     # combines with query
+    # Ranked: `hit` holds the word itself, `squash` only through its PR title.
     res = _result(reg, "find_changes", area="ui", query="dropdown")
-    assert [c["sha"] for c in res["commits"]] == ["squash", "hit"]
+    assert [c["sha"] for c in res["commits"]] == ["hit", "squash"]
 
 
 @pytest.mark.usefixtures("searchable_history")
@@ -169,7 +170,7 @@ def test_find_changes_since_days(monkeypatch) -> None:
     assert res["commits"] == [] and res["since_days"] == 1
     res = _result(reg, "find_changes", query="dropdown", since_days=99999)
     assert res["since_days"] == 3650
-    assert [c["sha"] for c in res["commits"]] == ["squash", "hit"]
+    assert [c["sha"] for c in res["commits"]] == ["hit", "squash"]
 
 
 @pytest.mark.usefixtures("searchable_history")

@@ -177,6 +177,9 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     # ... and so do suggested notes (plan 72).
     ("GET", f"/api/projects/{SLUG}/note-suggestions", None),
     ("POST", f"/api/projects/{SLUG}/note-suggestions", None),
+    # ... and the search index (plan 75 section 5.8).
+    ("GET", f"/api/projects/{SLUG}/search-index", None),
+    ("POST", f"/api/projects/{SLUG}/search-index/rebuild", None),
     # ... and project transfer (plan 42 section 8.2).
     ("GET", f"/api/projects/{SLUG}/transfer", None),
     ("GET", f"/api/projects/{SLUG}/transfer/export", None),
@@ -328,6 +331,12 @@ def test_linked_put_config_names_the_refused_keys(
     )
     assert areas.status_code == 403, areas.text
     assert areas.json()["keys"] == ["areas"]
+    search = portal.put(
+        f"/api/projects/{SLUG}/config",
+        json={"config": {"search": {"mode": "semantic"}}},
+    )
+    assert search.status_code == 403, search.text
+    assert search.json()["keys"] == ["search"]
     # A secret inside `config` is still the ordinary 422, value never echoed.
     secret = portal.put(
         f"/api/projects/{SLUG}/config",

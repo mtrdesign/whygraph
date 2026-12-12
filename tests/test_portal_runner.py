@@ -107,6 +107,7 @@ from whygraph.portal.runner import (
     _recover_queued,
     _update_queued,
     child_env,
+    embed_after_scan,
     merge_trigger,
     parse_usage_event,
     redactor,
@@ -4082,3 +4083,153 @@ def test_stream_reads_frames_off_the_event_loop(
         for _ in r.iter_text():
             pass
     assert on_loop and not any(on_loop)
+
+
+# ---------------------------------------------------------------------------
+# The embedding sync: which scan ends ask for one (plan 75 section 5.6)
+# ---------------------------------------------------------------------------
+
+
+def _ended(trigger: str = "hook", **fields: Any) -> _Job:
+    """A job that ran the scanner on a local project, as it is when it ends."""
+    spec = _Pending(
+        run_id=1,
+        project_id=7,
+        kind="scan",
+        trigger=trigger,
+        analyze=False,
+        requested_by=None,
+        scan_requested=True,
+    )
+    return _Job(spec=spec, **{"scanned": True, "source": "local", **fields})
+
+
+@pytest.mark.parametrize(
+    "trigger", ["hook", "poll", "push", "sync", "reconcile", "manual", "describe"]
+)
+def test_an_ok_scan_asks_for_an_embedding_sync(trigger: str) -> None:
+    assert embed_after_scan(_ended(trigger), "ok") is True
+
+
+@pytest.mark.parametrize(
+    ("job", "status"),
+    [
+        (_ended("initial"), "ok"),  # the first scan never calls an LLM
+        (_ended("forge"), "ok"),  # --github-only
+        (_ended(source="platform"), "ok"),  # --codegraph-only
+        (_ended("manual", downgraded=True), "ok"),  # the budget is spent
+        (_ended(scanned=False), "ok"),  # a sync that found nothing new
+        (_ended(), "failed"),
+        (_ended(), "cancelled"),
+        (_ended(), "interrupted"),
+    ],
+)
+def test_these_scan_ends_never_ask_for_an_embedding_sync(
+    job: _Job, status: str
+) -> None:
+    assert embed_after_scan(job, status) is False
+
+
+def test_the_scan_end_asks_by_project_id_and_never_fails_a_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from whygraph.portal import search_index
+
+    asked: list[tuple] = []
+
+    def request_sync(state: Any, project_id: int, *, reason: str, user: Any = None):
+        asked.append((state, project_id, reason, user))
+        raise RuntimeError("the sync could not start")
+
+    monkeypatch.setattr(search_index, "request_sync", request_sync)
+    runner = ScanRunner()
+    runner._embed_after(_ended(), "ok")  # never started: no state, no request
+    assert asked == []
+    state = SimpleNamespace()
+    runner._state = state  # type: ignore[assignment]
+    runner._embed_after(_ended("initial"), "ok")
+    runner._embed_after(_ended(), "failed")
+    assert asked == []
+    runner._embed_after(_ended(), "ok")  # the error is swallowed
+    assert asked == [(state, 7, "scan", None)]
+
+
+def test_is_held_reads_removals_and_held_orgs() -> None:
+    runner = ScanRunner()
+    assert runner.is_held(7) is False and runner.is_held(7, 3) is False
+    runner._removing.add(7)
+    assert runner.is_held(7) is True and runner.is_held(8) is False
+    runner._removing.clear()
+    runner._deleting_orgs[3] = "suspended"
+    assert runner.is_held(7) is False  # the org is not named
+    assert runner.is_held(7, 3) is True and runner.is_held(7, 4) is False
+
+
+def test_a_removal_and_an_org_hold_stop_the_embedding_sync_first(
+    portal: TestClient, env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from whygraph.portal import search_index
+
+    local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    runner = portal.app.state.portal.runner
+    with portal_db.get_session() as session:
+        project = session.exec(select(Project).where(Project.slug == "demo")).one()
+        project_id, org_id = project.id, project.org_id
+    stopped: list[tuple[set[int], float]] = []
+    monkeypatch.setattr(
+        search_index, "stop", lambda ids, *, wait: stopped.append((set(ids), wait))
+    )
+    runner.org_delete_wait = 3.0
+    with runner.reserve_removal(project_id):
+        assert stopped == [({project_id}, 3.0)]
+        assert runner.is_held(project_id) is True
+
+    async def hold_org() -> None:
+        async with runner.reserve_projects(org_id, reason="suspended") as ids:
+            assert ids == {project_id}
+            assert stopped[1:] == [({project_id}, 3.0)]
+            assert runner.is_held(project_id, org_id) is True
+
+    portal.portal.call(hold_org)
+    assert runner.is_held(project_id, org_id) is False
+
+
+def test_an_org_hold_gives_the_runs_their_whole_wait_after_the_embedding_stop(
+    portal: TestClient, env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from whygraph.portal import search_index
+
+    local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    runner = portal.app.state.portal.runner
+    with portal_db.get_session() as session:
+        project = session.exec(select(Project).where(Project.slug == "demo")).one()
+        project_id, org_id = project.id, project.org_id
+    runner.org_delete_wait = 0.6
+
+    def release_request() -> None:
+        with runner._claims:
+            runner._requesting.pop(project_id, None)
+
+    def slow_stop(ids: set[int], *, wait: float) -> None:
+        # A sync that ends its batch late in its wait, and a run request
+        # that is past the org check and needs a moment more.
+        with runner._claims:
+            runner._requesting[project_id] = 1
+        time.sleep(0.5)
+        threading.Timer(0.3, release_request).start()
+
+    monkeypatch.setattr(search_index, "stop", slow_stop)
+
+    async def hold_org() -> None:
+        # 0.5 s for the sync, then 0.3 s for the request: each inside its
+        # own wait of 0.6 s. One deadline for both would refuse the hold.
+        async with runner.reserve_projects(org_id) as ids:
+            assert ids == {project_id}
+
+    try:
+        portal.portal.call(hold_org)
+    finally:
+        release_request()
+    assert runner.is_held(project_id, org_id) is False

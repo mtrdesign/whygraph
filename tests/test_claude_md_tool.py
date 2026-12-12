@@ -29,7 +29,11 @@ TOOL = (
 _spec = importlib.util.spec_from_file_location("claude_md_tool", TOOL)
 tool = importlib.util.module_from_spec(_spec)
 sys.modules["claude_md_tool"] = tool
-_spec.loader.exec_module(tool)
+_old, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+try:
+    _spec.loader.exec_module(tool)  # no __pycache__ beside the asset
+finally:
+    sys.dont_write_bytecode = _old
 
 VALID = """# Demo
 

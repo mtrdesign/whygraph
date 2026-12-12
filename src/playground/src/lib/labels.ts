@@ -34,6 +34,11 @@ export function modeLabel(id: string): string {
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
+/** A search mode as the UI words it: "Keyword (BM25)" or "Semantic (RAG)". */
+export function searchModeLabel(mode: string): string {
+  return mode === "semantic" ? "Semantic (RAG)" : "Keyword (BM25)";
+}
+
 const SOURCE: Record<string, string> = {
   local: "Local folder",
   github: "GitHub",

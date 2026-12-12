@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Controller, useFieldArray, useForm, useWatch, type Control, type FieldPath, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { PlusIcon, TriangleAlertIcon, Trash2Icon } from "lucide-react";
 import {
   ApiError,
@@ -19,9 +20,11 @@ import {
   CHAT_PROVIDER_TAGS,
   DEFAULT_AGENT_DESCRIPTIONS,
   DEFAULT_AGENT_GENERATIONS,
+  EMBED_PROVIDERS,
   HOOK_NAMES,
   KEYED_PROVIDERS,
   PROVIDERS,
+  SEARCH_MODES,
   TASKS,
   EFFORT_LEVELS,
   MODE_IDS,
@@ -33,18 +36,23 @@ import {
 } from "../../lib/configForm";
 import { isProduction, usePortalState, useReadOnly } from "../../lib/identity";
 import { errorMessage } from "../../lib/apiErrors";
-import { effortLabel, modeLabel, providerLabel } from "../../lib/labels";
+import { effortLabel, modeLabel, providerLabel, searchModeLabel } from "../../lib/labels";
 import {
+  embedModelPlaceholder,
   endpointOverride,
   inheritedChatModeText,
   inheritedEffortText,
   inheritedEndpointText,
   inheritedFrom,
   inheritedModelText,
+  inheritedSearch,
+  inheritedSearchModeText,
+  inheritedSearchProviderText,
   inheritedTokenText,
   invalidateKeyDependents,
   keySetText,
   projectKeyStatus,
+  resolvedTaskProvider,
   revertKeyLabel,
   revertTakesOver,
   tasksWithoutKey,
@@ -66,6 +74,7 @@ import { DEFAULT_CEILING, DEFAULT_DEPTH, isLevel } from "../../lib/rationaleDept
 import { Field } from "./Field";
 import { ModelIdInput } from "./ModelIdInput";
 import { OrgCeilingField, RationaleDepthFields } from "./RationaleDepthSection";
+import { SearchIndexStatus, useSearchIndex } from "./SearchIndexStatus";
 
 // The project config and the defaults differ in `import` / the key fields
 // (project) and `no_provider_key` (defaults).
@@ -81,11 +90,12 @@ type StoredConfig = Omit<ProjectConfigView, "import"> & {
  */
 export type ConfigScope = { kind: "project"; slug: string } | { kind: "global" };
 
-type SectionId = "models" | "depth" | "github" | "hooks" | "scanning" | "plans" | "limits" | "areas";
+type SectionId = "models" | "search" | "depth" | "github" | "hooks" | "scanning" | "plans" | "limits" | "areas";
 
 /** Each section's form fields; a section's Save writes these and nothing else. */
 const SECTION_FIELDS: Record<SectionId, (keyof ConfigFormValues)[]> = {
   models: ["defaultModel", "analyze", "rationale", "chat", "openaiBaseUrl", "ollamaHost"],
+  search: ["searchMode", "searchProvider", "searchModel"],
   depth: ["depth", "maxDepth", "orgMaxDepth"],
   github: ["forge"],
   hooks: ["hooks"],
@@ -102,18 +112,20 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /**
  * The sections `ConfigForm` renders for a scope, in order, for the page's
  * section list: Models and keys and GitHub everywhere a project is; Git hooks
- * for a local folder (local mode); Rationale depth after Models and keys; on the
- * defaults, the GitHub token (local mode), the org Agent limits and the org's
- * depth ceiling (production, owners).
+ * for a local folder (local mode); Search, then Rationale depth, after Models and
+ * keys; on the defaults, Search after Models and keys, then the GitHub token
+ * (local mode), the org Agent limits and the org's depth ceiling (production, owners).
  */
 export function configSections(
   scope: ConfigScope["kind"],
   { production, source, configurer }: { production: boolean; source?: string; configurer?: boolean },
 ): SettingsNavItem[] {
   const models = { id: "models", label: "Models and keys" };
+  const search = { id: "search", label: "Search" };
   if (scope === "project") {
     return [
       models,
+      search,
       { id: "depth", label: "Rationale depth" },
       { id: "github", label: "GitHub" },
       ...(!production && source === "local" ? [{ id: "hooks", label: "Git hooks" }] : []),
@@ -124,6 +136,7 @@ export function configSections(
   }
   return [
     models,
+    search,
     ...(!production ? [{ id: "github", label: "GitHub token" }] : []),
     ...(production && configurer ? [{ id: "limits", label: "Agent limits" }] : []),
     ...(production && configurer ? [{ id: "depth", label: "Rationale depth" }] : []),
@@ -532,6 +545,7 @@ export function ConfigForm({
       plans: section === "plans",
       depth: section === "depth" && isProject,
       ceiling: section === "depth" && !isProject,
+      search: section === "search",
     });
     let saved;
     try {
@@ -554,6 +568,14 @@ export function ConfigForm({
     for (const [f, v] of pairs) setValue(f, v as never);
   };
 
+  // Where a project's key for `provider` comes from: its own, the inherited one, or none.
+  const projectKeyScope = (provider: string) =>
+    view.effective_keys?.[provider] ??
+    (secrets?.llm[provider]?.set
+      ? "project"
+      : orgSecrets?.llm[provider]?.set && !endpointOverride(layer, provider)
+        ? "org"
+        : "none");
   const taskWarnings = !isProject && !view.no_provider_key ? tasksWithoutKey(layer, secrets.llm) : [];
   const orgEndpoint = (provider: "openai" | "ollama", key: "base_url" | "host") => {
     const llm = (orgLayer?.llm ?? {}) as Record<string, Record<string, unknown> | undefined>;
@@ -647,9 +669,7 @@ export function ConfigForm({
               );
             }
             const endpoint = endpointOverride(layer, provider);
-            const scope =
-              view.effective_keys?.[provider] ??
-              (own?.set ? "project" : orgSecrets?.llm[provider]?.set && !endpoint ? "org" : "none");
+            const scope = projectKeyScope(provider);
             const inheritedSet =
               view.inherited?.[provider]?.set ?? (!!orgSecrets?.llm[provider]?.set && !endpoint);
             const orgHint = orgSecrets?.llm[provider]?.hint ?? null;
@@ -791,6 +811,22 @@ export function ConfigForm({
           </div>
         </SectionForm>
       </SettingsSection>
+
+      <SearchSection
+        scope={scope}
+        form={form}
+        readOnly={readOnly}
+        dirty={dirty("search")}
+        onSave={() => saveSection("search")}
+        onDiscard={() => discard("search")}
+        orgLayer={orgLayer}
+        orgKnown={!isProject || orgLayer !== null}
+        mode={mode}
+        analyzeProvider={
+          isProject ? resolvedTaskProvider(layer, orgLayer, "analyze") : resolvedTaskProvider(null, layer, "analyze")
+        }
+        keySet={(provider) => (isProject ? projectKeyScope(provider) !== "none" : !!secrets.llm[provider]?.set)}
+      />
 
       {isProject && (
         <SettingsSection
@@ -1076,6 +1112,243 @@ export function ConfigForm({
         </SettingsSection>
       )}
     </>
+  );
+}
+
+const SEARCH_HELP =
+  "Keyword search is free and needs no key. Semantic search also finds commits worded differently from your question. " +
+  "It sends each commit's subject, message and WhyGraph description (written from the diff, so it names code), " +
+  "the titles of its pull requests and every search's words to the embedding provider. Keyword search sends nothing.";
+
+/**
+ * The "Search" section, in both scopes: the mode, and in semantic mode (chosen or
+ * inherited) the embedding provider and model with the state of the provider's key.
+ * What the form holds is this layer's own value; `""` inherits. A project also gets
+ * the index block (`SearchIndexStatus`); the org defaults get the note on when the
+ * projects that inherit them start indexing.
+ */
+function SearchSection({
+  scope,
+  form,
+  readOnly,
+  dirty,
+  onSave,
+  onDiscard,
+  orgLayer,
+  orgKnown,
+  mode,
+  analyzeProvider,
+  keySet,
+}: {
+  scope: ConfigScope;
+  form: UseFormReturn<ConfigFormValues>;
+  readOnly: boolean;
+  dirty: boolean;
+  onSave: () => Promise<unknown>;
+  onDiscard: () => void;
+  /** The org defaults a project inherits from; `null` on the defaults page and until they load. */
+  orgLayer: ConfigDict | null;
+  /** The inherited values are known, so a missing provider or model can be told apart from an inherited one. */
+  orgKnown: boolean;
+  /** The portal's mode, for the "from the organization" / "from portal defaults" wording. */
+  mode: string | undefined;
+  /** The provider that writes the commit descriptions. */
+  analyzeProvider: string;
+  /** Whether a key for the provider is in effect in this scope (stored state). */
+  keySet: (provider: string) => boolean;
+}) {
+  const { control, setValue, formState } = form;
+  const slug = scope.kind === "project" ? scope.slug : null;
+  const isProject = slug !== null;
+  const index = useSearchIndex(slug);
+  const [ownMode = "", ownProvider = "", ownModel = ""] = useWatch({
+    control,
+    name: ["searchMode", "searchProvider", "searchModel"],
+  });
+  const inherited = inheritedSearch(isProject ? orgLayer : null);
+  const semantic = (ownMode || inherited.mode) === "semantic";
+  const provider = ownProvider || inherited.provider;
+  const hasModel = !!(ownModel.trim() || inherited.model);
+  // What semantic mode cannot run without. Derived from the fields, so each clears as soon as it is met.
+  const providerMissing = semantic && orgKnown && !provider ? "Choose a provider for semantic search." : undefined;
+  const modelMissing =
+    semantic && orgKnown && provider === "ollama" && !hasModel
+      ? "Ollama has no default model. Enter one, for example nomic-embed-text or mxbai-embed-large."
+      : undefined;
+  // The index route knows the stored provider's key; an unsaved choice reads the key cards' state.
+  const stored = index.data;
+  const keyState =
+    provider === "ollama"
+      ? "not_needed"
+      : stored && stored.mode === "semantic" && stored.provider === provider
+        ? stored.key
+        : keySet(provider)
+          ? "set"
+          : "missing";
+  const modelsLink = (
+    <Link
+      to={isProject ? "/p/$slug/settings" : "/settings"}
+      params={isProject ? { slug } : undefined}
+      search={{ section: "models" }}
+      className="text-primary-text hover:underline"
+    >
+      Models and keys
+    </Link>
+  );
+
+  return (
+    <SettingsSection
+      id="search"
+      title="Search"
+      description={
+        isProject
+          ? "How Chat searches this project's commit history."
+          : "How Chat searches the commit history of every project that does not set its own."
+      }
+    >
+      <SectionForm
+        name="Search"
+        testId="search-form"
+        dirty={dirty}
+        readOnly={readOnly}
+        saveDisabled={!!(providerMissing || modelMissing)}
+        onSave={onSave}
+        onDiscard={onDiscard}
+      >
+        <Field
+          label="Search mode"
+          hint={
+            <>
+              {SEARCH_HELP}
+              {semantic && !!provider && provider !== analyzeProvider && (
+                <> This is a different provider from the one that writes your descriptions.</>
+              )}
+            </>
+          }
+        >
+          {(p) => (
+            <div className="flex flex-col gap-1.5">
+              <Controller
+                control={control}
+                name="searchMode"
+                render={({ field }) => (
+                  <FormSelect
+                    id={p.id}
+                    aria-label="Search mode"
+                    className="w-full sm:w-80"
+                    // The org defaults have nothing to inherit from: unset shows the default, Keyword.
+                    value={isProject ? field.value : field.value || inherited.mode}
+                    onChange={field.onChange}
+                    disabled={readOnly}
+                    items={[
+                      ...(isProject ? [{ value: "", label: inheritedSearchModeText(orgLayer, mode) }] : []),
+                      ...SEARCH_MODES.map((id) => ({ value: id as string, label: searchModeLabel(id) })),
+                    ]}
+                  />
+                )}
+              />
+              {isProject && !!ownMode && <OverriddenHere label="Search mode" onReset={() => setValue("searchMode", "")} />}
+            </div>
+          )}
+        </Field>
+        {semantic && (
+          <>
+            <Field
+              label="Embedding provider"
+              hint="Anthropic and DeepSeek offer no embeddings. Use OpenAI, OpenRouter or Ollama."
+              error={providerMissing}
+            >
+              {(p) => (
+                <div className="flex flex-col gap-1.5">
+                  <Controller
+                    control={control}
+                    name="searchProvider"
+                    render={({ field }) => (
+                      <FormSelect
+                        id={p.id}
+                        aria-label="Embedding provider"
+                        className="w-full sm:w-80"
+                        value={field.value}
+                        onChange={field.onChange}
+                        disabled={readOnly}
+                        items={[
+                          { value: "", label: inheritedSearchProviderText(isProject, orgLayer, mode) },
+                          ...EMBED_PROVIDERS.map((prov) => ({ value: prov, label: providerLabel(prov) })),
+                        ]}
+                      />
+                    )}
+                  />
+                  {isProject && !!ownProvider && (
+                    <OverriddenHere label="Embedding provider" onReset={() => setValue("searchProvider", "")} />
+                  )}
+                </div>
+              )}
+            </Field>
+            <Field
+              label="Embedding model"
+              hint={
+                provider === "ollama"
+                  ? "Ollama has no default model. For example: nomic-embed-text or mxbai-embed-large."
+                  : "Leave it blank for the provider's default."
+              }
+              error={formState.errors.searchModel?.message ?? modelMissing}
+            >
+              {(p) => (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex">
+                    <Controller
+                      control={control}
+                      name="searchModel"
+                      render={({ field }) => (
+                        <ModelIdInput
+                          fieldProps={p}
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          inputRef={field.ref}
+                          models={undefined}
+                          label="Embedding"
+                          placeholder={embedModelPlaceholder({ provider, projectScope: isProject, orgLayer, mode })}
+                        />
+                      )}
+                    />
+                  </div>
+                  {isProject && !!ownModel && (
+                    <OverriddenHere label="Embedding model" onReset={() => setValue("searchModel", "")} />
+                  )}
+                </div>
+              )}
+            </Field>
+            {!!provider && (
+              <p
+                className={keyState === "missing" ? "text-xs text-warning" : "text-xs text-muted-foreground"}
+                data-testid="search-key"
+                data-state={keyState}
+              >
+                {keyState === "not_needed" ? (
+                  `${providerLabel(provider)} needs no key.`
+                ) : keyState === "set" ? (
+                  `${providerLabel(provider)} key: set`
+                ) : (
+                  <>
+                    {providerLabel(provider)} key: missing - add it under {modelsLink}
+                  </>
+                )}
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground" data-testid="search-cost">
+              Embedding is billed like every other model call and shows in Usage as "Search embeddings".
+            </p>
+            {!isProject && (
+              <p className="text-xs text-muted-foreground" data-testid="search-inherit-note">
+                Projects that inherit this start indexing at their next scan or search. Each project's budget applies.
+              </p>
+            )}
+          </>
+        )}
+      </SectionForm>
+      {isProject && <SearchIndexStatus slug={slug} readOnly={readOnly} />}
+    </SettingsSection>
   );
 }
 

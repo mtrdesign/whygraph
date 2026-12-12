@@ -1030,6 +1030,9 @@ describe("linked project pages", () => {
     // [areas] is the platform's too: no section, and the suggest route is never asked.
     expect(screen.queryByRole("region", { name: "Areas" })).toBeNull();
     expect(fake.calls.some((c) => c.path.includes("/areas/suggest"))).toBe(false);
+    // [search] is the platform's as well: no Search section, and the index route (refused here) is never asked.
+    expect(screen.queryByRole("region", { name: "Search" })).toBeNull();
+    expect(fake.calls.some((c) => c.path.includes("/search-index"))).toBe(false);
     // The platform owns the rest, and says so (SET-4, plan section 0.3 #42).
     expect(screen.getByTestId("settings-managed")).toHaveTextContent("Change its settings there.");
     const nav = screen.getByRole("navigation", { name: "Settings sections" });

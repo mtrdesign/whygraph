@@ -4,8 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { searchIndexErrorText, searchIndexLine } from "../components/portal/SearchIndexStatus";
 import { PROJECT_ACTIONS } from "../lib/permissions";
-import { inheritedModelText, keyTestText, projectKeyStatus, tasksWithoutKey } from "../lib/settings";
+import { inheritedModelText, keyTestText, projectKeyStatus, resolvedTaskProvider, tasksWithoutKey } from "../lib/settings";
 import { EFFORT_LEVELS } from "../lib/configForm";
 import { effortLabel } from "../lib/labels";
 import { createAppRouter } from "../router";
@@ -16,8 +17,8 @@ import { useUi } from "../store";
 // deep links, per-section Save / Discard with the leave guard, key cards (status,
 // last used, Test, Replace / Remove with a confirmation), inherited values, the
 // read-only notices, connected portals with the revoked list, the project budget
-// form and an importing project. A handler table keyed `METHOD /path` stands in
-// for the backend.
+// form, the Search section (plan 75) and an importing project. A handler table
+// keyed `METHOD /path` stands in for the backend.
 
 type Json = Record<string, unknown>;
 type Handler = (body: Json | null, url: URL) => unknown;
@@ -34,6 +35,23 @@ const secrets = (llm: Json = {}, github: Json = noKey) => ({
   github_token: github,
 });
 const IMPORT = { found: false, error: null, secrets_moved: [], dropped: [], custom_db_paths: [], warnings: [] };
+
+/** `GET .../search-index`: keyword mode, everything inherited, nothing indexed. */
+function searchIndex(over: Json = {}): Json {
+  return {
+    mode: "keyword",
+    provider: null,
+    model: null,
+    inherited: { mode: true, provider: true, model: true },
+    key: "not_needed",
+    embedded: 0,
+    failed: 0,
+    total: 0,
+    running: false,
+    last_error: null,
+    ...over,
+  };
+}
 
 function project(over: Json = {}): Json {
   return {
@@ -92,6 +110,8 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   if (!handler) return Promise.resolve(json({ error: `unhandled ${method} ${url.pathname}` }, 500));
   const out = handler(body, url);
   if (out instanceof Response) return Promise.resolve(out);
+  // A handler may hold its answer back (a loading state under test).
+  if (out instanceof Promise) return out as Promise<Response>;
   return Promise.resolve(json(out));
 }
 
@@ -167,6 +187,7 @@ beforeEach(() => {
       can_test_keys: false,
     }),
     "GET /api/portal/defaults": () => ({ config: {}, secrets: secrets(), no_provider_key: false, read_only: false }),
+    "GET /api/projects/alpha/search-index": () => searchIndex(),
     "PUT /api/projects/alpha/config": (body) => ({ config: body?.config ?? {}, secrets: secrets(), import: IMPORT }),
     "PATCH /api/projects/alpha": (body) => project({ name: body?.name }),
     "POST /api/projects/alpha/init": (body) => ({
@@ -229,6 +250,7 @@ describe("SettingsLayout", () => {
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "General",
       "Models and keys",
+      "Search",
       "Rationale depth",
       "GitHub",
       "Git hooks",
@@ -240,7 +262,7 @@ describe("SettingsLayout", () => {
       "Export and import",
       "Danger zone",
     ]);
-    for (const id of ["general", "models", "github", "hooks", "scanning", "areas", "budgets", "agents", "transfer", "danger"]) {
+    for (const id of ["general", "models", "search", "github", "hooks", "scanning", "areas", "budgets", "agents", "transfer", "danger"]) {
       expect(document.getElementById(`settings-${id}`)).not.toBeNull();
     }
   });
@@ -266,13 +288,14 @@ describe("SettingsLayout", () => {
     expect(within(nav).getByRole("button", { name: "Agents" })).toHaveAttribute("aria-current", "true");
   });
 
-  it("gives local global settings General, Models and keys, GitHub token and Budgets", async () => {
+  it("gives local global settings General, Models and keys, Search, GitHub token and Budgets", async () => {
     mount("/settings");
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     await screen.findByTestId("config-form");
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "General",
       "Models and keys",
+      "Search",
       "GitHub token",
       "Budgets",
     ]);
@@ -920,6 +943,403 @@ describe("model suggestions", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace" }));
     await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
     await waitFor(() => expect(calls("GET", "/api/projects/alpha/models/anthropic").length).toBeGreaterThan(1));
+  });
+});
+
+// ---- the Search section (plan 75, section 5.8) --------------------------------------------------
+
+describe("Search", () => {
+  const search = () => within(region("Search"));
+  const modeSelect = () => search().getByRole("combobox", { name: "Search mode" });
+  const index = () => within(screen.getByTestId("search-index"));
+  // The open Select's own options (the page also holds native selects, whose options are always there).
+  const listed = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(screen.getByRole("combobox", { name }));
+    const names = within(await screen.findByRole("listbox")).getAllByRole("option").map((o) => o.textContent);
+    await user.keyboard("{Escape}");
+    return names;
+  };
+  const SEMANTIC_DEFAULTS = {
+    config: { search: { mode: "semantic", provider: "openai", model: "text-embedding-3-large" } },
+    secrets: secrets({ openai: { set: true, hint: null } }),
+    no_provider_key: false,
+    read_only: false,
+  };
+  const semanticIndex = (over: Json = {}) =>
+    searchIndex({
+      mode: "semantic",
+      provider: "openai",
+      model: "text-embedding-3-large",
+      key: "set",
+      embedded: 312,
+      failed: 2,
+      total: 314,
+      ...over,
+    });
+
+  it("project, inherited keyword: no provider fields, the help text, and Update index is off", async () => {
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    expect(modeSelect()).toHaveTextContent("Inherited: Keyword (BM25) from portal defaults");
+    expect(search().getByText(/Keyword search is free and needs no key\./)).toHaveTextContent(
+      "Semantic search also finds commits worded differently from your question. It sends each commit's subject, " +
+        "message and WhyGraph description (written from the diff, so it names code), the titles of its pull requests " +
+        "and every search's words to " +
+        "the embedding provider. Keyword search sends nothing.",
+    );
+    expect(search().queryByRole("combobox", { name: "Embedding provider" })).toBeNull();
+    expect(search().queryByLabelText("Embedding model")).toBeNull();
+    expect(search().queryByTestId("search-key")).toBeNull();
+    expect(search().queryByTestId("search-cost")).toBeNull();
+    expect(search().queryByTestId("overridden-here")).toBeNull();
+    expect(await index().findByTestId("search-index-line")).toHaveTextContent("Keyword search needs no index.");
+    expect(index().getByRole("button", { name: "Update index" })).toBeDisabled();
+    expect(calls("POST", "/api/projects/alpha/search-index/rebuild")).toHaveLength(0);
+  });
+
+  it("project: choosing Semantic shows the fields, needs a provider, and Save sends the [search] table", async () => {
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    expect(await listed(user, "Search mode")).toEqual([
+      "Inherited: Keyword (BM25) from portal defaults",
+      "Keyword (BM25)",
+      "Semantic (RAG)",
+    ]);
+    await pick(user, "Search mode", "Semantic (RAG)");
+    expect(search().getByTestId("overridden-here")).toHaveTextContent("Overridden here");
+    // No provider to inherit: the field says so, and Save waits for one.
+    expect(search().getByRole("combobox", { name: "Embedding provider" })).toHaveTextContent("Choose a provider");
+    expect(search().getByRole("alert")).toHaveTextContent("Choose a provider for semantic search.");
+    expect(search().getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(await listed(user, "Embedding provider")).toEqual(["Choose a provider", "OpenAI", "OpenRouter", "Ollama"]);
+
+    await pick(user, "Embedding provider", "OpenAI");
+    expect(search().queryByRole("alert")).toBeNull();
+    expect(search().getByLabelText("Embedding model")).toHaveAttribute("placeholder", "text-embedding-3-small");
+    // The default analyze provider is Anthropic, which is not the embedding provider.
+    expect(search().getByText(/Keyword search is free/)).toHaveTextContent(
+      "This is a different provider from the one that writes your descriptions.",
+    );
+    const key = search().getByTestId("search-key");
+    expect(key).toHaveTextContent("OpenAI key: missing - add it under Models and keys");
+    expect(within(key).getByRole("link", { name: "Models and keys" })).toHaveAttribute(
+      "href",
+      "/p/alpha/settings?section=models",
+    );
+    expect(search().getByTestId("search-cost")).toHaveTextContent(
+      'Embedding is billed like every other model call and shows in Usage as "Search embeddings".',
+    );
+    expect(search().queryByTestId("search-inherit-note")).toBeNull();
+
+    // The save starts a sync on the server; the index state is read again and says so.
+    handlers["GET /api/projects/alpha/search-index"] = () =>
+      searchIndex({
+        mode: "semantic",
+        provider: "openai",
+        model: "text-embedding-3-small",
+        inherited: { mode: false, provider: false, model: true },
+        key: "missing",
+        total: 314,
+        running: true,
+      });
+    await user.click(search().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({
+      config: { search: { mode: "semantic", provider: "openai" } },
+    });
+    await waitFor(() =>
+      expect(index().getByTestId("search-index-line")).toHaveTextContent("Indexing: 0 of 314 commits indexed so far"),
+    );
+    expect(index().getByRole("button", { name: "Update index" })).toBeEnabled();
+  });
+
+  it("project, inherited semantic: shows the inherited values, a set key and the counts; Reset goes back", async () => {
+    handlers["GET /api/portal/defaults"] = () => SEMANTIC_DEFAULTS;
+    handlers["GET /api/projects/alpha/search-index"] = () => semanticIndex();
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    await waitFor(() => expect(modeSelect()).toHaveTextContent("Inherited: Semantic (RAG) from portal defaults"));
+    expect(search().getByRole("combobox", { name: "Embedding provider" })).toHaveTextContent(
+      "Inherited: OpenAI from portal defaults",
+    );
+    expect(search().getByLabelText("Embedding model")).toHaveAttribute(
+      "placeholder",
+      "Inherited: text-embedding-3-large from portal defaults",
+    );
+    expect(search().getByTestId("search-key")).toHaveTextContent("OpenAI key: set");
+    expect(search().queryByTestId("overridden-here")).toBeNull();
+    expect(await index().findByTestId("search-index-line")).toHaveTextContent("312 of 314 commits indexed, 2 failed");
+
+    // Each field overrides on its own and resets on its own.
+    await pick(user, "Embedding provider", "Ollama");
+    expect(search().getByTestId("search-key")).toHaveTextContent("Ollama needs no key.");
+    expect(search().getByText(/For example: nomic-embed-text or mxbai-embed-large\./)).toBeInTheDocument();
+    expect(search().getAllByTestId("overridden-here")).toHaveLength(1);
+    await user.click(search().getByRole("button", { name: "Reset Embedding provider" }));
+    expect(search().queryByTestId("overridden-here")).toBeNull();
+    expect(search().getByRole("button", { name: "Save" })).toBeDisabled();
+
+    // A project's own Keyword wins over the inherited Semantic, and hides the fields.
+    await pick(user, "Search mode", "Keyword (BM25)");
+    expect(search().queryByRole("combobox", { name: "Embedding provider" })).toBeNull();
+    await user.click(search().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({ config: { search: { mode: "keyword" } } });
+    await user.click(search().getByRole("button", { name: "Reset Search mode" }));
+    await user.click(search().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(2));
+    // The table is gone, not empty: the layer inherits again.
+    expect(calls("PUT", "/api/projects/alpha/config")[1].body).toEqual({ config: {} });
+  });
+
+  it("project, own semantic on Ollama: the model is required, and a typed one is saved", async () => {
+    handlers["GET /api/projects/alpha/config"] = () => ({
+      config: { search: { mode: "semantic", provider: "ollama" }, analyze: { max_diff_chars: 5000 } },
+      secrets: secrets(),
+      import: IMPORT,
+      read_only: false,
+    });
+    handlers["GET /api/projects/alpha/search-index"] = () =>
+      searchIndex({
+        mode: "semantic",
+        provider: "ollama",
+        inherited: { mode: false, provider: false, model: true },
+        last_error: "no_key",
+      });
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    expect(modeSelect()).toHaveTextContent("Semantic (RAG)");
+    expect(search().getAllByTestId("overridden-here")).toHaveLength(2);
+    expect(search().getByLabelText("Embedding model")).toHaveAttribute("placeholder", "No default: enter a model");
+    expect(search().getByRole("alert")).toHaveTextContent(
+      "Ollama has no default model. Enter one, for example nomic-embed-text or mxbai-embed-large.",
+    );
+    expect(search().getByTestId("search-key")).toHaveTextContent("Ollama needs no key.");
+    expect(await index().findByTestId("search-index-line")).toHaveTextContent(
+      "Not indexed yet: starts at the next scan or search",
+    );
+    expect(index().getByTestId("search-index-error")).toHaveTextContent(
+      "The last update stopped: the provider, its model or its key is not set.",
+    );
+
+    await user.type(search().getByLabelText("Embedding model"), "nomic-embed-text");
+    expect(search().queryByRole("alert")).toBeNull();
+    await user.click(search().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    // Only [search] changed; the other tables of the layer go back as stored.
+    expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({
+      config: {
+        search: { mode: "semantic", provider: "ollama", model: "nomic-embed-text" },
+        analyze: { max_diff_chars: 5000 },
+      },
+    });
+  });
+
+  it("Update index calls the POST, shows the queued answer, and polls while the sync runs", async () => {
+    handlers["GET /api/portal/defaults"] = () => SEMANTIC_DEFAULTS;
+    handlers["GET /api/projects/alpha/search-index"] = () => semanticIndex({ embedded: 100, failed: 0 });
+    handlers["POST /api/projects/alpha/search-index/rebuild"] = () =>
+      json({ ...semanticIndex({ embedded: 100, failed: 0, running: true }), queued: true }, 202);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      mount("/p/alpha/settings");
+      await screen.findByTestId("search-form");
+      expect(await index().findByTestId("search-index-line")).toHaveTextContent("100 of 314 commits indexed");
+      expect(index().queryByTestId("search-index-queued")).toBeNull();
+      const gets = () => calls("GET", "/api/projects/alpha/search-index").length;
+      const before = gets();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7000);
+      });
+      // Nothing runs: the state is not read again.
+      expect(gets()).toBe(before);
+
+      handlers["GET /api/projects/alpha/search-index"] = () =>
+        semanticIndex({ embedded: 200, failed: 0, running: true });
+      await user.click(index().getByRole("button", { name: "Update index" }));
+      await waitFor(() => expect(calls("POST", "/api/projects/alpha/search-index/rebuild")).toHaveLength(1));
+      expect(calls("POST", "/api/projects/alpha/search-index/rebuild")[0].body).toBeNull();
+      await waitFor(() =>
+        expect(index().getByTestId("search-index-line")).toHaveTextContent("Indexing: 100 of 314 commits indexed so far"),
+      );
+      expect(index().getByTestId("search-index-queued")).toHaveTextContent(
+        "An update runs already. It runs once more when it ends.",
+      );
+      // While it runs, the state is read again every three seconds.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3500);
+      });
+      await waitFor(() =>
+        expect(index().getByTestId("search-index-line")).toHaveTextContent("Indexing: 200 of 314 commits indexed so far"),
+      );
+      handlers["GET /api/projects/alpha/search-index"] = () =>
+        semanticIndex({ embedded: 313, failed: 1, last_error: "input_rejected" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3500);
+      });
+      await waitFor(() =>
+        expect(index().getByTestId("search-index-line")).toHaveTextContent("313 of 314 commits indexed, 1 failed"),
+      );
+      expect(index().queryByTestId("search-index-queued")).toBeNull();
+      expect(index().getByTestId("search-index-error")).toHaveTextContent(
+        "The provider refused the text of some commits. Keyword search still finds them.",
+      );
+      // The sync ended: no more polling.
+      const after = gets();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7000);
+      });
+      expect(gets()).toBe(after);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a refused Update index is worded by the registry, never as a raw code", async () => {
+    handlers["GET /api/portal/defaults"] = () => SEMANTIC_DEFAULTS;
+    handlers["GET /api/projects/alpha/search-index"] = () => semanticIndex();
+    handlers["POST /api/projects/alpha/search-index/rebuild"] = () =>
+      json({ error: "this project searches by keyword", code: "search_not_semantic" }, 409);
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    await user.click(await index().findByRole("button", { name: "Update index" }));
+    expect(await index().findByText(/This project searches by keyword, so there is no index to update\./)).toBeInTheDocument();
+    expect(index().queryByText(/search_not_semantic/)).toBeNull();
+  });
+
+  it("words every last_error code, the index line in each state, and the resolved analyze provider", () => {
+    expect(
+      ["no_key", "rejected", "rate_limited", "input_rejected", "unreachable", "budget", "unexpected"].map(searchIndexErrorText),
+    ).toEqual([
+      "The last update stopped: the provider, its model or its key is not set.",
+      "The last update stopped: the provider refused the key.",
+      "The last update stopped: the provider's rate limit was reached. Try again later.",
+      "The provider refused the text of some commits. Keyword search still finds them.",
+      "The last update stopped: the provider could not be reached.",
+      "The last update stopped: the monthly budget is used up.",
+      "The last update stopped with an unexpected error.",
+    ]);
+    // A code this build does not know is never shown raw.
+    expect(searchIndexErrorText("brand_new")).toBe("The last update stopped with an unexpected error.");
+
+    const state = (over: Json) => semanticIndex(over) as never;
+    expect(searchIndexLine(state({}))).toBe("312 of 314 commits indexed, 2 failed");
+    expect(searchIndexLine(state({ failed: 0, embedded: 314 }))).toBe("314 of 314 commits indexed");
+    expect(searchIndexLine(state({ embedded: 0, failed: 0 }))).toBe("Not indexed yet: starts at the next scan or search");
+    expect(searchIndexLine(state({ running: true, embedded: 0, failed: 0 }))).toBe("Indexing: 0 of 314 commits indexed so far");
+    expect(searchIndexLine(state({ mode: "keyword", embedded: 0, failed: 0 }))).toBe("Keyword search needs no index.");
+    expect(searchIndexLine(state({ mode: "keyword" }))).toBe(
+      "Keyword search needs no index. 312 of 314 commits indexed, 2 failed stay stored for the next switch to Semantic (RAG).",
+    );
+
+    expect(resolvedTaskProvider({}, { analyze: { provider: "openai" } }, "analyze")).toBe("openai");
+    expect(resolvedTaskProvider({ llm: { model: "deepseek/x" } }, { llm: { model: "openai/y" } }, "analyze")).toBe("deepseek");
+    expect(resolvedTaskProvider(null, null, "analyze")).toBe("anthropic");
+  });
+
+  it("a viewer reads the section: disabled selects, no Save, and Update index is off", async () => {
+    handlers["GET /api/projects/alpha"] = () => project({ my_role: "viewer", permissions: ["project.read"] });
+    handlers["GET /api/projects/alpha/config"] = () => ({
+      config: { search: { provider: "openrouter" } },
+      secrets: secrets(),
+      import: IMPORT,
+      read_only: true,
+      can_test_keys: false,
+      effective_keys: { anthropic: "none", openai: "none", deepseek: "none", openrouter: "org" },
+    });
+    handlers["GET /api/portal/defaults"] = () => ({ ...SEMANTIC_DEFAULTS, read_only: true });
+    handlers["GET /api/projects/alpha/search-index"] = () =>
+      semanticIndex({ provider: "openrouter", inherited: { mode: true, provider: false, model: true } });
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    await waitFor(() => expect(modeSelect()).toHaveTextContent("Inherited: Semantic (RAG) from portal defaults"));
+    expect(modeSelect()).toBeDisabled();
+    expect(search().getByRole("combobox", { name: "Embedding provider" })).toBeDisabled();
+    expect(search().getByLabelText("Embedding model")).toBeDisabled();
+    expect(search().getByTestId("search-key")).toHaveTextContent("OpenRouter key: set");
+    expect(search().queryByRole("button", { name: "Save" })).toBeNull();
+    expect(search().queryByRole("button", { name: /^Reset/ })).toBeDisabled();
+    expect(await index().findByTestId("search-index-line")).toHaveTextContent("312 of 314 commits indexed, 2 failed");
+    expect(index().getByRole("button", { name: "Update index" })).toBeDisabled();
+  });
+
+  it("the index line loads behind a skeleton, and a failed load can be retried", async () => {
+    let release: (value: Response) => void = () => {};
+    handlers["GET /api/projects/alpha/search-index"] = () => new Promise<Response>((resolve) => (release = resolve));
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    expect(index().getByRole("status")).toHaveTextContent("Loading the search index");
+    expect(index().queryByRole("button", { name: "Update index" })).toBeNull();
+    release(json({ error: "boom" }, 500));
+    expect(await index().findByText("Couldn't load the search index")).toBeInTheDocument();
+    handlers["GET /api/projects/alpha/search-index"] = () => searchIndex();
+    await user.click(index().getByRole("button", { name: "Retry" }));
+    expect(await index().findByTestId("search-index-line")).toHaveTextContent("Keyword search needs no index.");
+  });
+
+  it("org defaults: Keyword and Semantic only, the inherit note, no index block and no button", async () => {
+    handlers["PUT /api/portal/defaults"] = (body) => ({
+      config: body?.config ?? {},
+      secrets: secrets({ openai: { set: true, hint: "...a1b2" } }),
+      no_provider_key: false,
+    });
+    handlers["GET /api/portal/defaults"] = () => ({
+      config: {},
+      secrets: secrets({ openai: { set: true, hint: "...a1b2" } }),
+      no_provider_key: false,
+      read_only: false,
+    });
+    const user = userEvent.setup();
+    mount("/settings");
+    await screen.findByTestId("search-form");
+    // Keyword mode: the default shows, with nothing else.
+    expect(modeSelect()).toHaveTextContent("Keyword (BM25)");
+    expect(await listed(user, "Search mode")).toEqual(["Keyword (BM25)", "Semantic (RAG)"]);
+    expect(search().queryByRole("combobox", { name: "Embedding provider" })).toBeNull();
+    expect(search().queryByTestId("search-inherit-note")).toBeNull();
+    expect(screen.queryByTestId("search-index")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update index" })).toBeNull();
+
+    // Semantic mode: the fields, the key of the defaults, and the note for the projects that inherit.
+    await pick(user, "Search mode", "Semantic (RAG)");
+    await pick(user, "Embedding provider", "OpenAI");
+    expect(search().queryByTestId("overridden-here")).toBeNull();
+    expect(search().getByTestId("search-key")).toHaveTextContent("OpenAI key: set");
+    expect(search().getByTestId("search-inherit-note")).toHaveTextContent(
+      "Projects that inherit this start indexing at their next scan or search. Each project's budget applies.",
+    );
+    await user.type(search().getByLabelText("Embedding model"), "text-embedding-3-large");
+    await user.click(search().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/portal/defaults")).toHaveLength(1));
+    expect(calls("PUT", "/api/portal/defaults")[0].body).toEqual({
+      config: { search: { mode: "semantic", provider: "openai", model: "text-embedding-3-large" } },
+    });
+    expect(screen.queryByTestId("search-index")).toBeNull();
+    expect(log.some((c) => c.path.includes("/search-index"))).toBe(false);
+
+    await pick(user, "Embedding provider", "OpenRouter");
+    const key = search().getByTestId("search-key");
+    expect(key).toHaveTextContent("OpenRouter key: missing - add it under Models and keys");
+    expect(within(key).getByRole("link", { name: "Models and keys" })).toHaveAttribute("href", "/settings?section=models");
+  });
+
+  it("production names the organization in the inherit labels", async () => {
+    handlers["GET /api/portal/state"] = () => prodState("owner");
+    handlers["GET /api/projects/alpha"] = () => project({ source: "github" });
+    handlers["GET /api/portal/defaults"] = () => SEMANTIC_DEFAULTS;
+    handlers["GET /api/projects/alpha/search-index"] = () => semanticIndex();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    await waitFor(() => expect(modeSelect()).toHaveTextContent("Inherited: Semantic (RAG) from the organization"));
+    expect(search().getByRole("combobox", { name: "Embedding provider" })).toHaveTextContent(
+      "Inherited: OpenAI from the organization",
+    );
   });
 });
 

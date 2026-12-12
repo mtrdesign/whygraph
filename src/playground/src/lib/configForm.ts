@@ -34,6 +34,16 @@ export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 /** The chat modes (`MODE_IDS` in `core/config.py`), in the order the select lists them. */
 export const MODE_IDS = ["engineer", "lead"] as const;
 
+/** The search modes (`SEARCH_MODES` in `core/config.py`), in the order the select lists them. */
+export const SEARCH_MODES = ["keyword", "semantic"] as const;
+/** Providers that offer embeddings (`EMBED_PROVIDERS` in `core/config.py`). */
+export const EMBED_PROVIDERS = ["openai", "openrouter", "ollama"];
+/** The model used when `[search].model` is unset (`DEFAULT_EMBED_MODELS` in `services/llm/embedding.py`); Ollama has none. */
+export const DEFAULT_EMBED_MODELS: Record<string, string> = {
+  openai: "text-embedding-3-small",
+  openrouter: "openai/text-embedding-3-small",
+};
+
 /** The Chat task's pick: a model, plus `[chat].effort` and `[chat].mode` ("" = unset, inherit). */
 export interface ChatPick extends ModelPick {
   effort: string;
@@ -94,6 +104,12 @@ export interface ConfigFormValues {
   maxDepth: string;
   /** `[rationale].org_max_depth`, the org defaults only; "" = the default (Medium). */
   orgMaxDepth: string;
+  /** `[search].mode` of this layer; "" = not set here (a project inherits it; the default is keyword). */
+  searchMode: string;
+  /** `[search].provider` of this layer; "" = not set here. */
+  searchProvider: string;
+  /** `[search].model` of this layer; "" = not set here (the provider's default applies). */
+  searchModel: string;
 }
 
 /**
@@ -172,6 +188,9 @@ export function layerToValues(layer: ConfigDict): ConfigFormValues {
     depth: str(obj(layer.rationale).depth),
     maxDepth: str(obj(layer.rationale).max_depth),
     orgMaxDepth: str(obj(layer.rationale).org_max_depth),
+    searchMode: str(obj(layer.search).mode),
+    searchProvider: str(obj(layer.search).provider),
+    searchModel: str(obj(layer.search).model),
   };
 }
 
@@ -206,7 +225,15 @@ function prune(root: Record<string, unknown>, key: string) {
 export function valuesToLayer(
   base: ConfigDict,
   v: ConfigFormValues,
-  opts: { scan: boolean; limits?: boolean; areas?: boolean; plans?: boolean; depth?: boolean; ceiling?: boolean },
+  opts: {
+    scan: boolean;
+    limits?: boolean;
+    areas?: boolean;
+    plans?: boolean;
+    depth?: boolean;
+    ceiling?: boolean;
+    search?: boolean;
+  },
 ): ConfigDict {
   const layer = structuredClone(base) as Record<string, Record<string, unknown>>;
 
@@ -280,6 +307,14 @@ export function valuesToLayer(
     if (v.plansOff) plans.dir = "";
     else setOrDrop(plans, "dir", v.plansDir.trim());
     prune(layer, "plans");
+  }
+  // Only the Search section's save writes `[search]`; a key left empty is dropped, so it inherits.
+  if (opts.search) {
+    const search = (layer.search = obj(layer.search));
+    setOrDrop(search, "mode", v.searchMode);
+    setOrDrop(search, "provider", v.searchProvider);
+    setOrDrop(search, "model", v.searchModel.trim());
+    prune(layer, "search");
   }
   // Only the Areas section's save writes `[areas]`; zero rows removes the key.
   if (opts.areas) {
@@ -387,6 +422,9 @@ export const configFormSchema = z.object({
   depth: z.string(),
   maxDepth: z.string(),
   orgMaxDepth: z.string(),
+  searchMode: z.string(),
+  searchProvider: z.string(),
+  searchModel: modelText,
   areas: z.array(areaRow).refine(
     (rows) => new Set(rows.map((r) => r.name.trim())).size === rows.length,
     "Area names must be unique",

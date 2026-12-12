@@ -128,6 +128,38 @@ def test_deep_buries_each_reason_under_style_commits(tmp_path: Path) -> None:
         assert "(25)" in summary
 
 
+def test_past_holds_three_removed_attempts(tmp_path: Path) -> None:
+    """Plan 76: each removed attempt is a pair of commits; the tree is why-bench's."""
+    checkout, repos = _checkout(tmp_path), tmp_path / "repos"
+    _run(checkout, repos)
+    past = repos / "why-bench-past"
+    assert _git("rev-list", "--count", "HEAD", cwd=past).strip() == "168"
+    tree = "HEAD^{tree}"
+    assert _git("rev-parse", tree, cwd=past) == _git(
+        "rev-parse", tree, cwd=repos / "why-bench"
+    )
+    subjects = _git("log", "--format=%s", cwd=past).splitlines()
+    for added, removed in (
+        (
+            "feat(client): cache the responses",
+            "revert(client): remove the response cache",
+        ),
+        (
+            "feat(export): use a semicolon delimiter",
+            "revert(export): remove the semicolon delimiter",
+        ),
+        (
+            "feat(price): add five-cent cash rounding",
+            "revert(price): remove the five-cent cash rounding",
+        ),
+    ):
+        assert subjects.index(removed) == subjects.index(added) - 1
+    bodies = _git("log", "--format=%b", "--grep=^revert(", cwd=past)
+    assert "60 seconds" in bodies
+    assert "splits on commas" in bodies
+    assert "0.025 becomes 0.05" in bodies
+
+
 def test_creates_ui_bench(tmp_path: Path) -> None:
     checkout, repos = _checkout(tmp_path), tmp_path / "repos"
     _run(checkout, repos)

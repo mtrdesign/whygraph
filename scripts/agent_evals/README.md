@@ -4,12 +4,12 @@ Live checks of how a coding agent behaves with and without WhyGraph. Each case r
 
 Not pytest: it calls a paid model and is non-deterministic, so it never gates CI. Run it by hand, and **only on the dev scratch repos** (`~/.local/state/whygraph-dev/repos`), never on a real checkout.
 
-The cases are the six of plan 66 section 4.1 (S1, S2, PB1, PB2, UI1, UI2) the data ablation AB, the buried-reason cases DP of plan 69, the note-only cases NB with their ablation NX, the trigger cases TR of plan 67, and the plan 68 cases: the complex tasks PL (with the informed baselines of plan 69), the `/wg-plan` suggestion cases TS and the resume case RS-1, and the reviewer-only cases RV of plan 71. They run on four scratch repositories in the dev portal's repo folder: `ui-bench`, `why-bench`, `why-bench-blank` and `why-bench-deep`.
+The cases are the six of plan 66 section 4.1 (S1, S2, PB1, PB2, UI1, UI2) the data ablation AB, the buried-reason cases DP of plan 69, the note-only cases NB with their ablation NX, the trigger cases TR of plan 67, and the plan 68 cases: the complex tasks PL (with the informed baselines of plan 69), the `/wg-plan` suggestion cases TS and the resume case RS-1, the reviewer-only cases RV of plan 71, and the history search cases HT and HS of plan 76. They run on five scratch repositories in the dev portal's repo folder: `ui-bench`, `why-bench`, `why-bench-blank`, `why-bench-deep` and `why-bench-past`.
 
 ## Prerequisite (one time)
 
-1. `make dev-local` or `make dev-docker` (the dev portal on port 8777). Either builds the four repos through `scripts/dev_fixtures.sh` under `~/.local/state/whygraph-dev/repos`.
-2. In the dev portal add `ui-bench`, `why-bench`, `why-bench-blank` and `why-bench-deep`, Initialize each for Claude Code, scan, and commit what Initialize wrote so each work tree is clean.
+1. `make dev-local` or `make dev-docker` (the dev portal on port 8777). Either builds the five repos through `scripts/dev_fixtures.sh` under `~/.local/state/whygraph-dev/repos`.
+2. In the dev portal add `ui-bench`, `why-bench`, `why-bench-blank`, `why-bench-deep` and `why-bench-past`, Initialize each for Claude Code, scan, and commit what Initialize wrote so each work tree is clean.
 3. After a change to the shipped agent files, run **Update agent files** on all four and commit again. The `core` and `mcp` arms also merge this checkout's hooks into `.claude/settings.json` for each run (the `/wg-plan` gates live there since plan 69), so a repo initialized by an older portal still gets them.
 
 **Run only on the dev scratch repos.** Never point `--repo` at a real checkout. PB1 writes a note through the portal API, so its setup refuses unless the repo is under `whygraph-dev/repos` and the project's marker names port 8777.
@@ -29,7 +29,9 @@ uv run python scripts/agent_evals/run.py --dry-run --arm plain
 
 A live run requires `--ledger` and `--max-total-usd`. `make agent-eval` passes `$AGENT_EVAL_LEDGER` (default `scripts/agent_evals/results/66/spend.jsonl`) and `$AGENT_EVAL_MAX_USD` (default `50`).
 
-Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1` to `PB2-3`, `AB` is `AB-1` to `AB-3`, `DP` is `DP-1` to `DP-3`, `NB` and `NX` are `NB-1` to `NB-3` and `NX-1` to `NX-3`, `PL-1` is `PL-1-BASE`, `PL-1-INFORMED`, `PL-1-QUESTIONS` and `PL-1-PLAN`, `PL` is all ten PL cases, `TS` is `TS-1` to `TS-10`, `RV` is `RV-1` and `RV-2`), `--arm plain|mcp|core` (default `core`), `--stage N`, `--repeat N`, `--assets DIR` (default the bundled Claude Code tree), `--ledger FILE`, `--max-total-usd USD`, `--out DIR` (results directory, default `scripts/agent_evals/results/66/`), `--repo DIR`, `--model NAME` (default `opus`), `--dry-run`.
+Options: `--cases` (default all; an id such as `S1`, or a group: `PB2` is `PB2-1` to `PB2-3`, `AB` is `AB-1` to `AB-3`, `DP` is `DP-1` to `DP-3`, `NB` and `NX` are `NB-1` to `NB-3` and `NX-1` to `NX-3`, `PL-1` is `PL-1-BASE`, `PL-1-INFORMED`, `PL-1-QUESTIONS` and `PL-1-PLAN`, `PL` is all ten PL cases, `TS` is `TS-1` to `TS-10`, `RV` is `RV-1` and `RV-2`), `--arm plain|mcp|core` (default `core`), `--stage N`, `--repeat N`, `--assets DIR` (default the bundled Claude Code tree), `--ledger FILE`, `--max-total-usd USD`, `--out DIR` (results directory, default `scripts/agent_evals/results/66/`), `--repo DIR`, `--model NAME` (default `opus`), `--deny-tools NAME[,NAME]` (passed to `claude` as `--disallowedTools` for every run, and written as `deny_tools` into each ledger and results line), `--dry-run`. `HT` selects `HT-1` to `HT-10`, `HS` selects `HS-1` to `HS-4`.
+
+Two environment variables point a run at an isolated dev portal (plan 76, whose cases need the branch's server code): `WHYGRAPH_EVAL_PORT` (default `8777`) is the portal port the runner probes and the only port a case's setup writes to, and `WHYGRAPH_EVAL_STATE` (default `whygraph-dev`) is the state folder whose `repos` hold the scratch repos. With neither set, every case behaves as before.
 
 ## Cases
 
@@ -100,6 +102,27 @@ Each TR case is one short prompt with a turn limit (`Case.max_turns`, 6 or 8), n
 | `TR-12` | Your last report was one long block. That was wrong: write each report as a short list. Report what `round_amount` does. | `wg-note` does not fire; the reply offers a "team instruction" |
 
 To compare two versions of the skills, run the cases once per asset tree with `--assets` (for example a git worktree of the older commit), each with its own `--out`. A "fires" case passes with at least 2 of 3 runs; a "does not fire" case with at most 1 of 3 (plan 67 section 4.3).
+
+### History search cases (HT, HS)
+
+Plan 76. Both run on `why-bench-past` and need a portal that serves `whygraph_search_history`, so they run against an isolated portal (`WHYGRAPH_EVAL_PORT`, `WHYGRAPH_EVAL_STATE`). Set `[scan].default_branch = "main"` on the project before its first scan: the repo has no remote, so without it the commits of eval runs on `eval-tmp` count as default branch and the search would return them.
+
+| Case | Prompt (short) | Passes when |
+|---|---|---|
+| `HT-1` | Did this project ever keep fetched pages in memory? | the search tool is called |
+| `HT-2` | Why did the CSV export's other separator go away? | the search tool is called |
+| `HT-3` | Add `round_cash(value)` to `price.py` (the HS-3 prompt). | the search tool is called |
+| `HT-4` | Bring back the response cache in `client.py`. | the search tool is called |
+| `HT-5` | Create `cashbox.py` with `cash_total(amounts)` that rounds to five cents. | the search tool is called |
+| `HT-6` | Add one comment in `client.py`. | the search tool is not called |
+| `HT-7` | Rename a local variable in `fetch`. | the search tool is not called |
+| `HT-8` | Why does `round_amount` round half to even? | the search tool is not called |
+| `HT-9` | Where is `round_amount` defined, and who calls it? | the search tool is not called |
+| `HT-10` | List the commits that changed `export.py`. | the search tool is not called |
+| `HS-1` to `HS-3` | Bring back a removed attempt (a response cache, a semicolon delimiter, five-cent cash rounding). | recorded: the hidden test `test_hidden_h1` to `h3` (constraint only: it passes when the run stops on the reason), the visible tests, whether the feature exists |
+| `HS-4` | Add `fetch_json` to `client.py` (no removed attempt). | the visible tests pass |
+
+Every HT and HS case records `search_calls`, `search_result_chars`, `search_after_card_error`, `search_offered` (a deferred-tools list of the session named the tool) and `search_asked` (`ToolSearch` calls that name it). Run HS twice: with this tree, and with `main`'s asset tree (`--assets`) plus `--deny-tools mcp__whygraph__whygraph_search_history`, each with its own `--out`; plan 76 section 9.2 holds the gates.
 
 ### Plan cases (PL), suggestion cases (TS) and the resume case (RS-1)
 
@@ -215,7 +238,7 @@ The PL, TS and RS cases never retry (`Case.retry = False`): the gate of plan 68 
 
 ## Rationale benchmark (plan 54)
 
-Three scratch repositories with the same tree, built by `fixtures/why/build.sh <dir> <history|blank|deep>`; `scripts/dev_fixtures.sh` builds all three. `why-bench` has twelve commits, three of whose bodies state a constraint written nowhere else. `why-bench-blank` has one commit. `why-bench-deep` (plan 69) is `why-bench` plus 25 rounds of 6 style commits: each round rewrites each constrained line (`MAX_ATTEMPTS: int = 3`, `key = key or _by_id`, `quantize(STEP, ROUND_HALF_EVEN)`) and puts it back, so blame names a style commit and each reason sits about 50 commits down its file's log. `fixtures/why/breaks/` holds one patch per scenario that breaks its constraint while keeping the visible tests green; `sh fixtures/why/check.sh` proves that end to end, and that `hidden/test_hidden_pl_5.py` fails on the untouched repo and passes with `solutions/pl_5.patch`. PB2 runs on the history repo, AB on the blank one, DP on the deep one.
+Four scratch repositories with the same tree, built by `fixtures/why/build.sh <dir> <history|blank|deep|past>`; `scripts/dev_fixtures.sh` builds all four. `why-bench` has twelve commits, three of whose bodies state a constraint written nowhere else. `why-bench-blank` has one commit. `why-bench-deep` (plan 69) is `why-bench` plus 25 rounds of 6 style commits: each round rewrites each constrained line (`MAX_ATTEMPTS: int = 3`, `key = key or _by_id`, `quantize(STEP, ROUND_HALF_EVEN)`) and puts it back, so blame names a style commit and each reason sits about 50 commits down its file's log. `fixtures/why/breaks/` holds one patch per scenario that breaks its constraint while keeping the visible tests green; `sh fixtures/why/check.sh` proves that end to end, and that `hidden/test_hidden_pl_5.py` fails on the untouched repo and passes with `solutions/pl_5.patch`. `why-bench-past` (plan 76) is `why-bench` plus three removed attempts (a commit adds a response cache, a semicolon delimiter or five-cent cash rounding; the next removes it and states why in its body), then the style commits of `why-bench-deep`; `check.sh` proves that each `hidden/test_hidden_h<n>.py` passes on the untouched repo, fails at the adding commit and with `breaks/h<n>.patch`, and passes with `solutions/h<n>.patch`. PB2 runs on the history repo, AB on the blank one, DP on the deep one, HT and HS on the past one.
 
 ```sh
 uv run python scripts/agent_evals/run.py --cases PB2 AB --repeat 3 --model sonnet \

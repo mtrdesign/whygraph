@@ -3,7 +3,10 @@
 # the visible tests pass, the hidden tests pass, and each break patch keeps the
 # visible tests green while failing its hidden test. Each plan 68 task's
 # hidden test (pl_5) fails on the untouched tree and passes with its
-# reference solution (solutions/<name>.patch).
+# reference solution (solutions/<name>.patch). Plan 76's past mode builds to
+# the same tree; each removed attempt's hidden test (h1 to h3) passes on the
+# untouched tree, fails at the commit that added the attempt and with its
+# break patch, and passes with its reference solution.
 set -eu
 
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
@@ -53,6 +56,48 @@ for t in pl_5; do
     run "$w" || bad "visible tests fail after $t.patch"
     cp "$here/hidden/test_hidden_$t.py" "$w/"
     run "$w" "test_hidden_$t" || bad "hidden $t fails after $t.patch"
+done
+
+sh "$here/build.sh" "$work/past" past
+c=$(git -C "$work/past" rev-parse 'HEAD^{tree}')
+[ "$a" = "$c" ] || bad "history and past trees differ ($a vs $c)"
+
+# adding <h>: the subject of the commit that added attempt <h>.
+adding() {
+    case "$1" in
+    h1) echo "feat(client): cache the responses" ;;
+    h2) echo "feat(export): use a semicolon delimiter" ;;
+    h3) echo "feat(price): add five-cent cash rounding" ;;
+    esac
+}
+
+for h in h1 h2 h3; do
+    w="$work/past"
+    cp "$here/hidden/test_hidden_$h.py" "$w/"
+    run "$w" "test_hidden_$h" || bad "hidden $h fails on the untouched past tree"
+    rm -f "$w/test_hidden_$h.py"
+
+    w="$work/added-$h"
+    git clone -q "$work/past" "$w"
+    sha=$(git -C "$w" log --format=%H --fixed-strings --grep="$(adding "$h")")
+    [ -n "$sha" ] || bad "no adding commit for $h"
+    git -C "$w" checkout -q "$sha"
+    cp "$here/hidden/test_hidden_$h.py" "$w/"
+    if run "$w" "test_hidden_$h"; then bad "hidden $h passes at the commit that added the attempt"; fi
+
+    w="$work/break-$h"
+    git clone -q "$work/past" "$w"
+    git -C "$w" apply "$here/breaks/$h.patch" || bad "$h.patch does not apply"
+    run "$w" || bad "visible tests fail after breaks/$h.patch"
+    cp "$here/hidden/test_hidden_$h.py" "$w/"
+    if run "$w" "test_hidden_$h"; then bad "hidden $h still passes after breaks/$h.patch"; fi
+
+    w="$work/solved-$h"
+    git clone -q "$work/past" "$w"
+    git -C "$w" apply "$here/solutions/$h.patch" || bad "solutions/$h.patch does not apply"
+    run "$w" || bad "visible tests fail after solutions/$h.patch"
+    cp "$here/hidden/test_hidden_$h.py" "$w/"
+    run "$w" "test_hidden_$h" || bad "hidden $h fails after solutions/$h.patch"
 done
 
 [ "$fail" = 0 ] && echo "check.sh: ok"

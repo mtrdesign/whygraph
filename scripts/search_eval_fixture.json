@@ -1,0 +1,377 @@
+{
+  "about": "Synthetic data for `scripts/search_eval.py --self-test`: the history of an invented ferry booking service. Every name, commit, pull request and issue is made up. `key` stands for a commit; the script turns it into a 40-digit SHA. `repeat` repeats a description so that six rows pass the result budget. `like_rank` is the answer's place in today's result (null: not returned) and `like_delivered` says whether the answer survives the budget.",
+  "commits": [
+    {
+      "key": "c01",
+      "date": "2026-01-05",
+      "subject": "Initial project skeleton",
+      "body": "",
+      "description": null
+    },
+    {
+      "key": "c02",
+      "date": "2026-01-08",
+      "subject": "Add timetable model and seed data",
+      "body": "",
+      "description": "Adds the Timetable and Sailing tables with a migration, and a seed script that loads the winter schedule for the two island routes."
+    },
+    {
+      "key": "c03",
+      "date": "2026-01-12",
+      "subject": "Parse operator CSV timetables",
+      "body": "",
+      "description": "Introduces a CSV importer that reads the operator's schedule file, normalises departure times to UTC and rejects rows with an unknown berth code."
+    },
+    {
+      "key": "c04",
+      "date": "2026-01-15",
+      "subject": "Booking form with passenger count",
+      "body": "",
+      "description": "Adds the booking form component with fields for route, date and passenger count, and client-side validation that blocks more than nine passengers per booking."
+    },
+    {
+      "key": "c05",
+      "date": "2026-01-19",
+      "subject": "Fix double booking on fast double click",
+      "body": "",
+      "description": "The submit button is now disabled while the request is in flight and the server rejects a second booking with the same idempotency key, so a fast double click no longer creates two tickets."
+    },
+    {
+      "key": "c06",
+      "date": "2026-01-22",
+      "subject": "Send ticket confirmation email",
+      "body": "",
+      "description": "Adds a mailer job that sends the ticket as a PDF attachment after payment succeeds, with a retry queue for bounced messages."
+    },
+    {
+      "key": "c07",
+      "date": "2026-01-26",
+      "subject": "Cache sailing availability",
+      "body": "",
+      "description": "Seat availability for each sailing is cached for thirty seconds, and the cache entry is dropped when a booking or a cancellation changes the count."
+    },
+    {
+      "key": "c08",
+      "date": "2026-01-29",
+      "subject": "Refund flow for cancelled sailings",
+      "body": "",
+      "description": "When an operator cancels a sailing, every paid ticket is refunded through the payment provider and the passenger gets a notice with the refund reference."
+    },
+    {
+      "key": "c09",
+      "date": "2026-02-02",
+      "subject": "Bump dependencies",
+      "body": "",
+      "description": null
+    },
+    {
+      "key": "c10",
+      "date": "2026-02-05",
+      "subject": "Vehicle deck capacity limits",
+      "body": "",
+      "description": "Adds a per-sailing limit for cars and vans on the vehicle deck, checked in the booking transaction so the deck cannot be oversold."
+    },
+    {
+      "key": "c11",
+      "date": "2026-02-09",
+      "subject": "Fix timezone shift in departure board",
+      "body": "",
+      "description": "The departure board rendered times in the browser's zone; it now formats them in the port's local zone, which fixes sailings shown one hour early after the clock change."
+    },
+    {
+      "key": "c12",
+      "date": "2026-02-12",
+      "subject": "Rate limit the login endpoint",
+      "body": "",
+      "description": "Adds a sliding-window limiter to the sign-in route: five failed attempts per account in ten minutes lock further tries and log a security event."
+    },
+    {
+      "key": "c13",
+      "date": "2026-02-16",
+      "subject": "Squash: accessibility pass",
+      "body": "",
+      "description": "Bulk edit."
+    },
+    {
+      "key": "c14",
+      "date": "2026-02-19",
+      "subject": "Weather warning banner",
+      "body": "Shows the harbour master's storm notice above the departure board.",
+      "description": null
+    },
+    {
+      "key": "c15",
+      "date": "2026-02-23",
+      "subject": "Seasonal pricing rules",
+      "body": "",
+      "description": "Fares now come from a rules table keyed by season and passenger type, replacing the hard-coded summer and winter constants."
+    },
+    {
+      "key": "c16",
+      "date": "2026-02-26",
+      "subject": "Fix rounding of child fares",
+      "body": "",
+      "description": "Child fares were rounded per ticket before the group discount; the total is now rounded once at the end, which removes the one-cent drift on family bookings."
+    },
+    {
+      "key": "c17",
+      "date": "2026-03-02",
+      "subject": "QR code on mobile ticket",
+      "body": "",
+      "description": "The mobile ticket page renders a QR code that encodes the booking reference and a signature, so crew can scan it offline at the ramp."
+    },
+    {
+      "key": "c18",
+      "date": "2026-03-05",
+      "subject": "Crew scanner app: offline queue",
+      "body": "Scans are stored locally and uploaded when the handset is back in range.",
+      "description": null
+    },
+    {
+      "key": "c19",
+      "date": "2026-03-09",
+      "subject": "Waitlist for sold-out sailings",
+      "body": "",
+      "description": "Passengers can join a waitlist for a full sailing; when a seat frees up the first person in line gets a hold for fifteen minutes."
+    },
+    {
+      "key": "c20",
+      "date": "2026-03-10",
+      "subject": "Signage: driver for the pier LED display",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a driver for the LED panel, with brightness control and a watchdog that restarts a frozen panel. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c21",
+      "date": "2026-03-11",
+      "subject": "Signage: scroll long destination names",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a scroller for destination names that are wider than the panel. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c22",
+      "date": "2026-03-12",
+      "subject": "Signage: show delay minutes",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a delay column that shows the minutes behind schedule in amber. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c23",
+      "date": "2026-03-13",
+      "subject": "Signage: night dimming schedule",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a dimming schedule that lowers the brightness between dusk and dawn. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c24",
+      "date": "2026-03-14",
+      "subject": "Signage: fallback text when the feed is down",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains a fallback message that it shows when the timetable feed gives no answer. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c25",
+      "date": "2026-03-15",
+      "subject": "Signage: bilingual announcements",
+      "body": "",
+      "description": "The signage service that feeds the pier display gains announcements in two languages that alternate every ten seconds. The pier display keeps its last frame while the service restarts. ",
+      "repeat": 30
+    },
+    {
+      "key": "c26",
+      "date": "2026-03-18",
+      "subject": "Export daily manifest as CSV",
+      "body": "",
+      "description": "Adds an admin export of the passenger manifest for one sailing day, with vehicle registrations, for the port authority."
+    },
+    {
+      "key": "c27",
+      "date": "2026-03-20",
+      "subject": "Fix manifest export encoding",
+      "body": "",
+      "description": "The manifest export now writes UTF-8 with a byte order mark so names with accents open correctly in office tools."
+    },
+    {
+      "key": "c28",
+      "date": "2026-03-23",
+      "subject": "Experimental: loyalty points",
+      "body": "",
+      "description": "Adds a loyalty points ledger for frequent passengers.",
+      "on_default_branch": 0
+    },
+    {
+      "key": "c29",
+      "date": "2026-03-25",
+      "subject": "Health check endpoint",
+      "body": "",
+      "description": null
+    },
+    {
+      "key": "c30",
+      "date": "2026-03-27",
+      "subject": "Hold seats during payment",
+      "body": "",
+      "description": "A seat hold row is written when checkout starts and expires after ten minutes, so two passengers cannot pay for the last seat at the same time."
+    }
+  ],
+  "pull_requests": [
+    {
+      "number": 12,
+      "title": "Keyboard navigation and screen reader labels for the booking wizard",
+      "merge_commit": "c13"
+    },
+    {
+      "number": 20,
+      "title": "Manifest export fixes",
+      "merge_commit": "c27"
+    },
+    {
+      "number": 25,
+      "title": "Loyalty points",
+      "merge_commit": "c28"
+    }
+  ],
+  "issues": [
+    {
+      "number": 11,
+      "title": "Keyboard navigation for the booking wizard"
+    },
+    {
+      "number": 19,
+      "title": "Accented passenger names are garbled in the downloaded spreadsheet"
+    },
+    {
+      "number": 24,
+      "title": "Reward frequent travellers"
+    }
+  ],
+  "links": [
+    {
+      "pr": 12,
+      "issue": 11
+    },
+    {
+      "pr": 20,
+      "issue": 19
+    },
+    {
+      "pr": 25,
+      "issue": 24
+    }
+  ],
+  "questions": [
+    {
+      "id": "q01",
+      "question": "timezone departure board",
+      "answers": [
+        "c11"
+      ],
+      "type": "subject",
+      "split": "tune",
+      "like_rank": 1,
+      "like_delivered": true
+    },
+    {
+      "id": "q02",
+      "question": "screen reader labels",
+      "answers": [
+        "c13"
+      ],
+      "type": "subject",
+      "split": "test",
+      "like_rank": 1,
+      "like_delivered": true
+    },
+    {
+      "id": "q03",
+      "question": "Signage",
+      "answers": [
+        "c24"
+      ],
+      "type": "subject",
+      "split": "tune",
+      "like_rank": 2,
+      "like_delivered": true
+    },
+    {
+      "id": "q04",
+      "question": "pier signage",
+      "answers": [
+        "c20"
+      ],
+      "type": "subject",
+      "split": "test",
+      "like_rank": 6,
+      "like_delivered": false
+    },
+    {
+      "id": "q05",
+      "question": "Why do two tickets appear when someone taps pay twice?",
+      "answers": [
+        "c05"
+      ],
+      "type": "reworded",
+      "split": "tune",
+      "like_rank": null,
+      "like_delivered": false
+    },
+    {
+      "id": "q06",
+      "question": "one-cent drift family",
+      "answers": [
+        "c16"
+      ],
+      "type": "reworded",
+      "split": "test",
+      "like_rank": 1,
+      "like_delivered": true
+    },
+    {
+      "id": "q07",
+      "question": "How is a place kept for a traveller while they pay?",
+      "answers": [
+        "c30"
+      ],
+      "type": "reworded",
+      "split": "tune",
+      "like_rank": null,
+      "like_delivered": false
+    },
+    {
+      "id": "q08",
+      "question": "storm notice",
+      "answers": [
+        "c14"
+      ],
+      "type": "undescribed",
+      "split": "test",
+      "like_rank": 1,
+      "like_delivered": true
+    },
+    {
+      "id": "q09",
+      "question": "Is there a route that reports whether the service is alive?",
+      "answers": [
+        "c29"
+      ],
+      "type": "undescribed",
+      "split": "tune",
+      "like_rank": null,
+      "like_delivered": false
+    },
+    {
+      "id": "q10",
+      "question": "gift vouchers",
+      "answers": [],
+      "type": "no_answer",
+      "split": "test",
+      "like_rank": null,
+      "like_delivered": false
+    }
+  ]
+}

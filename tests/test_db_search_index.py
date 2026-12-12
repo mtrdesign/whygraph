@@ -14,6 +14,7 @@ from whygraph.core.config import Config
 from whygraph.db import engine as db_engine
 from whygraph.db.bootstrap import alembic_config
 from whygraph.db.search_index import (
+    COMMIT_FTS_STATEMENTS,
     COMMIT_FTS_TRIGGERS,
     commit_fts_ok,
     rebuild_commit_fts,
@@ -95,6 +96,45 @@ def test_migration_indexes_existing_rows_across_a_rowid_gap(
     for sha, word in [("s1", "alpha"), ("s3", "charlie"), ("s4", "delta")]:
         assert _match(migrated, word) == [sha]
     assert _match(migrated, "bravo") == []
+
+
+def test_an_interrupted_migration_can_run_again(_db: Path) -> None:
+    # SQLite commits each CREATE on its own. A migration that stopped during
+    # the rebuild left the table and the three triggers with an empty index
+    # and the old revision; the next upgrade then failed on "table commit_fts
+    # already exists", at every start of the project.
+    command.upgrade(alembic_config(), PARENT)
+    db_engine._reset_engine()
+    conn = sqlite3.connect(_db)
+    for sha, word in [("s1", "alpha"), ("s2", "bravo"), ("s3", "charlie")]:
+        _insert(conn, sha, f"fix {word}")
+    conn.commit()
+    for statement in COMMIT_FTS_STATEMENTS[:-1]:  # all but the rebuild
+        conn.execute(statement)
+    conn.commit()
+    assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+        (PARENT,)
+    ]
+    assert _match(conn, "alpha") == []  # the index is empty
+    conn.close()
+
+    command.upgrade(alembic_config(), "head")
+    db_engine._reset_engine()
+
+    conn = sqlite3.connect(_db)
+    try:
+        assert _ok(conn)
+        for sha, word in [("s1", "alpha"), ("s2", "bravo"), ("s3", "charlie")]:
+            assert _match(conn, word) == [sha]
+        names = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")
+        }
+        assert set(COMMIT_FTS_TRIGGERS) <= names
+        _insert(conn, "s4", "fix delta")  # the triggers work
+        assert _match(conn, "delta") == ["s4"]
+    finally:
+        conn.close()
 
 
 def test_trigger_round_trip(migrated: sqlite3.Connection) -> None:

@@ -26,7 +26,7 @@ notes back to your machine, or to seed a second portal. To move a **whole** port
 and the imported descriptions at once. Vectors are derived data: a bundle never holds them, and the
 target does not get the source's search mode. If the target is in semantic mode, its next index
 update embeds again the commits whose description the import changed, on the target's key and budget
-(the update starts at the next scan or search, or with **Update index**).
+(the update starts at the next scan, or with **Update index**).
 
 A confirmed suggested note travels without its quote and without the list of sources that were already
 read, so **Suggest notes** on the target can propose a rule again. A bundle that holds one needs a target

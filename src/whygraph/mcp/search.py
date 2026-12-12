@@ -35,12 +35,13 @@ The :data:`VECTOR_CANDIDATES` nearest commits and the first
 :data:`KEYWORD_CANDIDATES` rows of the keyword list are merged by reciprocal
 rank fusion. A row that only the vectors found says ``match: "semantic"``.
 
-The semantic mode never fails a search. With no usable provider or key, with
-no vector in the current space yet, over a hard-stopped budget, on a timeout
-and on any other provider error, the keyword list answers and the result
-names the reason (:data:`SEMANTIC_FALLBACKS`). The one provider call of a
-search is :func:`_embed_query`, recorded with
-:func:`~whygraph.core.usage.record_usage` (task ``embed``).
+The semantic mode never fails a search. With no usable provider or key, while
+less than :data:`MIN_COVERAGE` of the default branch has a row in the current
+space, over a hard-stopped budget, on a timeout and on any other provider
+error, the keyword list answers and the result names the reason
+(:data:`SEMANTIC_FALLBACKS`). The one provider call of a search is
+:func:`_embed_query`, recorded with :func:`~whygraph.core.usage.record_usage`
+(task ``embed``).
 """
 
 from __future__ import annotations
@@ -106,6 +107,17 @@ VECTOR_CANDIDATES = 50
 KEYWORD_CANDIDATES = 50
 """How many rows of the keyword list the fusion reads."""
 
+MIN_COVERAGE = 0.9
+"""The share of the default branch that must have a row before the vectors rank.
+
+Counted as ``(embedded + failed) / total``. Below it the nearest vectors are
+only the nearest of the part that is embedded, and they would take the first
+places of every result; the keyword list answers instead (``indexing``).
+"""
+
+VECTOR_CHUNK = 500
+"""How many commits :func:`vector_ranked` reads and scores at a time."""
+
 QUERY_TIMEOUT_SEC = 3.0
 """The timeout of the one provider call of a semantic search; no retries."""
 
@@ -132,7 +144,8 @@ SEMANTIC_FALLBACKS: tuple[str, ...] = (
 
 ``no_key``: ``[search]`` names no usable provider or model, the key is missing
 or the provider refused it. ``indexing``: no commit has a vector in the
-current space yet. ``budget``: an exhausted hard-stopped budget. ``timeout``:
+current space yet, or less than :data:`MIN_COVERAGE` of the default branch has
+a row in it. ``budget``: an exhausted hard-stopped budget. ``timeout``:
 the provider did not answer in :data:`QUERY_TIMEOUT_SEC` or could not be
 reached. ``provider_error``: any other failure of the query embed.
 """
@@ -266,7 +279,8 @@ def parse_query(query: str | None) -> ParsedQuery:
     Parameters
     ----------
     query : str or None
-        The caller's text. A ``"quoted span"`` stays one phrase.
+        The caller's text. A ``"quoted span"`` stays one phrase. NUL
+        characters are removed.
 
     Returns
     -------
@@ -274,7 +288,9 @@ def parse_query(query: str | None) -> ParsedQuery:
         Empty when ``query`` holds no term.
     """
     like_terms: list[str] = []
-    for phrase, word in _TOKEN.findall(query or ""):
+    # A NUL ends the text for SQLite: the full-text parser then sees an open
+    # quote, and a LIKE pattern is cut short. It is never part of a word.
+    for phrase, word in _TOKEN.findall((query or "").replace("\x00", "")):
         term = " ".join(phrase.split()) if phrase else word
         if term:
             like_terms.append(term)
@@ -452,7 +468,7 @@ def keyword_ranked(
         except DatabaseError as exc:
             if _commit_table_missing(exc):
                 raise
-            _log.warning("find changes: the full-text index is unreadable: %s", exc)
+            _log_index_error(exc)
             fallback = FALLBACK_INDEX_ERROR
             rows.clear()
             seen.clear()
@@ -470,10 +486,23 @@ def keyword_ranked(
                 MATCH_SOME,
             )
         except DatabaseError as exc:
-            _log.warning("find changes: the full-text index is unreadable: %s", exc)
+            _log_index_error(exc)
             fallback = FALLBACK_INDEX_ERROR
             rows = [row for row in rows if row[1] == MATCH_ALL]
     return KeywordResult(rows=rows, fallback=fallback)
+
+
+def _log_index_error(exc: DatabaseError) -> None:
+    """Warn that the full-text index could not be read.
+
+    Only the two class names: the text of a SQLAlchemy error holds the
+    statement and its parameters, and so the caller's query.
+    """
+    _log.warning(
+        "find changes: the full-text index is unreadable (%s: %s)",
+        type(exc).__name__,
+        type(getattr(exc, "orig", None)).__name__,
+    )
 
 
 def _commit_table_missing(exc: DatabaseError) -> bool:
@@ -490,7 +519,9 @@ def _embed_query(query_text: str) -> np.ndarray:
 
     One provider call with a timeout of :data:`QUERY_TIMEOUT_SEC` and no
     retries, recorded right after it returns under the usage sink that the
-    caller bound (in Chat, the turn's member sink).
+    caller bound (in Chat, the turn's member sink). A call that the provider
+    answered with a vector that cannot be used is recorded too, before its
+    error is raised.
 
     Returns
     -------
@@ -504,9 +535,25 @@ def _embed_query(query_text: str) -> np.ndarray:
     """
     client = make_embedding_client(get_config())
     started = time.monotonic()
-    response = client.embed(
-        [query_text], purpose="query", timeout=QUERY_TIMEOUT_SEC, max_retries=0
-    )
+    try:
+        response = client.embed(
+            [query_text], purpose="query", timeout=QUERY_TIMEOUT_SEC, max_retries=0
+        )
+    except LlmError as exc:
+        # The provider answered, but its vector cannot be used: the call is
+        # metered all the same (`billed`, see the embedding port).
+        response = getattr(exc, "billed", None)
+        if response is None:
+            raise
+        record_usage(
+            "embed",
+            response,
+            provider=client.provider,
+            model_requested=client.model,
+            subject=QUERY_SUBJECT,
+            started=started,
+        )
+        raise
     record_usage(
         "embed",
         response,
@@ -562,7 +609,9 @@ def vector_ranked(
 
     Only the commits that pass ``conditions`` are read and scored, so the
     ``count`` nearest are the nearest **inside** the filter set: a closer
-    vector outside it cannot take a place.
+    vector outside it cannot take a place. The vectors are read and scored
+    :data:`VECTOR_CHUNK` commits at a time and only the best ``count`` are
+    kept, so the memory in use does not grow with the history.
 
     Parameters
     ----------
@@ -582,32 +631,40 @@ def vector_ranked(
     Returns
     -------
     tuple
-        ``(shas, authored_at)``: the SHAs, nearest first (ties to the newest),
-        and the ``authored_at`` of every commit inside the filters, by SHA.
+        ``(shas, authored_at)``: the SHAs, nearest first (ties to the newest,
+        then by SHA), and the ``authored_at`` of every commit inside the
+        filters, by SHA.
     """
     authored_at = dict(
         session.exec(select(Commit.sha, Commit.authored_at).where(*conditions)).all()
     )
-    if not authored_at:
+    if not authored_at or count <= 0:
         return [], authored_at
-    shas, matrix = load_vectors(
-        session, space, list(authored_at), dims=int(query_vector.shape[0])
-    )
-    if not shas:
-        return [], authored_at
-    scores = matrix @ query_vector.astype(np.float32, copy=False)
-    if len(shas) > count:
-        # Every row that scores as well as the count-th best, so a tie at the
-        # cut is decided by the newest rule below, not by the partition.
-        floor = np.partition(scores, len(shas) - count)[len(shas) - count]
-        nearest = np.flatnonzero(scores >= floor)
-    else:
-        nearest = np.arange(len(shas))
-    best = sorted(shas[i] for i in nearest)
-    best.sort(key=lambda sha: authored_at.get(sha) or "", reverse=True)
-    score_of = {shas[i]: float(scores[i]) for i in nearest}
-    best.sort(key=lambda sha: score_of[sha], reverse=True)
-    return best[:count], authored_at
+    query = query_vector.astype(np.float32, copy=False)
+    dims = int(query.shape[0])
+    inside = sorted(authored_at)
+    # The best `count` so far, as (sha, score). The full matrix is never
+    # built: one chunk of vectors is in memory at a time.
+    best: list[tuple[str, float]] = []
+    for start in range(0, len(inside), VECTOR_CHUNK):
+        shas, matrix = load_vectors(
+            session, space, inside[start : start + VECTOR_CHUNK], dims=dims
+        )
+        if not shas:
+            continue
+        scores = matrix @ query
+        best.extend(
+            (sha, float(score))
+            for sha, score in zip(shas, scores)
+            if np.isfinite(score)  # a damaged row never ranks
+        )
+        # Stable sorts, the last key first: SHA, newest, score. A tie at the
+        # cut is therefore decided by the newest rule, in every chunk.
+        best.sort(key=lambda row: row[0])
+        best.sort(key=lambda row: authored_at.get(row[0]) or "", reverse=True)
+        best.sort(key=lambda row: row[1], reverse=True)
+        del best[count:]
+    return [sha for sha, _score in best], authored_at
 
 
 def fuse(
@@ -737,7 +794,9 @@ def semantic_ranked(
     Notes
     -----
     In order: resolve the space (``no_key``), count the vectors
-    (``indexing``), ask the budget (``budget``), embed the query
+    (``indexing`` when there is none, or while ``(embedded + failed) /
+    total`` is below :data:`MIN_COVERAGE`; no query embed then), ask the
+    budget (``budget``), embed the query
     (``timeout``, ``no_key``, ``provider_error``), score the vectors of the
     commits inside the filters, build the keyword list for
     :data:`KEYWORD_CANDIDATES` rows, fuse. After a fused result and after
@@ -762,9 +821,11 @@ def semantic_ranked(
         space = space_key(get_config())
     except LlmError:
         return keyword_answer(FALLBACK_NO_KEY, None)
-    embedded, _failed, total = coverage(session, space)
+    embedded, failed, total = coverage(session, space)
     counts = (embedded, total)
-    if not embedded:
+    if not embedded or (embedded + failed) / max(total, 1) < MIN_COVERAGE:
+        # A small part of the history has vectors: its nearest rows would
+        # take the first places of every result. The words answer alone.
         result = keyword_answer(FALLBACK_INDEXING, counts)
         _request_sync_if_behind(session, space)
         return result

@@ -73,6 +73,10 @@ class FakeProvider:
         self.purposes: list[str] = []
         self.options: list[tuple[float | None, int | None]] = []
         self.refuse = lambda text: False  # noqa: E731 -- a per-test rule
+        # What a refused call raises: HTTP 400 unless a test sets another.
+        self.refusal = lambda: LlmError(  # noqa: E731
+            "openai embeddings error: HTTP 400", code=EMBED_BAD_REQUEST
+        )
         self.fail: dict[int, BaseException] = {}  # by 1-based call number
         self.before_call = lambda number: None  # noqa: E731
         self.after_call = lambda number: None  # noqa: E731
@@ -96,7 +100,7 @@ class FakeClient(EmbeddingClient):
         if number in wire.fail:
             raise wire.fail[number]
         if any(wire.refuse(text) for text in texts):
-            raise LlmError("openai embeddings error: HTTP 400", code=EMBED_BAD_REQUEST)
+            raise wire.refusal()
         wire.after_call(number)
         return EmbeddingResponse(
             vectors=np.vstack([_vector(self.model, text) for text in texts]),
@@ -185,6 +189,14 @@ def sink():
 
 def _sha(number: int) -> str:
     return f"{number:040x}"
+
+
+POISON = "POISON in a subject that is longer than the others"
+"""The subject of a commit that the fake provider refuses.
+
+Longer than ``change number <n>``: a failed batch sends its shortest text
+alone as a probe, and the refused text must not be that probe.
+"""
 
 
 def _commit(number: int, **fields) -> Commit:  # noqa: ANN003
@@ -528,7 +540,7 @@ def test_a_400_on_one_text_leaves_the_other_63_embedded(
 ) -> None:
     _add_commits(BATCH_MAX_TEXTS)
     with get_session() as session:
-        session.get(Commit, _sha(20)).subject = "POISON"
+        session.get(Commit, _sha(20)).subject = POISON
     project.wire.refuse = lambda text: "POISON" in text
 
     result = sync_embeddings()
@@ -540,14 +552,18 @@ def test_a_400_on_one_text_leaves_the_other_63_embedded(
     bad = rows[_sha(20)]
     assert (bad.status, bad.vector, bad.dims) == ("rejected", None, 0)
     assert (
-        bad.text_hash == hashlib.sha256(f"{OPENAI_SPACE}\nPOISON".encode()).hexdigest()
+        bad.text_hash
+        == hashlib.sha256(f"{OPENAI_SPACE}\n{POISON}".encode()).hexdigest()
     )
     assert sum(row.status == "ok" for row in rows.values()) == 63
-    # Halves down to one text: 64, 32, 16, 8, 4, 2, 1 with the bad text, and
-    # the other half of each split. Only the good halves are billed.
-    assert len(project.wire.calls) == 13
-    assert sum(call == ["POISON"] for call in project.wire.calls) == 1
-    assert len(sink.records) == 6
+    # The batch of 64 is refused, and its shortest text passes alone (the
+    # probe). The other 63 go in halves down to one text: 32, 16, 8, 4, 2, 1
+    # with the bad text, and the other half of each split. Only the probe
+    # and the good halves are billed.
+    assert len(project.wire.calls[1]) == 1  # the probe
+    assert len(project.wire.calls) == 14
+    assert sum(call == [POISON] for call in project.wire.calls) == 1
+    assert len(sink.records) == 7
 
 
 def test_a_rejected_row_is_skipped_then_retried_on_request(
@@ -555,7 +571,7 @@ def test_a_rejected_row_is_skipped_then_retried_on_request(
 ) -> None:
     _add_commits(4)
     with get_session() as session:
-        session.get(Commit, _sha(2)).subject = "POISON"
+        session.get(Commit, _sha(2)).subject = POISON
     project.wire.refuse = lambda text: "POISON" in text
     sync_embeddings()
     calls = len(project.wire.calls)
@@ -566,11 +582,13 @@ def test_a_rejected_row_is_skipped_then_retried_on_request(
     assert (again.embedded, again.rejected, again.error) == (0, 0, None)
     assert len(project.wire.calls) == calls
 
-    # "Update index" tries it once, and a second refusal does not loop.
+    # "Update index" tries it once, and a second refusal does not loop. A
+    # batch of one text has no probe: the space holds vectors, so the
+    # refusal is the text's.
     retried = sync_embeddings(retry_rejected=True)
     assert (retried.embedded, retried.rejected) == (0, 1)
-    assert retried.error == "input_rejected"
-    assert project.wire.calls[calls:] == [["POISON"]]
+    assert (retried.stop, retried.error) == (None, "input_rejected")
+    assert project.wire.calls[calls:] == [[POISON]]
     assert _rows()[_sha(2)].text_hash != ""
     assert sync_embeddings().rejected == 0
     assert len(project.wire.calls) == calls + 1
@@ -588,9 +606,10 @@ def test_a_rejected_row_is_tried_again_when_its_text_changes(
 ) -> None:
     _add_commits(2)
     with get_session() as session:
-        session.get(Commit, _sha(1)).subject = "POISON"
+        session.get(Commit, _sha(1)).subject = POISON
     project.wire.refuse = lambda text: "POISON" in text
     sync_embeddings()
+    assert _rows()[_sha(1)].status == "rejected"
     with get_session() as session:
         session.get(Commit, _sha(1)).subject = "a clean subject"
     assert sync_embeddings().embedded == 1
@@ -659,13 +678,14 @@ def test_a_429_after_a_split_keeps_the_half_that_was_embedded(
 ) -> None:
     _add_commits(4)
     with get_session() as session:
-        session.get(Commit, _sha(1)).subject = "POISON"  # the oldest: last in a batch
+        session.get(Commit, _sha(1)).subject = POISON  # the oldest: last in a batch
     project.wire.refuse = lambda text: "POISON" in text
-    project.wire.fail[3] = LlmError("HTTP 429", code=EMBED_RATE_LIMITED)
+    project.wire.fail[4] = LlmError("HTTP 429", code=EMBED_RATE_LIMITED)
 
     result = sync_batch()
 
-    # Call 1: all four, refused. Call 2: the first half, embedded. Call 3: 429.
+    # Call 1: all four, refused. Call 2: the probe, embedded. Call 3: the
+    # first half of the other three, embedded. Call 4: 429.
     assert (result.embedded, result.rejected) == (2, 0)
     assert (result.stop, result.error, result.remaining) == (
         "rate_limited",
@@ -694,7 +714,9 @@ def test_a_provider_failure_is_a_fixed_code(
     code: str,
 ) -> None:
     _add_commits(2)
-    project.wire.fail[1] = failure
+    # The second call is the probe of a failure with no known cause; a
+    # failure with a known cause ends the batch at the first call.
+    project.wire.fail[1] = project.wire.fail[2] = failure
 
     with caplog.at_level(logging.DEBUG, logger="whygraph"):
         result = sync_embeddings()
@@ -704,8 +726,198 @@ def test_a_provider_failure_is_a_fixed_code(
     assert result.embedded == 0
     assert _rows() == {}
     assert sink.records == []
+    assert len(project.wire.calls) == (2 if code == "unexpected" else 1)
     assert "SECRET-INTERNAL" not in repr(result)
     assert "SECRET-INTERNAL" not in caplog.text
+
+
+def test_a_model_the_provider_refuses_marks_no_commit_and_keeps_the_old_space(
+    project: Project, sink: CaptureSink
+) -> None:
+    # A complete index, then a change to a model that the provider answers
+    # with HTTP 400 for every text (an unknown model, for example).
+    _add_commits(BATCH_MAX_TEXTS + 6)
+    with get_session() as session:
+        session.get(Commit, _sha(3)).subject = ""  # an empty text, no call
+    assert sync_embeddings().stop is None
+    before = _rows(OPENAI_SPACE)
+    calls, billed = len(project.wire.calls), len(sink.records)
+    project.configure(LARGE)
+    project.wire.refuse = lambda text: True
+
+    result = sync_embeddings()
+
+    assert (result.stop, result.error) == ("bad_request", "bad_request")
+    assert "bad_request" in ERROR_CODES
+    assert (result.embedded, result.rejected, result.deleted) == (0, 0, 0)
+    # The batch, then its shortest text alone: two calls, and no bisection.
+    assert len(project.wire.calls) == calls + 2
+    assert len(project.wire.calls[-1]) == 1
+    assert len(sink.records) == billed
+    # No row in the new space, not even for the empty text, and the old
+    # space is whole: searches keep their vectors when the model is put back.
+    assert _rows(LARGE_SPACE) == {}
+    after = _rows(OPENAI_SPACE)
+    assert set(after) == set(before)
+    assert all(after[sha].vector == before[sha].vector for sha in before)
+    assert finish_sync(LARGE_SPACE) == 0
+    assert _spaces() == {OPENAI_SPACE}
+
+    # "Update index" does not turn the refusal into refused commits either.
+    again = sync_embeddings(retry_rejected=True)
+    assert (again.stop, again.rejected) == ("bad_request", 0)
+    assert _rows(LARGE_SPACE) == {}
+
+
+def test_one_refused_text_in_an_empty_space_is_a_stop_not_a_row(
+    project: Project, sink: CaptureSink
+) -> None:
+    # A batch of one text has no probe. With no vector in the space yet, the
+    # refusal may be the request's: nothing is written.
+    _add_commits(1)
+    project.wire.refuse = lambda text: True
+    result = sync_embeddings()
+    assert (result.stop, result.error, result.rejected) == (
+        "bad_request",
+        "bad_request",
+        0,
+    )
+    assert _rows() == {} and len(project.wire.calls) == 1
+
+
+def test_one_text_that_fails_with_a_500_leaves_the_other_63_embedded(
+    project: Project, sink: CaptureSink
+) -> None:
+    _add_commits(BATCH_MAX_TEXTS)
+    with get_session() as session:
+        session.get(Commit, _sha(20)).subject = POISON
+    project.wire.refuse = lambda text: "POISON" in text
+    project.wire.refusal = lambda: LlmError("openai embeddings error: HTTP 500")
+
+    result = sync_embeddings()
+
+    # The same as a refused text: one bad input does not stall the sync.
+    assert (result.embedded, result.rejected) == (63, 1)
+    assert (result.stop, result.error) == (None, "input_rejected")
+    rows = _rows()
+    assert rows[_sha(20)].status == "rejected"
+    assert sum(row.status == "ok" for row in rows.values()) == 63
+    assert sync_embeddings().embedded == 0  # and the next sync has nothing to do
+
+
+def test_a_server_error_on_the_only_new_commit_is_tried_again(
+    project: Project, sink: CaptureSink
+) -> None:
+    _add_commits(3)
+    assert sync_embeddings().embedded == 3
+    _add_commits(1, start=4)
+    project.wire.refuse = lambda text: True
+    project.wire.refusal = lambda: LlmError("openai embeddings error: HTTP 500")
+
+    result = sync_embeddings()
+
+    # One text has no probe, and a 500 may pass next time: no rejected row.
+    assert (result.stop, result.error, result.rejected) == (
+        "unexpected",
+        "unexpected",
+        0,
+    )
+    assert _sha(4) not in _rows()
+
+    project.wire.refuse = lambda text: False
+    assert sync_embeddings().embedded == 1
+    assert _rows()[_sha(4)].status == "ok"
+
+
+def test_a_provider_that_fails_every_call_writes_nothing(
+    project: Project, sink: CaptureSink
+) -> None:
+    _add_commits(BATCH_MAX_TEXTS + 6)
+    with get_session() as session:
+        session.get(Commit, _sha(BATCH_MAX_TEXTS + 6)).subject = ""  # in batch one
+    project.wire.refuse = lambda text: True
+    project.wire.refusal = lambda: RuntimeError("SECRET-INTERNAL")
+
+    result = sync_embeddings()
+
+    assert (result.stop, result.error) == ("unexpected", "unexpected")
+    assert (result.embedded, result.rejected, result.batches) == (0, 0, 1)
+    assert _rows() == {}
+    assert len(project.wire.calls) == 2  # the batch and its probe
+    assert sink.records == []
+
+
+def _unusable(tokens: int) -> LlmError:
+    """The error of a call that the provider answered with unusable vectors."""
+    error = LlmError("openai embeddings error: malformed response")
+    error.billed = EmbeddingResponse(
+        vectors=np.zeros((0, 0), dtype=np.float32),
+        model="text-embedding-3-small-served",
+        input_tokens=tokens,
+    )
+    return error
+
+
+def test_an_answered_call_with_unusable_vectors_is_still_recorded(
+    project: Project, sink: CaptureSink
+) -> None:
+    _add_commits(4)
+    project.wire.fail[1] = _unusable(40)
+
+    result = sync_embeddings()
+
+    # The probe passes, so the other three are embedded in two more calls.
+    assert (result.embedded, result.rejected, result.stop) == (4, 0, None)
+    assert len(project.wire.calls) == 4
+    assert len(sink.records) == 4
+    first = sink.records[0]
+    assert (first.task, first.subject) == ("embed", EMBED_SUBJECT)
+    assert (first.input_tokens, first.model_served) == (
+        40,
+        "text-embedding-3-small-served",
+    )
+
+
+def test_an_unusable_answer_to_the_batch_and_the_probe_bills_both_and_stops(
+    project: Project, sink: CaptureSink
+) -> None:
+    _add_commits(4)
+    project.wire.fail[1] = _unusable(40)
+    project.wire.fail[2] = _unusable(10)
+
+    result = sync_embeddings()
+
+    assert (result.stop, result.error, result.embedded) == (
+        "unexpected",
+        "unexpected",
+        0,
+    )
+    assert _rows() == {}
+    assert [record.input_tokens for record in sink.records] == [40, 10]
+
+
+def test_a_wrong_number_of_vectors_is_recorded_and_probed(
+    project: Project, sink: CaptureSink
+) -> None:
+    _add_commits(3)
+    short = EmbeddingResponse(
+        vectors=np.zeros((1, DIMS), dtype=np.float32),
+        model="text-embedding-3-small-served",
+        input_tokens=30,
+    )
+    real = FakeClient.embed
+
+    def embed(self, texts, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        answer = real(self, texts, **kwargs)
+        return short if len(texts) == 3 else answer
+
+    project._monkeypatch.setattr(FakeClient, "embed", embed)
+
+    result = sync_embeddings()
+
+    assert (result.embedded, result.stop, result.error) == (3, None, None)
+    assert len(project.wire.calls) == 4 and len(sink.records) == 4
+    assert sink.records[0].input_tokens == 30
 
 
 def test_an_unconfigured_provider_makes_no_call(
@@ -804,6 +1016,29 @@ def test_finish_sync_deletes_only_for_the_current_space(
     assert _spaces() == {OPENAI_SPACE, LARGE_SPACE}
     assert finish_sync(LARGE_SPACE) == 3
     assert _spaces() == {LARGE_SPACE}
+
+
+def test_finish_sync_keeps_the_old_space_while_the_new_one_has_no_vector(
+    project: Project, sink: CaptureSink
+) -> None:
+    _add_commits(3)
+    sync_embeddings()
+    project.configure(LARGE)
+    assert finish_sync(LARGE_SPACE) == 0  # no row at all
+    with get_session() as session:
+        session.add(
+            CommitEmbedding(
+                sha=_sha(1),
+                model=LARGE_SPACE,
+                dims=0,
+                text_hash="hash",
+                vector=None,
+                status="rejected",
+                embedded_at="2026-07-30T00:00:00+00:00",
+            )
+        )
+    assert finish_sync(LARGE_SPACE) == 0  # only a refused row
+    assert len(_rows(OPENAI_SPACE)) == 3
 
 
 def test_a_batch_holds_at_most_64_texts_and_200000_bytes(

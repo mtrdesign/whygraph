@@ -660,7 +660,7 @@ says so when the two differ.
 
 **The provider's answer is not trusted.** A `base_url` or an Ollama host is set by an admin and is
 accepted on purpose, as for the other models, so the service behind it can answer anything. Why an
-index update stopped is therefore one of seven fixed codes (`no_key`, `rejected`, `rate_limited`,
+index update stopped is therefore one of eight fixed codes (`no_key`, `rejected`, `bad_request`, `rate_limited`,
 `input_rejected`, `unreachable`, `budget`, `unexpected`), never the provider's text. The provider's
 body and address are not stored, not returned by the API, not written to the log and not given to the
 chat model.

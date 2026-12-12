@@ -12,6 +12,9 @@ in :mod:`whygraph.db.search_index`).
 Rule: a later migration that copies ``commit`` (``batch_alter_table`` with a
 recreate) must drop ``commit_fts`` and its triggers first, then recreate them
 and rebuild, because a copy assigns new rowids and fires no trigger.
+
+The upgrade can run again after it was interrupted: it drops a ``commit_fts``
+and triggers that an earlier, unfinished run left behind.
 """
 
 from typing import Sequence, Union

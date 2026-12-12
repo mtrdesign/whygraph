@@ -6,6 +6,7 @@ const WHAT: Record<string, string> = {
   analyze: "Describe",
   rationale: "Rationale card",
   chat: "Chat",
+  embed: "Search embeddings",
 };
 
 /** Where a call came from, short enough for a table cell. */
@@ -17,7 +18,7 @@ const WHERE: Record<string, string> = {
   agent: "Linked agent",
 };
 
-/** `Describe` / `Rationale card` / `Chat` for a ledger task; an unknown one is shown as sent. */
+/** `Describe` / `Rationale card` / `Chat` / `Search embeddings` for a ledger task; an unknown one is shown as sent. */
 export function whatLabel(task: string): string {
   return WHAT[task] ?? task;
 }

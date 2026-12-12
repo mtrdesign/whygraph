@@ -1100,6 +1100,73 @@ def test_a_full_scan_removes_the_old_inventory(
     assert events[0]["phases"] == ["Structural crawl", "Author identity", "Plans"]
 
 
+# --------------------------------------------------------------------------- #
+# The commit_fts check at the end of a scan
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("trigger", "analyze", "scope", "token", "checked"),
+    [
+        # The automatic quick scans: the check holds the write lock, and
+        # these can end many times an hour.
+        ("hook", False, None, True, False),
+        ("hook", False, None, False, False),
+        ("poll", False, None, True, False),
+        ("sync", False, None, True, False),
+        ("push", False, None, True, False),
+        ("reconcile", False, None, False, False),
+        # The first scan and the runs that a person starts keep it.
+        ("initial", False, None, True, True),
+        ("manual", False, None, True, True),
+        ("manual", False, None, False, True),
+        ("manual", True, None, True, True),
+        ("manual", True, "core", True, True),
+        ("describe", True, "core_commits", True, True),
+        ("describe", False, "core", True, True),
+    ],
+)
+def test_the_index_check_runs_for_every_scan_but_the_quick_ones(
+    trigger: str, analyze: bool, scope: str | None, token: bool, checked: bool
+) -> None:
+    from whygraph.portal.runner import scan_flags
+
+    flags = scan_flags(trigger, analyze, scope=scope, github_token=token)
+    args = child._parse_args(flags)
+    assert (
+        child.checks_commit_fts(
+            skip_analyze=args.skip_analyze, find_core=args.find_core
+        )
+        is checked
+    ), flags
+
+
+@pytest.mark.parametrize(
+    ("argv", "checked"),
+    [
+        (("--skip-analyze", "--no-remote"), False),
+        (("--skip-analyze",), False),
+        (("--skip-analyze", "--find-core", "--no-remote"), True),
+    ],
+)
+def test_a_quick_scan_ends_without_the_index_check(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: tuple[str, ...],
+    checked: bool,
+) -> None:
+    _patch_crawlers(monkeypatch)
+    _with_github(monkeypatch)
+    ran: list[str] = []
+    monkeypatch.setattr(child, "repair_commit_fts", lambda: ran.append("check"))
+
+    status, _events_, _ = _run(capsys, *argv)
+
+    assert status == 0
+    assert ran == (["check"] if checked else [])
+
+
 def test_a_codegraph_only_scan_removes_the_old_inventory(
     codegraph_only_repo: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -135,9 +135,7 @@ def index(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
     monkeypatch.setattr(search_index, "_LAST_ERROR", {})
     monkeypatch.setattr(search_index, "_FAILED_AT", {})
     monkeypatch.setattr(
-        search_index,
-        "_SLOTS",
-        threading.BoundedSemaphore(search_index.MAX_CONCURRENT),
+        search_index, "_SLOTS", search_index._Slots(search_index.MAX_CONCURRENT)
     )
     requests: list[str] = []
     real_request = search_index.request_sync
@@ -239,6 +237,10 @@ def view(t: SimpleNamespace, who: str = "ben") -> dict:
 
 def start(t: SimpleNamespace, reason: str = "scan") -> str:
     return search_index.request_sync(t.state, t.project_id, reason=reason)
+
+
+def start_project(t: SimpleNamespace, project_id: int) -> str:
+    return search_index.request_sync(t.state, project_id, reason="scan")
 
 
 @pytest.fixture
@@ -453,7 +455,8 @@ def test_a_failed_sync_backs_searches_off_and_never_shows_the_provider_text(
         response = call(t, "ben", "GET", S)
     assert t.index.requests == ["search"] * 10
     assert t.index.runs == [t.project_id]  # one sync: the other nine were ignored
-    assert len(t.wire.calls) == 1
+    assert len(t.wire.calls) == 2  # the batch, and its shortest text as a probe
+    assert embedding_rows(t.root) == []  # an outage refuses no commit
     assert response.json()["last_error"] == "unexpected"
     assert response.json()["embedded"] == 0
     assert "SECRET-INTERNAL" not in response.text and "10.0.0.5" not in response.text
@@ -465,7 +468,8 @@ def test_a_failed_sync_backs_searches_off_and_never_shows_the_provider_text(
         accepted = call(t, "ben", "POST", REBUILD)
         assert accepted.status_code == 202, accepted.text
         idle(t.project_id)
-    assert len(t.wire.calls) == 3
+    assert len(t.wire.calls) == 6
+    assert embedding_rows(t.root) == []
     assert "SECRET-INTERNAL" not in accepted.text
     assert "SECRET-INTERNAL" not in caplog.text
     # The provider works again: a member's rebuild clears the error and the backoff.
@@ -477,6 +481,70 @@ def test_a_failed_sync_backs_searches_off_and_never_shows_the_provider_text(
     seam()
     idle(t.project_id)
     assert view(t)["embedded"] == 4
+
+
+def test_a_model_the_provider_refuses_is_bad_request_and_refuses_no_commit(
+    sem: SimpleNamespace,
+) -> None:
+    t = sem
+    assert start(t) == search_index.STARTED
+    idle(t.project_id)
+    assert (view(t)["embedded"], view(t)["last_error"]) == (3, None)
+    calls = len(t.wire.calls)
+    # A model that the provider answers with HTTP 400 for every text.
+    add_commits(t.root, 2, start=10)
+    set_layer(t, LARGE)
+    t.wire.refuse = lambda text: True
+    assert start(t) == search_index.STARTED
+    idle(t.project_id)
+    body = view(t)
+    assert body["last_error"] == "bad_request"
+    assert (body["embedded"], body["failed"], body["total"]) == (0, 0, 5)
+    assert len(t.wire.calls) == calls + 2  # the batch and the probe
+    # No commit is marked as refused, and the old space keeps its vectors.
+    assert embedding_rows(t.root) == [
+        (f"{n:040x}", OPENAI_SPACE, "ok") for n in (1, 2, 3)
+    ]
+    # It is a failure: the searches back off.
+    seam = t.state.contexts.get(t.project_id).request_embed_sync
+    seam()
+    idle(t.project_id)
+    assert len(t.wire.calls) == calls + 2
+    # The provider takes the model: the new space fills, the old one goes.
+    t.wire.refuse = lambda text: False
+    assert call(t, "ben", "POST", REBUILD).status_code == 202
+    idle(t.project_id)
+    body = view(t)
+    assert (body["embedded"], body["failed"], body["last_error"]) == (5, 0, None)
+    assert {space for _sha, space, _status in embedding_rows(t.root)} == {LARGE_SPACE}
+
+
+def test_a_sync_whose_thread_cannot_start_leaves_no_job_behind(
+    sem: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    t = sem
+
+    class NoThread(threading.Thread):
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread: SECRET-INTERNAL")
+
+    with monkeypatch.context() as patch, caplog.at_level(logging.WARNING):
+        patch.setattr(search_index.threading, "Thread", NoThread)
+        assert start(t) == search_index.SKIPPED
+    # Before the fix the job stayed in the map: every later request was
+    # "queued" behind a sync that never ran, and a removal waited for it.
+    assert search_index.running(t.project_id) is False
+    assert search_index._JOBS == {}
+    assert search_index.stop([t.project_id], wait=1) is True
+    assert "no sync thread" in caplog.text and "RuntimeError" in caplog.text
+    assert "SECRET-INTERNAL" not in caplog.text
+    assert t.wire.calls == []
+    # The next request starts a sync.
+    assert start(t) == search_index.STARTED
+    idle(t.project_id)
+    assert view(t)["embedded"] == 3
 
 
 def test_a_sync_stops_on_a_spent_budget(
@@ -569,15 +637,18 @@ def test_a_project_save_starts_a_sync_charged_to_the_member(
     # A linked project is refused before any of this (test_portal_linked_manage).
 
 
-def test_three_projects_run_at_most_two_syncs_at_a_time(
-    acme: SimpleNamespace, production_env: SimpleNamespace
+def test_three_projects_run_at_most_two_batches_at_a_time(
+    acme: SimpleNamespace,
+    production_env: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     t = acme
-    ids = [t.project_id]
+    monkeypatch.setattr(embeddings, "BATCH_MAX_TEXTS", 2)
+    ids = [t.project_id]  # three commits: two batches
     for slug in ("web", "ops"):
         root = make_repo(production_env.tmp, slug)
         ids.append(_insert_project(t.org_id, slug, slug, root, t.ids["ben"]))
-        add_commits(root, 2, slug=slug)
+        add_commits(root, 5, slug=slug)  # three batches
     set_layer(t, OPENAI, project=False)  # all three inherit it
     lock = threading.Lock()
     release = threading.Event()
@@ -603,12 +674,62 @@ def test_three_projects_run_at_most_two_syncs_at_a_time(
         wait_until(lambda: counts["active"] == 2)
         time.sleep(0.6)  # the third waits for a slot: it never reaches the provider
         assert counts == {"active": 2, "peak": 2} and len(t.wire.calls) == 2
+        # A sync that waits for a slot is still a running sync.
         assert all(search_index.running(project_id) for project_id in ids)
     finally:
         release.set()
     idle(*ids)
-    assert len(t.wire.calls) == 3 and counts == {"active": 0, "peak": 2}
+    # Eight batches in all, and never more than two in flight at any moment.
+    assert len(t.wire.calls) == 8 and counts == {"active": 0, "peak": 2}
     search_index.stop(ids, wait=5)
+
+
+def test_a_third_project_gets_a_turn_while_two_long_syncs_run(
+    acme: SimpleNamespace,
+    production_env: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    t = acme
+    monkeypatch.setattr(embeddings, "BATCH_MAX_TEXTS", 2)
+    add_commits(t.root, 57, start=10)  # sixty commits: thirty batches
+    long_ids = [t.project_id]
+    root = make_repo(production_env.tmp, "web")
+    long_ids.append(_insert_project(t.org_id, "web", "web", root, t.ids["ben"]))
+    add_commits(root, 60, slug="web")
+    small_root = make_repo(production_env.tmp, "ops")
+    small = _insert_project(t.org_id, "ops", "ops", small_root, t.ids["ben"])
+    add_commits(small_root, 2, slug="ops")  # one batch
+    set_layer(t, OPENAI, project=False)
+    lock = threading.Lock()
+    counts = {"active": 0, "peak": 0}
+    long_threads = {f"search-index-{project_id}" for project_id in long_ids}
+
+    def before(number: int) -> None:
+        with lock:
+            counts["active"] += 1
+            counts["peak"] = max(counts["peak"], counts["active"])
+        if threading.current_thread().name in long_threads:
+            time.sleep(0.05)  # thirty batches: a sync of 1.5 s or more
+
+    def after(number: int) -> None:
+        with lock:
+            counts["active"] -= 1
+
+    t.wire.before_call, t.wire.after_call = before, after
+    try:
+        for project_id in long_ids:
+            assert start_project(t, project_id) == search_index.STARTED
+        wait_until(lambda: len(t.wire.calls) >= 2)  # both hold a slot
+        assert start_project(t, small) == search_index.STARTED
+        idle(small)
+        # The small sync is complete while both long ones still run: a slot
+        # is held for one batch, and it goes to the sync that waited longest.
+        assert all(search_index.running(project_id) for project_id in long_ids)
+        assert len(embedding_rows(small_root, slug="ops")) == 2
+    finally:
+        search_index.stop(long_ids, wait=10)
+    idle(*long_ids, small)
+    assert counts["peak"] <= search_index.MAX_CONCURRENT
 
 
 # ---------------------------------------------------------------------------

@@ -245,6 +245,15 @@ export function inheritedSearch(orgLayer: ConfigDict | null): { mode: string; pr
   };
 }
 
+/**
+ * Whether a project names an embedding provider other than the one it inherits. Config
+ * layers merge key by key, so the inherited model would then be another provider's: it
+ * must not apply. Never true on the org defaults, which inherit nothing (pass `""`).
+ */
+export function searchProviderChanged(ownProvider: string, orgLayer: ConfigDict | null): boolean {
+  return !!ownProvider && ownProvider !== inheritedSearch(orgLayer).provider;
+}
+
 /** The empty option of a project's search Mode select: the mode it inherits and where from. */
 export function inheritedSearchModeText(orgLayer: ConfigDict | null, mode: string | null | undefined): string {
   return `Inherited: ${searchModeLabel(inheritedSearch(orgLayer).mode)} ${inheritedFrom(mode)}`;
@@ -265,7 +274,8 @@ export function inheritedSearchProviderText(
 
 /**
  * The placeholder of an empty embedding Model field: the inherited model and where
- * from (a project), else the default model of `provider`, which Ollama does not have.
+ * from (a project that keeps the inherited provider), else the default model of
+ * `provider`, which Ollama does not have.
  */
 export function embedModelPlaceholder({
   provider,
@@ -275,6 +285,7 @@ export function embedModelPlaceholder({
 }: {
   /** The provider in effect (this layer's, else the inherited one); "" when none. */
   provider: string;
+  /** A project whose provider is the inherited one: a blank model inherits. */
   projectScope: boolean;
   orgLayer: ConfigDict | null;
   mode: string | null | undefined;

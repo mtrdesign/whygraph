@@ -17,8 +17,11 @@ The contract
   repeats across orgs). A request that arrives while a sync runs sets one
   coalesced rerun flag, and the sync runs once more after it ends, from
   the configuration of that moment.
-* **At most** :data:`MAX_CONCURRENT` **syncs at once**, portal-wide. Each
-  sync has its own daemon thread, never a thread of the request pool.
+* **At most** :data:`MAX_CONCURRENT` **batches at once**, portal-wide. A
+  sync takes a slot for one batch and gives it back, and the slots go to
+  the syncs in the order they asked, so two long syncs never keep a third
+  project waiting for more than a batch. Each sync has its own daemon
+  thread, never a thread of the request pool.
 * **The context is read again before every batch**, from the portal's
   context cache by project id, and the batch runs inside
   :func:`~whygraph.core.context.use_project` with its own usage sink. A
@@ -33,9 +36,11 @@ The contract
 * **Attribution.** A sync that a project ``[search]`` save or "Update
   index" started is charged to that member; one that a scan end or a
   search started is System. Source ``scan``, task ``embed``.
-* **Backoff.** After a failed sync, requests with reason ``search`` for
-  that project are ignored for :data:`SEARCH_BACKOFF_SEC` seconds. A save
-  and "Update index" are not.
+* **Backoff.** After a failed sync (any stop code of a batch: no key, a
+  refused key or request, a rate limit, a spent budget, no connection,
+  ``unexpected``), requests with reason ``search`` for that project are
+  ignored for :data:`SEARCH_BACKOFF_SEC` seconds. A save and "Update
+  index" are not.
 
 The state is in memory, like the scan runner's: the portal is one process.
 :func:`last_error` is one of the fixed codes of
@@ -48,6 +53,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,7 +90,7 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 MAX_CONCURRENT = 2
-"""Syncs at once, portal-wide; the others wait for a slot."""
+"""Batches at once, portal-wide; a sync waits for a slot before each batch."""
 
 SEARCH_BACKOFF_SEC = 600.0
 """How long a failed sync keeps searches from starting the next one."""
@@ -117,7 +123,8 @@ QUEUED = "queued"
 """``request_sync``: a sync runs already; it will run once more after it ends."""
 
 SKIPPED = "skipped"
-"""``request_sync``: nothing to do (not semantic, linked, unknown, or the backoff)."""
+"""``request_sync``: nothing started (not semantic, linked, unknown, the backoff,
+or no thread could start)."""
 
 _COMPLETED = "completed"  # nothing remained; the other spaces were deleted
 _FAILED = "failed"  # a fixed error code ended the sync
@@ -204,8 +211,53 @@ _LAST_ERROR: dict[int, str] = {}
 _FAILED_AT: dict[int, float] = {}
 """Project id -> ``time.monotonic()`` of its last failed sync."""
 
-_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT)
-"""The portal-wide cap on syncs in flight."""
+
+class _Slots:
+    """The batch slots: at most ``count`` held at once, given out in arrival order.
+
+    A plain semaphore lets the thread that released a slot take it again
+    before a waiting thread wakes, so two long syncs could keep every
+    other project waiting. Here a waiter keeps its place in the line
+    between polls, and a slot goes to the head of the line only.
+    """
+
+    def __init__(self, count: int) -> None:
+        self._cond = threading.Condition()
+        self._free = count
+        self._line: deque[object] = deque()
+
+    def acquire(self, halted: Callable[[], bool]) -> bool:
+        """Wait for a slot; ``False`` when ``halted()`` turned true first."""
+        ticket = object()
+        with self._cond:
+            self._line.append(ticket)
+        while True:
+            with self._cond:
+                if self._cond.wait_for(
+                    lambda: self._free > 0 and self._line[0] is ticket,
+                    timeout=SLOT_POLL_SEC,
+                ):
+                    self._line.popleft()
+                    self._free -= 1
+                    # A second free slot is for the next in line.
+                    self._cond.notify_all()
+                    return True
+            # Outside the condition: `halted` takes the runner's lock.
+            if halted():
+                with self._cond:
+                    self._line.remove(ticket)
+                    self._cond.notify_all()
+                return False
+
+    def release(self) -> None:
+        """Give a slot back."""
+        with self._cond:
+            self._free += 1
+            self._cond.notify_all()
+
+
+_SLOTS = _Slots(MAX_CONCURRENT)
+"""The portal-wide cap on batches in flight."""
 
 
 def request_sync(
@@ -237,9 +289,10 @@ def request_sync(
         :data:`STARTED` when a sync started on its own thread;
         :data:`QUEUED` when one runs already and the rerun flag is now
         set; :data:`SKIPPED` when nothing was done: the project is
-        unknown or linked, its resolved mode is not ``semantic``, or a
+        unknown or linked, its resolved mode is not ``semantic``, a
         ``search`` request arrived within :data:`SEARCH_BACKOFF_SEC`
-        seconds of a failed sync.
+        seconds of a failed sync, or the sync's thread could not start
+        (logged; the next request tries again).
 
     Raises
     ------
@@ -284,12 +337,25 @@ def request_sync(
             return QUEUED
         job = _Job(project_id=project_id, run=_Run(request))
         _JOBS[project_id] = job
-    threading.Thread(
-        target=_work,
-        args=(state, job),
-        name=f"search-index-{project_id}",
-        daemon=True,
-    ).start()
+    try:
+        threading.Thread(
+            target=_work,
+            args=(state, job),
+            name=f"search-index-{project_id}",
+            daemon=True,
+        ).start()
+    except Exception as exc:  # noqa: BLE001 -- e.g. no thread can start
+        # The job never ran: leave no trace of it, so the next request starts one.
+        with _LOCK:
+            if _JOBS.get(project_id) is job:
+                del _JOBS[project_id]
+            job.run.ended.set()
+        _log.warning(
+            "search index: no sync thread for project %s (%s)",
+            project_id,
+            type(exc).__name__,
+        )
+        return SKIPPED
     return STARTED
 
 
@@ -365,7 +431,9 @@ def last_error(project_id: int) -> str | None:
     str or None
         One of :data:`whygraph.analyze.embeddings.ERROR_CODES`. A complete
         sync clears it, or leaves ``input_rejected`` when the provider
-        refused a text. A cancelled sync, and one that ended because the
+        refused a text. ``bad_request`` means the provider refused the
+        request itself (for example an unknown model): no commit was
+        marked as refused. A cancelled sync, and one that ended because the
         mode or the space changed, leave it as it was. Lost when the
         portal restarts.
     """
@@ -454,7 +522,7 @@ def _target(project_id: int) -> _Target | None:
 
 
 def _run(state: PortalState, project_id: int, run: _Run) -> _Outcome:
-    """One pass: wait for a slot, then run batches until one says to end."""
+    """One pass: run batches, each in its own slot, until one says to end."""
     target = _target(project_id)
     if target is None:
         return _Outcome(_CANCELLED)
@@ -462,13 +530,7 @@ def _run(state: PortalState, project_id: int, run: _Run) -> _Outcome:
     def halted() -> bool:
         return run.stop.is_set() or state.runner.is_held(target.id, target.org_id)
 
-    while not _SLOTS.acquire(timeout=SLOT_POLL_SEC):
-        if halted():
-            return _Outcome(_CANCELLED)
-    try:
-        return _batches(state, target, run, halted)
-    finally:
-        _SLOTS.release()
+    return _batches(state, target, run, halted)
 
 
 def _sink(
@@ -514,46 +576,55 @@ def _database_ready(state: PortalState, ctx: ProjectContext) -> bool:
 def _batches(
     state: PortalState, target: _Target, run: _Run, halted: Callable[[], bool]
 ) -> _Outcome:
-    """Run batches, each under its own context, usage sink and runner claim."""
+    """Run batches, each under its own slot, context, usage sink and runner claim."""
     space: str | None = None
     first = True
     refused = False
     while True:
-        if halted():
+        # The slot is held for one batch, like the claim, so a long sync
+        # gives the other projects a turn after each batch. It is taken
+        # before the claim: a sync that waits for a slot holds off no removal.
+        slots = _SLOTS
+        if not slots.acquire(halted):
             return _Outcome(_CANCELLED)
         try:
-            ctx = state.contexts.get(target.id)
-        except ProjectNotFound:
-            return _Outcome(_CANCELLED)
-        if ctx.remote is not None or ctx.config.search.mode != SEMANTIC:
-            return _Outcome(_SUPERSEDED)
-        sink = _sink(state, target, ctx, run.request.member)
-        try:
-            # The claim covers every write of the batch, and nothing else:
-            # a removal waits for one batch at most.
-            with (
-                state.runner.claim_project(target.id),
-                use_project(ctx),
-                use_usage_sink(sink),
-            ):
-                if first:
-                    if not _database_ready(state, ctx):
-                        return _Outcome(_CANCELLED)
-                    if run.request.retry_rejected:
-                        try:
-                            requeue_rejected(space_key(ctx.config))
-                        except LlmError:
-                            pass  # the batch reports it
-                    first = False
-                result = sync_batch(expected_space=space)
-                # A batch that did nothing never loops: the sync is over.
-                done = result.stop is None and not (
-                    result.remaining and (result.embedded or result.rejected)
-                )
-                if done and result.space is not None:
-                    finish_sync(result.space)
-        except ProjectBusy:
-            return _Outcome(_CANCELLED)
+            if halted():
+                return _Outcome(_CANCELLED)
+            try:
+                ctx = state.contexts.get(target.id)
+            except ProjectNotFound:
+                return _Outcome(_CANCELLED)
+            if ctx.remote is not None or ctx.config.search.mode != SEMANTIC:
+                return _Outcome(_SUPERSEDED)
+            sink = _sink(state, target, ctx, run.request.member)
+            try:
+                # The claim covers every write of the batch, and nothing else:
+                # a removal waits for one batch at most.
+                with (
+                    state.runner.claim_project(target.id),
+                    use_project(ctx),
+                    use_usage_sink(sink),
+                ):
+                    if first:
+                        if not _database_ready(state, ctx):
+                            return _Outcome(_CANCELLED)
+                        if run.request.retry_rejected:
+                            try:
+                                requeue_rejected(space_key(ctx.config))
+                            except LlmError:
+                                pass  # the batch reports it
+                        first = False
+                    result = sync_batch(expected_space=space)
+                    # A batch that did nothing never loops: the sync is over.
+                    done = result.stop is None and not (
+                        result.remaining and (result.embedded or result.rejected)
+                    )
+                    if done and result.space is not None:
+                        finish_sync(result.space)
+            except ProjectBusy:
+                return _Outcome(_CANCELLED)
+        finally:
+            slots.release()
         if space is None:
             space = result.space
         if result.error == ERROR_INPUT_REJECTED:

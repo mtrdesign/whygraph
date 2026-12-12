@@ -41,6 +41,12 @@ one short transaction.
 An error is reported as one of the fixed codes of :data:`ERROR_CODES`,
 never as exception text: the address of a provider can be set by an
 admin, so its answer must not reach a log, a route or a model.
+
+A failed call is either the fault of one text or of the whole request (an
+unknown model, a provider that is down). :func:`sync_batch` tells the two
+apart with a probe, so a request-level failure never marks commits as
+``rejected`` and one bad text never stops the sync; its notes give the
+rule.
 """
 
 from __future__ import annotations
@@ -116,6 +122,7 @@ STOP_SPACE_CHANGED = "space_changed"
 ERROR_NO_KEY = "no_key"
 ERROR_REJECTED = "rejected"
 ERROR_RATE_LIMITED = "rate_limited"
+ERROR_BAD_REQUEST = "bad_request"
 ERROR_INPUT_REJECTED = "input_rejected"
 ERROR_UNREACHABLE = "unreachable"
 ERROR_BUDGET = "budget"
@@ -125,6 +132,7 @@ ERROR_CODES: tuple[str, ...] = (
     ERROR_NO_KEY,
     ERROR_REJECTED,
     ERROR_RATE_LIMITED,
+    ERROR_BAD_REQUEST,
     ERROR_INPUT_REJECTED,
     ERROR_UNREACHABLE,
     ERROR_BUDGET,
@@ -134,10 +142,19 @@ ERROR_CODES: tuple[str, ...] = (
 
 ``no_key``: no provider, model or key is configured. ``rejected``: the
 provider refused the key. ``rate_limited``: HTTP 429 after the SDK's own
-retries. ``input_rejected``: the provider refused one text, which is now a
-``rejected`` row; the sync goes on. ``unreachable``: a timeout or no
-connection. ``budget``: an exhausted hard-stopped budget. ``unexpected``:
-anything else.
+retries. ``bad_request``: the provider refused the request itself (HTTP
+400, 413 or 422 for every text, for example an unknown model); no row is
+written. ``input_rejected``: the provider refused or failed on one text,
+which is now a ``rejected`` row; the sync goes on. ``unreachable``: a
+timeout or no connection. ``budget``: an exhausted hard-stopped budget.
+``unexpected``: anything else, when it is not the fault of one text.
+"""
+
+_REQUEST_LEVEL: frozenset[str] = frozenset({ERROR_BAD_REQUEST, ERROR_UNEXPECTED})
+"""The failure codes that one text or the whole request can cause.
+
+:func:`sync_batch` probes after one of these. Every other code (no key, a
+refused key, a rate limit, no connection) ends the batch at once.
 """
 
 _REQUEUED_HASH = ""
@@ -160,14 +177,16 @@ class BatchResult:
         Rows written with a vector.
     rejected : int
         Rows written as ``rejected``: an empty text, or a text the
-        provider refused.
+        provider refused or failed on.
     remaining : bool
         ``True`` when another batch may find work. ``False`` only after a
         pass over every default-branch commit found nothing more.
     stop : str or None
         Why the sync must end now: :data:`STOP_NOT_SEMANTIC`,
         :data:`STOP_SPACE_CHANGED`, or one of :data:`ERROR_CODES` except
-        ``input_rejected``. ``None`` when the caller may go on.
+        ``input_rejected``. ``None`` when the caller may go on. With
+        ``bad_request``, and with ``unexpected`` for a failure of the
+        whole request, the batch wrote no row.
     error : str or None
         One of :data:`ERROR_CODES`, or ``None``. ``input_rejected`` is the
         only one that comes with ``stop`` ``None``.
@@ -482,6 +501,8 @@ def _error_code(exc: BaseException) -> str:
     code = getattr(exc, "code", None)
     if code == EMBED_NOT_CONFIGURED:
         return ERROR_NO_KEY
+    if code == EMBED_BAD_REQUEST:
+        return ERROR_BAD_REQUEST
     if code == EMBED_RATE_LIMITED:
         return ERROR_RATE_LIMITED
     if code == EMBED_UNREACHABLE:
@@ -499,10 +520,24 @@ def sync_batch(*, expected_space: str | None = None) -> BatchResult:
     commits and :data:`BATCH_MAX_BYTES` bytes. A commit with an empty text
     gets a ``rejected`` row without a call.
 
-    When the provider refuses the input (HTTP 400), the batch is split in
-    halves, down to single texts; a single refused text becomes a
-    ``rejected`` row and the others are embedded. Every other failure
-    ends the batch: the rows that were embedded before it are written.
+    A call can fail because of one text or because of the whole request.
+    After a refusal (HTTP 400, 413 or 422) or a failure with no known
+    cause (a server error, an answer that cannot be used), the batch sends
+    its shortest text alone, as a probe:
+
+    * the probe fails the same way: the request itself is at fault (an
+      unknown model, a provider that is down). The batch writes no row
+      and answers ``stop`` ``bad_request`` or ``unexpected``;
+    * the probe passes: the rest is split in halves, down to single
+      texts. A single text that still fails becomes a ``rejected`` row
+      and the others are embedded.
+
+    A batch of one text has no probe: a refusal (HTTP 400) is a
+    ``rejected`` row when the space already holds a vector; any other
+    failure, and a refusal in a space with no vector, is a stop with no
+    row, so a server error that passes is tried again by the next sync. A missing or refused key, a rate limit and a provider that
+    cannot be reached end the batch at once: the rows that were embedded
+    before are written.
 
     Parameters
     ----------
@@ -525,8 +560,11 @@ def sync_batch(*, expected_space: str | None = None) -> BatchResult:
     key is found by the first call and answers ``no_key``.
 
     Each provider call uses a timeout of :data:`EMBED_TIMEOUT_SEC` and the
-    SDK's own retries, and is recorded right after it returns. The rows
-    are written in one transaction after the last call.
+    SDK's own retries, and is recorded right after it returns. A call that
+    the provider answered with vectors that cannot be used is recorded
+    too (the error's ``billed`` attribute,
+    :mod:`whygraph.services.llm.embedding`). The rows are written in one
+    transaction after the last call.
     """
     config = get_config()
     if config.search.mode != SEMANTIC:
@@ -555,10 +593,16 @@ def sync_batch(*, expected_space: str | None = None) -> BatchResult:
     embedded: list[tuple[_Item, np.ndarray]] = []
     refused: list[_Item] = []
     error: str | None = None
+    # True once a call of this batch passed: a later failure is one text's.
+    proven = False
+    # The rest of a failed chunk while its shortest text is out as a probe.
+    held: list[_Item] | None = None
     chunks: deque[list[_Item]] = deque([picked.send] if picked.send else [])
     while chunks:
         chunk = chunks.popleft()
         started = time.monotonic()
+        code: str | None = None
+        failure = ""  # what failed, for the log: never the provider's text
         try:
             response = client.embed(
                 [entry.text for entry in chunk],
@@ -566,50 +610,74 @@ def sync_batch(*, expected_space: str | None = None) -> BatchResult:
                 timeout=EMBED_TIMEOUT_SEC,
                 max_retries=None,
             )
-        except LlmError as exc:
-            if getattr(exc, "code", None) == EMBED_BAD_REQUEST:
-                if len(chunk) == 1:
-                    refused.append(chunk[0])
-                else:
-                    half = len(chunk) // 2
-                    chunks.appendleft(chunk[half:])
-                    chunks.appendleft(chunk[:half])
+        except Exception as exc:  # noqa: BLE001 -- reported as a fixed code
+            code, failure = _error_code(exc), type(exc).__name__
+            # An answer whose vectors cannot be used was still answered:
+            # the error carries what the meter needs (`billed`).
+            response = getattr(exc, "billed", None)
+        if response is not None:
+            record_usage(
+                "embed",
+                response,
+                provider=client.provider,
+                model_requested=client.model,
+                subject=EMBED_SUBJECT,
+                started=started,
+            )
+        if code is None:
+            vectors = np.asarray(response.vectors, dtype="<f4")
+            if (
+                vectors.ndim != 2
+                or vectors.shape[0] != len(chunk)
+                or not vectors.shape[1]
+            ):
+                code, failure = ERROR_UNEXPECTED, "answer shape"
+        if code in _REQUEST_LEVEL:
+            if len(chunk) > 1 and not proven:
+                # Is it one text, or the request? Ask with the shortest.
+                probe = min(chunk, key=lambda entry: entry.size)
+                held = [entry for entry in chunk if entry is not probe]
+                chunks.appendleft([probe])
                 continue
-            error = _error_code(exc)
+            if len(chunk) > 1:
+                half = len(chunk) // 2
+                chunks.appendleft(chunk[half:])
+                chunks.appendleft(chunk[:half])
+                continue
+            if proven or (
+                held is None and code == ERROR_BAD_REQUEST and _has_vector(space)
+            ):
+                refused.append(chunk[0])
+                continue
+            # The probe failed too, or this is the only text of the batch and
+            # nothing proves it is at fault (a space with no vector, or a
+            # server error that may pass at the next sync): the request is at
+            # fault. No row is written.
+            _log.warning(
+                "embedding sync stopped: provider=%s code=%s (%s; no row written)",
+                client.provider,
+                code,
+                failure,
+            )
+            return BatchResult(space=space, remaining=True, stop=code, error=code)
+        if code is not None:
+            error = code
             _log.warning(
                 "embedding sync stopped: provider=%s code=%s (%s)",
                 client.provider,
                 error,
-                type(exc).__name__,
+                failure,
             )
             break
-        except Exception as exc:  # noqa: BLE001 -- the embedded rows are still written
-            error = ERROR_UNEXPECTED
-            _log.warning(
-                "embedding sync stopped: provider=%s code=%s (%s)",
-                client.provider,
-                error,
-                type(exc).__name__,
-            )
-            break
-        record_usage(
-            "embed",
-            response,
-            provider=client.provider,
-            model_requested=client.model,
-            subject=EMBED_SUBJECT,
-            started=started,
-        )
-        vectors = np.asarray(response.vectors, dtype="<f4")
-        if vectors.ndim != 2 or vectors.shape[0] != len(chunk) or not vectors.shape[1]:
-            error = ERROR_UNEXPECTED
-            _log.warning(
-                "embedding sync stopped: provider=%s code=%s (answer shape)",
-                client.provider,
-                error,
-            )
-            break
+        proven = True
         embedded.extend(zip(chunk, vectors))
+        if held is not None:
+            # The probe passed: one of the other texts is at fault.
+            rest, held = held, None
+            half = len(rest) // 2
+            chunks.appendleft(rest[half:])
+            if half:
+                chunks.appendleft(rest[:half])
 
     now = datetime.now(timezone.utc).isoformat()
     rejected = [*picked.empty, *refused]
@@ -657,6 +725,20 @@ def sync_batch(*, expected_space: str | None = None) -> BatchResult:
     )
 
 
+def _has_vector(space: str) -> bool:
+    """Whether ``space`` holds at least one ``ok`` row."""
+    with get_session() as session:
+        found = session.exec(
+            select(CommitEmbedding.sha)
+            .where(
+                col(CommitEmbedding.model) == space,
+                col(CommitEmbedding.status) == STATUS_OK,
+            )
+            .limit(1)
+        ).first()
+    return found is not None
+
+
 def requeue_rejected(space: str) -> int:
     """Make the next sync try the ``rejected`` rows of ``space`` once more.
 
@@ -691,10 +773,12 @@ def requeue_rejected(space: str) -> int:
 def finish_sync(space: str) -> int:
     """Delete the rows of every other space, after a complete sync of ``space``.
 
-    Nothing is deleted unless ``[search].mode`` is still ``semantic`` and
-    ``space`` is still the space the configuration names. A switch to
-    keyword mode therefore keeps every vector, and only a sync that
-    completed a new space removes the old one.
+    Nothing is deleted unless ``[search].mode`` is still ``semantic``,
+    ``space`` is still the space the configuration names and ``space``
+    holds at least one vector. A switch to keyword mode therefore keeps
+    every vector, only a sync that completed a new space removes the old
+    one, and a new space in which nothing could be embedded never costs
+    the old vectors.
 
     Parameters
     ----------
@@ -713,7 +797,7 @@ def finish_sync(space: str) -> int:
         current = space_key(config)
     except LlmError:
         return 0
-    if current != space:
+    if current != space or not _has_vector(space):
         return 0
     with get_session() as session:
         result = session.exec(

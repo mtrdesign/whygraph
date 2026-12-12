@@ -63,7 +63,15 @@ def create_commit_fts(op: Any) -> None:
     ----------
     op
         The Alembic ``op`` object; each statement is one ``op.execute`` call.
+
+    Notes
+    -----
+    SQLite commits each ``CREATE`` on its own, so a migration that stops
+    during the rebuild leaves the table and the triggers behind with the
+    old revision. The function therefore drops them first
+    (:func:`drop_commit_fts`): it can run again on such a database.
     """
+    drop_commit_fts(op)
     for statement in COMMIT_FTS_STATEMENTS:
         op.execute(statement)
 

@@ -146,7 +146,8 @@ has finished `ok`; it is a separate action, so a scan never spends on it.
 ### After a scan: the search index { #search-index }
 
 A scan keeps the keyword index of the [history search](chat.md#searching-the-history) current as it
-writes commits, and repairs it at its end if it is damaged. That costs nothing.
+writes commits. The first scan, a scan that you start and a describe run also check the index at
+their end and rebuild it if it is damaged. That costs nothing.
 
 A project in [semantic search mode](chat.md#search-modes) also embeds its new and changed commits
 after every scan that ended `ok`, a Quick rescan and a git hook scan included. This is not a scan

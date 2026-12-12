@@ -358,6 +358,25 @@ def test_a_damaged_index_answers_with_the_substring_search(search_db, caplog) ->
     assert result["ranking"] == "recency"
     assert result["search"] == {"mode": "keyword", "fallback": "index_error"}
     assert "full-text index" in caplog.text
+    # Only the class names: a SQLAlchemy error's text holds the statement
+    # and its parameters, and so the caller's words.
+    assert "DatabaseError" in caplog.text or "OperationalError" in caplog.text
+    assert "dropdown" not in caplog.text and "MATCH" not in caplog.text
+
+
+def test_a_nul_in_the_query_is_dropped_and_the_search_runs(search_db, caplog) -> None:
+    _add(
+        [
+            {"sha": "hit", "subject": "session token cleared"},
+            {"sha": "miss", "subject": "unrelated work"},
+        ]
+    )
+    assert parse_query("session\x00 to\x00ken \x00").fts_terms == ("session", "token")
+    for query in ("session\x00 token", '"session\x00 token"', "\x00session to\x00ken"):
+        result = _find_changes_resource(query=query)
+        assert [c["sha"] for c in result["commits"]] == ["hit"]
+        assert result["search"] == {"mode": "keyword"}
+    assert "full-text index" not in caplog.text
 
 
 # --- the semantic mode (plan 75, step 9) -------------------------------
@@ -434,14 +453,29 @@ def _set_fusion(
     monkeypatch.setattr(search, "VECTOR_WEIGHT", weight)
 
 
+SHIPPED_MIN_COVERAGE = search.MIN_COVERAGE
+"""The coverage the vectors need before they rank, as the code ships it.
+
+``semantic_db`` sets the gate to zero, so the small fixtures below (three
+vectors for five commits) still reach the fusion. The tests of the gate put
+this value back with ``_shipped_coverage``.
+"""
+
+
+def _shipped_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(search, "MIN_COVERAGE", SHIPPED_MIN_COVERAGE)
+
+
 @pytest.fixture
 def semantic_db(search_db, monkeypatch: pytest.MonkeyPatch):
     """``search_db`` in semantic mode on OpenAI, with a fake embedding client.
 
-    The fusion runs at ``TEST_RRF_K`` and ``TEST_VECTOR_WEIGHT``.
+    The fusion runs at ``TEST_RRF_K`` and ``TEST_VECTOR_WEIGHT``, and the
+    coverage gate is open (``MIN_COVERAGE`` is ``0``).
     """
     fake = FakeEmbedder()
     _set_fusion(monkeypatch)
+    monkeypatch.setattr(search, "MIN_COVERAGE", 0.0)
     monkeypatch.setattr(core, "_config", _semantic_config(search_db))
     monkeypatch.setattr(search, "make_embedding_client", lambda config=None: fake)
     fake.root = search_db
@@ -603,7 +637,8 @@ def test_a_vector_row_outside_the_filters_is_never_returned(semantic_db) -> None
     assert everywhere == {"in", "outside", "old"}  # never the off-branch row
 
 
-def test_a_half_built_index_reports_its_coverage(semantic_db) -> None:
+def _half_built_index() -> None:
+    """Four default-branch commits: one vector, one refused, two without a row."""
     _add(
         [
             {"sha": "embedded", "subject": "state lost after refresh"},
@@ -616,6 +651,15 @@ def test_a_half_built_index_reports_its_coverage(semantic_db) -> None:
     _vectors({"embedded": [1.0, 0.0, 0.0, 0.0], "off": [1.0, 0.0, 0.0, 0.0]})
     _vectors({"refused": None})
     _vectors({"new-other": [1.0, 0.0, 0.0, 0.0]}, space="openai|default|another")
+
+
+def test_a_half_built_index_reports_its_coverage(
+    semantic_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _half_built_index()
+    # With the gate open the vectors rank, and the counts are those of the
+    # default branch in the current space: never the off-branch row, the
+    # refused row or the row of another space.
     result = _find_changes_resource(query="session reload")
     assert result["search"] == {
         "mode": "semantic",
@@ -626,6 +670,144 @@ def test_a_half_built_index_reports_its_coverage(semantic_db) -> None:
         ("new-words", "all"),
         ("embedded", "semantic"),
     ]
+    assert len(semantic_db.calls) == 1
+
+    # As shipped, half an index (two rows of four) does not rank: the words
+    # answer alone, with the same counts and no second query embed.
+    _shipped_coverage(monkeypatch)
+    result = _find_changes_resource(query="session reload")
+    assert result["search"] == {
+        "mode": "keyword",
+        "fallback": "indexing",
+        "coverage": {"embedded": 1, "total": 4},
+    }
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == [("new-words", "all")]
+    assert len(semantic_db.calls) == 1
+
+
+def test_the_shipped_minimum_coverage() -> None:
+    assert SHIPPED_MIN_COVERAGE == 0.9
+
+
+def test_a_partial_index_never_puts_its_vectors_above_the_exact_match(
+    semantic_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The sync embeds the newest commits first. With 12 of 40 embedded, the
+    # nearest vectors are only the nearest of those 12; before the gate they
+    # took the first places and the one commit with the words came after.
+    _shipped_coverage(monkeypatch)
+    _add(
+        [
+            {
+                "sha": f"new{n:02d}",
+                "subject": f"unrelated work {n}",
+                "at": f"2026-08-{n + 1:02d}T00:00:00+00:00",
+            }
+            for n in range(12)
+        ]
+        + [
+            {"sha": f"old{n:02d}", "subject": f"older work {n}", "at": OLD}
+            for n in range(27)
+        ]
+        + [{"sha": "exact", "subject": "session reload fixed", "at": OLD}]
+    )
+    _vectors({f"new{n:02d}": [1.0, 0.1 * n, 0.0, 0.0] for n in range(12)})
+    asked: list[str] = []
+    with use_project(_bound(semantic_db.root, lambda: asked.append("sync"))):
+        result = _find_changes_resource(query="session reload")
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == [("exact", "all")]
+    assert result["search"] == {
+        "mode": "keyword",
+        "fallback": "indexing",
+        "coverage": {"embedded": 12, "total": 40},
+    }
+    assert semantic_db.calls == []  # no query embed
+    assert asked == ["sync"]  # the sync is still asked to go on
+
+
+def test_the_vectors_rank_from_ninety_percent_coverage(
+    semantic_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _shipped_coverage(monkeypatch)
+    _add(
+        [{"sha": f"c{n}", "subject": f"unrelated work {n}"} for n in range(8)]
+        + [
+            {"sha": "words", "subject": "session reload"},
+            {"sha": "meaning", "subject": "state lost after refresh"},
+        ]
+    )
+    _vectors({f"c{n}": [0.0, 1.0, 0.0, 0.0] for n in range(6)})
+    _vectors({"meaning": [1.0, 0.0, 0.0, 0.0], "c6": None})
+    # Seven vectors and one refused row of ten: 80 percent.
+    result = _find_changes_resource(query="session reload")
+    assert result["search"] == {
+        "mode": "keyword",
+        "fallback": "indexing",
+        "coverage": {"embedded": 7, "total": 10},
+    }
+    assert semantic_db.calls == []
+    # One more row, and a refused row counts as much as a vector: 90 percent.
+    _vectors({"c7": None})
+    result = _find_changes_resource(query="session reload", limit=2)
+    assert result["search"] == {
+        "mode": "semantic",
+        "coverage": {"embedded": 7, "total": 10},
+    }
+    assert [(c["sha"], c["match"]) for c in result["commits"]] == [
+        ("words", "all"),
+        ("meaning", "semantic"),
+    ]
+    assert len(semantic_db.calls) == 1
+
+
+def test_a_filter_set_of_three_chunks_ranks_like_one_pass(search_db) -> None:
+    from whygraph.db import get_session
+    from whygraph.db.models import CommitEmbedding
+
+    # Whole numbers, so every score is exact and many of them tie: the cut
+    # must fall by the newest rule whatever chunk a row came in.
+    count = 2 * search.VECTOR_CHUNK + 137
+    rng = np.random.default_rng(75)
+    values = rng.integers(0, 4, size=(count, 4)).astype("<f4")
+    days = rng.integers(1, 28, size=count)
+    _add(
+        [
+            {"sha": f"s{n:05d}", "at": f"2026-07-{days[n]:02d}T00:00:00+00:00"}
+            for n in range(count)
+        ]
+        + [{"sha": "off", "on_main": 0}]
+    )
+    with get_session() as session:
+        for n in range(count):
+            if n % 97 == 0:
+                continue  # some commits have no vector
+            session.add(
+                CommitEmbedding(
+                    sha=f"s{n:05d}",
+                    model=SPACE,
+                    dims=4,
+                    text_hash="hash",
+                    vector=values[n].tobytes(),
+                    status="ok",
+                    embedded_at="2026-07-30T00:00:00+00:00",
+                )
+            )
+        session.commit()
+    query = np.asarray([1.0, 2.0, 0.0, 1.0], dtype=np.float32)
+    expected = sorted(
+        (n for n in range(count) if n % 97),
+        key=lambda n: (-float(values[n] @ query), -int(days[n]), n),
+    )
+    from whygraph.db.models import Commit
+
+    conditions = [Commit.on_default_branch == 1]
+    with get_session() as session:
+        for want in (1, 50, search.VECTOR_CHUNK + 3):
+            shas, authored_at = search.vector_ranked(
+                session, SPACE, query, conditions, count=want
+            )
+            assert shas == [f"s{n:05d}" for n in expected[:want]]
+        assert len(authored_at) == count  # every commit inside the filters
 
 
 def test_a_vector_of_another_length_is_not_scored(semantic_db) -> None:
@@ -761,6 +943,28 @@ def test_a_failed_query_embed_records_no_usage(semantic_db) -> None:
     with use_usage_sink(sink):
         _find_changes_resource(query="session reload")
     assert sink.records == []
+
+
+def test_a_query_embed_that_was_answered_but_is_unusable_is_recorded(
+    semantic_db,
+) -> None:
+    _fusion_rows()
+    failure = LlmError("openai embeddings error: malformed response")
+    failure.billed = EmbeddingResponse(
+        vectors=np.zeros((0, 0), dtype=np.float32),
+        model="text-embedding-3-small-served",
+        input_tokens=7,
+    )
+    semantic_db.fail = failure
+    sink = CaptureSink()
+    with use_usage_sink(sink):
+        result = _find_changes_resource(query="session reload")
+    assert result["search"]["fallback"] == "provider_error"
+    assert len(sink.records) == 1
+    record = sink.records[0]
+    assert (record.task, record.subject) == ("embed", "search-query")
+    assert record.model_served == "text-embedding-3-small-served"
+    assert record.input_tokens == 7
 
 
 def _bound(root: Path, request) -> ProjectContext:  # noqa: ANN001

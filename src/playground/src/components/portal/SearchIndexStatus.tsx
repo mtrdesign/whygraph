@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { projectApi, projectKey, type SearchIndexState } from "../../api";
 import { formatNumber } from "../../lib/format";
@@ -32,6 +33,7 @@ export function useSearchIndex(slug: string | null) {
 const LAST_ERROR: Record<string, string> = {
   no_key: "The last update stopped: the provider, its model or its key is not set.",
   rejected: "The last update stopped: the provider refused the key.",
+  bad_request: "The last update stopped: the provider refused the request. Check the embedding model's name.",
   rate_limited: "The last update stopped: the provider's rate limit was reached. Try again later.",
   input_rejected: "The provider refused the text of some commits. Keyword search still finds them.",
   unreachable: "The last update stopped: the provider could not be reached.",
@@ -75,7 +77,16 @@ export function SearchIndexStatus({ slug, readOnly }: { slug: string; readOnly: 
   const rebuild = useMutation({
     mutationFn: () => projectApi(slug).rebuildSearchIndex(),
     onSuccess: (data) => client.setQueryData(searchIndexKey(slug), data),
+    // A refusal (keyword mode by now, or no permission) means the block is out of date.
+    onError: () => client.invalidateQueries({ queryKey: searchIndexKey(slug) }),
   });
+  // The "runs once more" note describes the sync that ran when the button was pressed:
+  // once that sync has ended, the answer is dropped, so a later sync does not show it again.
+  const running = index.data?.running;
+  const { reset } = rebuild;
+  useEffect(() => {
+    if (running === false) reset();
+  }, [running, reset]);
 
   return (
     <div className="flex flex-col gap-2 border-t border-border pt-4" data-testid="search-index">

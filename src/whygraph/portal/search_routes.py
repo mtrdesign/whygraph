@@ -93,7 +93,10 @@ class SearchIndexView(BaseModel):
         Whether a sync is in flight.
     last_error : str or None
         The fixed code the last sync ended with
-        (:func:`whygraph.portal.search_index.last_error`).
+        (:func:`whygraph.portal.search_index.last_error`): one of
+        ``no_key``, ``rejected``, ``rate_limited``, ``bad_request``,
+        ``input_rejected``, ``unreachable``, ``budget`` and ``unexpected``
+        (:data:`whygraph.analyze.embeddings.ERROR_CODES`).
     """
 
     mode: Literal["keyword", "semantic"]

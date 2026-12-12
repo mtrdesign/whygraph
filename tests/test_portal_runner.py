@@ -4193,3 +4193,43 @@ def test_a_removal_and_an_org_hold_stop_the_embedding_sync_first(
 
     portal.portal.call(hold_org)
     assert runner.is_held(project_id, org_id) is False
+
+
+def test_an_org_hold_gives_the_runs_their_whole_wait_after_the_embedding_stop(
+    portal: TestClient, env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from whygraph.portal import search_index
+
+    local_project(portal, env, "demo")
+    first_scan(portal, "demo")
+    runner = portal.app.state.portal.runner
+    with portal_db.get_session() as session:
+        project = session.exec(select(Project).where(Project.slug == "demo")).one()
+        project_id, org_id = project.id, project.org_id
+    runner.org_delete_wait = 0.6
+
+    def release_request() -> None:
+        with runner._claims:
+            runner._requesting.pop(project_id, None)
+
+    def slow_stop(ids: set[int], *, wait: float) -> None:
+        # A sync that ends its batch late in its wait, and a run request
+        # that is past the org check and needs a moment more.
+        with runner._claims:
+            runner._requesting[project_id] = 1
+        time.sleep(0.5)
+        threading.Timer(0.3, release_request).start()
+
+    monkeypatch.setattr(search_index, "stop", slow_stop)
+
+    async def hold_org() -> None:
+        # 0.5 s for the sync, then 0.3 s for the request: each inside its
+        # own wait of 0.6 s. One deadline for both would refuse the hold.
+        async with runner.reserve_projects(org_id) as ids:
+            assert ids == {project_id}
+
+    try:
+        portal.portal.call(hold_org)
+    finally:
+        release_request()
+    assert runner.is_held(project_id, org_id) is False

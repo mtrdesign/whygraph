@@ -1012,10 +1012,20 @@ describe("Search", () => {
     expect(search().getByRole("combobox", { name: "Embedding provider" })).toHaveTextContent("Choose a provider");
     expect(search().getByRole("alert")).toHaveTextContent("Choose a provider for semantic search.");
     expect(search().getByRole("button", { name: "Save" })).toBeDisabled();
+    // The select carries the Field's wiring: invalid, and described by its error.
+    const providerSelect = search().getByRole("combobox", { name: "Embedding provider" });
+    expect(providerSelect).toHaveAttribute("aria-invalid", "true");
+    expect(providerSelect).toHaveAccessibleDescription("Choose a provider for semantic search.");
+    expect(modeSelect()).toHaveAttribute("aria-invalid", "false");
+    expect(modeSelect()).toHaveAccessibleDescription(/^Keyword search is free and needs no key\./);
     expect(await listed(user, "Embedding provider")).toEqual(["Choose a provider", "OpenAI", "OpenRouter", "Ollama"]);
 
     await pick(user, "Embedding provider", "OpenAI");
     expect(search().queryByRole("alert")).toBeNull();
+    expect(providerSelect).toHaveAttribute("aria-invalid", "false");
+    expect(providerSelect).toHaveAccessibleDescription(
+      "Anthropic and DeepSeek offer no embeddings. Use OpenAI, OpenRouter or Ollama.",
+    );
     expect(search().getByLabelText("Embedding model")).toHaveAttribute("placeholder", "text-embedding-3-small");
     // The default analyze provider is Anthropic, which is not the embedding provider.
     expect(search().getByText(/Keyword search is free/)).toHaveTextContent(
@@ -1045,8 +1055,9 @@ describe("Search", () => {
       });
     await user.click(search().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    // The provider is set here and none is inherited, so the blank model is stored as OpenAI's default.
     expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({
-      config: { search: { mode: "semantic", provider: "openai" } },
+      config: { search: { mode: "semantic", provider: "openai", model: "text-embedding-3-small" } },
     });
     await waitFor(() =>
       expect(index().getByTestId("search-index-line")).toHaveTextContent("Indexing: 0 of 314 commits indexed so far"),
@@ -1075,7 +1086,6 @@ describe("Search", () => {
     // Each field overrides on its own and resets on its own.
     await pick(user, "Embedding provider", "Ollama");
     expect(search().getByTestId("search-key")).toHaveTextContent("Ollama needs no key.");
-    expect(search().getByText(/For example: nomic-embed-text or mxbai-embed-large\./)).toBeInTheDocument();
     expect(search().getAllByTestId("overridden-here")).toHaveLength(1);
     await user.click(search().getByRole("button", { name: "Reset Embedding provider" }));
     expect(search().queryByTestId("overridden-here")).toBeNull();
@@ -1092,6 +1102,88 @@ describe("Search", () => {
     await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(2));
     // The table is gone, not empty: the layer inherits again.
     expect(calls("PUT", "/api/projects/alpha/config")[1].body).toEqual({ config: {} });
+  });
+
+  it("a changed provider with a blank model stores that provider's default, never the inherited model", async () => {
+    handlers["GET /api/portal/defaults"] = () => ({
+      config: { search: { mode: "semantic", provider: "ollama", model: "nomic-embed-text" } },
+      secrets: secrets(),
+      no_provider_key: false,
+      read_only: false,
+    });
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    await waitFor(() => expect(modeSelect()).toHaveTextContent("Inherited: Semantic (RAG) from portal defaults"));
+    const model = () => search().getByLabelText("Embedding model");
+    expect(model()).toHaveAttribute("placeholder", "Inherited: nomic-embed-text from portal defaults");
+
+    await pick(user, "Embedding provider", "OpenAI");
+    // The inherited model is Ollama's: the field shows OpenAI's default and says what a blank saves.
+    expect(model()).toHaveAttribute("placeholder", "text-embedding-3-small");
+    expect(model()).toHaveAccessibleDescription("Blank saves this provider's default model.");
+    expect(search().queryByRole("alert")).toBeNull();
+    await user.click(search().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({
+      config: { search: { provider: "openai", model: "text-embedding-3-small" } },
+    });
+    // The stored model comes back into the field.
+    await waitFor(() => expect(model()).toHaveValue("text-embedding-3-small"));
+  });
+
+  it("a changed provider on Ollama needs its own model; the inherited provider keeps a blank model blank", async () => {
+    handlers["GET /api/portal/defaults"] = () => ({
+      config: { search: { mode: "semantic", provider: "openai", model: "text-embedding-3-small" } },
+      secrets: secrets(),
+      no_provider_key: false,
+      read_only: false,
+    });
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    await waitFor(() => expect(modeSelect()).toHaveTextContent("Inherited: Semantic (RAG) from portal defaults"));
+    const model = () => search().getByLabelText("Embedding model");
+
+    // OpenAI's inherited model does not satisfy Ollama.
+    await pick(user, "Embedding provider", "Ollama");
+    expect(model()).toHaveAttribute("placeholder", "No default: enter a model");
+    expect(search().getByRole("alert")).toHaveTextContent(
+      "Ollama has no default model. Enter one, for example nomic-embed-text or mxbai-embed-large.",
+    );
+    expect(search().getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(0);
+
+    // The same provider as the inherited one: a blank model inherits, and no model key is written.
+    await pick(user, "Embedding provider", "OpenAI");
+    expect(search().queryByRole("alert")).toBeNull();
+    expect(model()).toHaveAttribute("placeholder", "Inherited: text-embedding-3-small from portal defaults");
+    expect(model()).toHaveAccessibleDescription("Leave it blank for the provider's default.");
+    await user.click(search().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({ config: { search: { provider: "openai" } } });
+  });
+
+  it("an invalid model id blocks a semantic save with a message, and never a keyword save", async () => {
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("search-form");
+    await pick(user, "Search mode", "Semantic (RAG)");
+    await pick(user, "Embedding provider", "OpenAI");
+    await user.type(search().getByLabelText("Embedding model"), "bad model");
+    await user.click(search().getByRole("button", { name: "Save" }));
+    expect(await search().findByRole("alert")).toHaveTextContent("No spaces in a model id");
+    expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(0);
+
+    // In keyword mode the field is hidden, so it is not checked: the save goes out.
+    await pick(user, "Search mode", "Keyword (BM25)");
+    expect(search().queryByLabelText("Embedding model")).toBeNull();
+    expect(search().queryByRole("alert")).toBeNull();
+    await user.click(search().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({
+      config: { search: { mode: "keyword", provider: "openai", model: "bad model" } },
+    });
   });
 
   it("project, own semantic on Ollama: the model is required, and a typed one is saved", async () => {
@@ -1194,6 +1286,15 @@ describe("Search", () => {
         await vi.advanceTimersByTimeAsync(7000);
       });
       expect(gets()).toBe(after);
+
+      // A later sync (here seen after another section's save) does not bring the queued note back.
+      handlers["GET /api/projects/alpha/search-index"] = () => semanticIndex({ embedded: 313, failed: 0, running: true });
+      await user.click(within(region("Git hooks")).getByRole("checkbox", { name: /post-merge/ }));
+      await user.click(within(region("Git hooks")).getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(index().getByTestId("search-index-line")).toHaveTextContent("Indexing: 313 of 314 commits indexed so far"),
+      );
+      expect(index().queryByTestId("search-index-queued")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -1207,17 +1308,27 @@ describe("Search", () => {
     const user = userEvent.setup();
     mount("/p/alpha/settings");
     await screen.findByTestId("search-form");
-    await user.click(await index().findByRole("button", { name: "Update index" }));
+    const button = await index().findByRole("button", { name: "Update index" });
+    // The mode changed elsewhere since the block loaded: the refusal makes it read the state again.
+    handlers["GET /api/projects/alpha/search-index"] = () => searchIndex();
+    const before = calls("GET", "/api/projects/alpha/search-index").length;
+    await user.click(button);
     expect(await index().findByText(/This project searches by keyword, so there is no index to update\./)).toBeInTheDocument();
     expect(index().queryByText(/search_not_semantic/)).toBeNull();
+    await waitFor(() => expect(index().getByTestId("search-index-line")).toHaveTextContent("Keyword search needs no index."));
+    expect(calls("GET", "/api/projects/alpha/search-index").length).toBe(before + 1);
+    expect(index().getByRole("button", { name: "Update index" })).toBeDisabled();
   });
 
   it("words every last_error code, the index line in each state, and the resolved analyze provider", () => {
     expect(
-      ["no_key", "rejected", "rate_limited", "input_rejected", "unreachable", "budget", "unexpected"].map(searchIndexErrorText),
+      ["no_key", "rejected", "bad_request", "rate_limited", "input_rejected", "unreachable", "budget", "unexpected"].map(
+        searchIndexErrorText,
+      ),
     ).toEqual([
       "The last update stopped: the provider, its model or its key is not set.",
       "The last update stopped: the provider refused the key.",
+      "The last update stopped: the provider refused the request. Check the embedding model's name.",
       "The last update stopped: the provider's rate limit was reached. Try again later.",
       "The provider refused the text of some commits. Keyword search still finds them.",
       "The last update stopped: the provider could not be reached.",

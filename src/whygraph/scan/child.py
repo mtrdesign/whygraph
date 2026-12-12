@@ -480,7 +480,8 @@ def _scan(
         if codegraph_crawler is not None:
             codegraph_crawler.join()
         _remove_old_ui_inventory(repository.root)
-        repair_commit_fts()
+        if checks_commit_fts(skip_analyze=skip_analyze, find_core=find_core):
+            repair_commit_fts()
 
         crawlers = list(ran)
         if codegraph_crawler is not None:
@@ -618,12 +619,40 @@ def _scan_github_only() -> int:
     return 1 if failed else 0
 
 
+def checks_commit_fts(*, skip_analyze: bool, find_core: bool) -> bool:
+    """Whether this scan ends with the ``commit_fts`` integrity check.
+
+    The check reads every commit and holds the database's write lock while
+    it runs, so the quick scans skip it: a run with ``--skip-analyze`` and
+    without ``--find-core``. Those are the automatic runs of the runner's
+    flag table (:func:`whygraph.portal.runner.scan_flags`): ``hook``, and
+    also ``poll``, ``sync``, ``push`` and ``reconcile``, which the child
+    cannot tell from a hook run by its flags. They can end many times an
+    hour. A run that a person started (``manual``, ``describe``) and the
+    first scan keep the check.
+
+    Parameters
+    ----------
+    skip_analyze : bool
+        The scan's ``--skip-analyze`` flag.
+    find_core : bool
+        The scan's ``--find-core`` flag.
+
+    Returns
+    -------
+    bool
+        ``True`` when :func:`repair_commit_fts` must run.
+    """
+    return not skip_analyze or find_core
+
+
 def repair_commit_fts() -> None:
     """Check the ``commit_fts`` index and rebuild it when it is out of step.
 
-    Runs the strong (``rank=1``) integrity check at the end of a scan; on a
-    failure it rebuilds the index and logs one warning. Skipped silently when
-    the table does not exist. Never raises: the scan result must not change.
+    Runs the strong (``rank=1``) integrity check at the end of a scan that
+    :func:`checks_commit_fts` names; on a failure it rebuilds the index and
+    logs one warning. Skipped silently when the table does not exist. Never
+    raises: the scan result must not change.
     """
     try:
         from sqlalchemy import text

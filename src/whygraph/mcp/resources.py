@@ -841,7 +841,8 @@ def _find_changes_resource(
         has ``"match": "semantic"``. When the vectors cannot take part, the
         keyword result answers with ``{"mode": "keyword", "fallback":
         <reason>}``, plus ``coverage`` when it is known; the reason is
-        ``"no_key"``, ``"indexing"`` (no vector yet), ``"budget"``,
+        ``"no_key"``, ``"indexing"`` (no vector yet, or vectors for less
+        than 90 percent of the default branch), ``"budget"``,
         ``"timeout"`` or ``"provider_error"``. A fallback never fails the
         search. In semantic mode an unreadable full-text index is reported as
         ``"keyword_fallback": "index_error"`` in the block. Rows that the
@@ -986,7 +987,8 @@ def _find_changes_resource(
             result["note"] = (
                 f"{dropped} more matching commit(s) were withheld to keep this "
                 "result parseable — the descriptions are long. `withheld` "
-                "names them, best first: fetch one with get_commit, narrow "
+                "names the first of them, best first, and `omitted` counts "
+                "them all: fetch one with get_commit, narrow "
                 "the query, or add a `path`."
             )
         else:

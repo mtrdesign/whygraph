@@ -1790,10 +1790,9 @@ class ScanRunner:
         reserved: set[int] = set()
         try:
             ids = await anyio.to_thread.run_sync(_org_project_ids, org_id)
-            deadline = time.monotonic() + self.org_delete_wait
             # Before the projects are reserved (plan 75 section 5.6): the
-            # embedding syncs end after their current batch, inside the
-            # same wait. The org is held already, so none starts a batch.
+            # embedding syncs end after their current batch, in a wait of
+            # their own. The org is held already, so none starts a batch.
             await anyio.to_thread.run_sync(
                 self._stop_embedding, ids, self.org_delete_wait
             )
@@ -1804,6 +1803,9 @@ class ScanRunner:
                     )
                 self._removing |= ids
                 reserved = set(ids)
+            # Taken after the embedding stop: the runs below keep their whole
+            # wait (a cancelled child may need the SIGKILL after the grace).
+            deadline = time.monotonic() + self.org_delete_wait
             while not self._org_idle(org_id, ids):
                 if time.monotonic() >= deadline:
                     raise ProjectBusy("a scan is being requested; try again")

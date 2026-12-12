@@ -162,7 +162,8 @@ Calls tab and on the project's Overview.
 
 An embedding row has input tokens only: there is no output, cache or reasoning figure. The bundled
 table prices OpenAI's `text-embedding-3-small` and `text-embedding-3-large`, and
-`openai/text-embedding-3-small` on OpenRouter, which also reports its own cost. Ollama and every
+`openai/text-embedding-3-small` on OpenRouter; when OpenRouter's answer carries its own cost, that
+cost is used. Ollama and every
 other model are **unpriced** unless you add a [price override](#prices-and-overrides), and a changed
 `base_url` or `host` is never priced from the bundled table, as for every other call.
 

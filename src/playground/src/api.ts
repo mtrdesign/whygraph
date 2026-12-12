@@ -2902,6 +2902,7 @@ export interface SuggestState {
 export type SearchIndexError =
   | "no_key"
   | "rejected"
+  | "bad_request"
   | "rate_limited"
   | "input_rejected"
   | "unreachable"

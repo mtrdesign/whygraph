@@ -132,7 +132,7 @@ OpenRouter key, or Ollama, for this.
 | Provider | Default model | Reached through | Notes |
 |---|---|---|---|
 | `openai` | `text-embedding-3-small` | `[llm.openai]`: the stored key and, when set, the `base_url` | A custom `base_url` works when the service behind it has an OpenAI-compatible `/embeddings` route |
-| `openrouter` | `openai/text-embedding-3-small` | `[llm.openrouter]`: the stored key, at OpenRouter's own address | Reports the cost of each call |
+| `openrouter` | `openai/text-embedding-3-small` | `[llm.openrouter]`: the stored key, at OpenRouter's own address | The provider's own cost is used when the answer carries one; otherwise the bundled price |
 | `ollama` | none: name the model | `[llm.ollama]`: the `host`, no key | WhyGraph adds the query and document prefixes that `nomic-embed-text` and `mxbai-embed-large` expect; another model gets the text as it is. The model stays loaded for 10 minutes after a call |
 
 There is no key of its own for embeddings: the provider's key card under **Models and keys** serves
@@ -158,7 +158,7 @@ provider reported, and a cost. What a provider reports decides how that cost is 
 | `ollama` | Input and output tokens only | **Unpriced**: a local model has no bill |
 
 An **embedding** call reports input tokens only. It is **estimated** from the price table on
-`openai` (`text-embedding-3-small`, `text-embedding-3-large`), **provider-reported** on `openrouter`,
+`openai` (`text-embedding-3-small`, `text-embedding-3-large`), **provider-reported** on `openrouter` when its answer carries a cost (otherwise estimated),
 and **unpriced** on `ollama` and for any other model. See
 [Search embeddings](../portal/usage.md#search-embeddings).
 

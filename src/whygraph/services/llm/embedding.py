@@ -34,6 +34,16 @@ HTTP status and the name of the error class. The ``code`` attribute
 (:data:`EMBED_BAD_REQUEST`, :data:`EMBED_RATE_LIMITED`,
 :data:`EMBED_UNREACHABLE`, :data:`EMBED_NOT_CONFIGURED`) tells a caller
 what kind of failure it was. The SDK's exception stays as ``__cause__``.
+
+A provider can answer a call (and count its tokens) with vectors that cannot
+be used: a wrong number of rows, a value that is not finite, a body that is
+not the documented shape. That call was made, so it must be metered. The
+:class:`LlmError` an adapter raises for such an answer carries a ``billed``
+attribute: an :class:`EmbeddingResponse` with an empty matrix, the served
+model and the token count. A caller passes it to
+:func:`~whygraph.core.usage.record_usage` before it handles the error. An
+error for a call that the provider refused or never answered has no
+``billed`` attribute.
 """
 
 from __future__ import annotations
@@ -183,7 +193,9 @@ class EmbeddingClient(abc.ABC):
             If a text is empty or only whitespace. No call is made.
         LlmError
             On any provider failure; see the module notes for ``code``.
-            The message holds no response body and no URL.
+            The message holds no response body and no URL. With a
+            ``billed`` attribute when the provider answered the call but
+            its vectors cannot be used (see the module notes).
         """
         raise NotImplementedError
 
@@ -280,6 +292,27 @@ def _normalised(provider: str, rows: Any, expected: int) -> np.ndarray:
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     norms[norms == 0.0] = 1.0  # a zero vector stays zero instead of NaN
     return (matrix / norms).astype(np.float32, copy=False)
+
+
+def _answered(
+    error: LlmError,
+    model: str,
+    *,
+    input_tokens: int | None = None,
+    cost_usd: float | None = None,
+) -> LlmError:
+    """Mark ``error`` as the failure of a call that the provider answered.
+
+    Sets ``error.billed`` to an :class:`EmbeddingResponse` with no vectors,
+    so the caller can still record the call (see the module notes).
+    """
+    error.billed = EmbeddingResponse(  # type: ignore[attr-defined]
+        vectors=np.zeros((0, 0), dtype=np.float32),
+        model=model,
+        input_tokens=input_tokens,
+        cost_usd=cost_usd,
+    )
+    return error
 
 
 def _get(obj: Any, name: str) -> Any:
@@ -388,17 +421,28 @@ class OpenAIEmbeddingAdapter(EmbeddingClient):
             raise _provider_error(self.provider, exc) from exc
 
         usage = openai_usage_fields(_get(result, "usage"), provider=self.provider)
-        data = _get(result, "data")
-        if not isinstance(data, list):
-            raise LlmError(f"{self.provider} embeddings error: malformed response")
-        # The answer names each row's input by `index`; put the rows back
-        # in input order (rows without one keep the order they came in).
-        data = sorted(data, key=lambda row: _index(_get(row, "index")))
-        return EmbeddingResponse(
-            vectors=_normalised(
+        served = _get(result, "model") or self.model
+        try:
+            data = _get(result, "data")
+            if not isinstance(data, list):
+                raise LlmError(f"{self.provider} embeddings error: malformed response")
+            # The answer names each row's input by `index`; put the rows back
+            # in input order (rows without one keep the order they came in).
+            data = sorted(data, key=lambda row: _index(_get(row, "index")))
+            vectors = _normalised(
                 self.provider, [_get(row, "embedding") for row in data], len(texts)
-            ),
-            model=_get(result, "model") or self.model,
+            )
+        except LlmError as exc:
+            # The provider answered and counted the tokens: the call is metered.
+            raise _answered(
+                exc,
+                served,
+                input_tokens=usage["input_tokens"],
+                cost_usd=usage["cost_usd"],
+            )
+        return EmbeddingResponse(
+            vectors=vectors,
+            model=served,
             input_tokens=usage["input_tokens"],
             cost_usd=usage["cost_usd"],
         )
@@ -489,16 +533,20 @@ class OllamaEmbeddingAdapter(EmbeddingClient):
             raise _provider_error(self.provider, exc) from exc
         except ValueError as exc:
             # The SDK could not read the answer: a body that is not JSON, or
-            # not the documented shape (a pydantic `ValidationError`).
-            raise LlmError(
-                f"{self.provider} embeddings error: malformed response"
+            # not the documented shape (a pydantic `ValidationError`). The
+            # server answered, so the call is metered, with no token count.
+            raise _answered(
+                LlmError(f"{self.provider} embeddings error: malformed response"),
+                self.model,
             ) from exc
 
-        return EmbeddingResponse(
-            vectors=_normalised(self.provider, _get(result, "embeddings"), len(texts)),
-            model=_get(result, "model") or self.model,
-            input_tokens=_token_count(_get(result, "prompt_eval_count")),
-        )
+        served = _get(result, "model") or self.model
+        tokens = _token_count(_get(result, "prompt_eval_count"))
+        try:
+            vectors = _normalised(self.provider, _get(result, "embeddings"), len(texts))
+        except LlmError as exc:
+            raise _answered(exc, served, input_tokens=tokens)
+        return EmbeddingResponse(vectors=vectors, model=served, input_tokens=tokens)
 
 
 def make_embedding_client(config: Config | None = None, **overrides) -> EmbeddingClient:

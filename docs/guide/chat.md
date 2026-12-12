@@ -278,7 +278,7 @@ after a refresh"). It searches each commit's subject, message and WhyGraph descr
 of its pull requests, on the default branch. The results are **ranked**:
 
 1. Commits that hold every word of the query come first, best match first.
-2. Then commits that hold every word only inside a longer word (`session` in `sessionStore`) or only
+2. Then commits that hold every word only inside a longer word (`store` in `sessionStore`) or only
    in a pull request title, newest first.
 3. Then commits that hold some of the words. Each of these rows says `match: some`, and the assistant
    reads such a commit before it cites it.
@@ -294,11 +294,12 @@ them never takes a place in the list. A search with a path or an area and no wor
 commits first, as before.
 
 A commit description can be long, so a result holds only the rows that fit (about eight described
-commits). The rows that do not fit are named in `withheld` with their SHA and subject, best first, and
+commits). The first of the rows that do not fit are named in `withheld` with their SHA and subject, best
+first, `omitted` counts them all, and
 the assistant can read one with `get_commit`.
 
 If the keyword index of a project cannot be read, the search still answers, with the substring search
-and newest first; the next scan repairs the index.
+and newest first; the next scan that you start repairs the index.
 
 ### Search modes { #search-modes }
 
@@ -354,10 +355,11 @@ The portal builds a **vector index**: one vector for each commit of the default 
 in the background, in batches of at most 64 commits, and you can go on working.
 
 - **A save of the project's Search section** that results in semantic mode starts the build at once.
-- **Until the first vectors exist**, a search answers by keyword and its result says
-  `"search": {"mode": "keyword", "fallback": "indexing"}`.
-- **While the index is partly built**, a search uses the vectors it has. The result carries
-  `coverage: {embedded, total}`, and a commit without a vector is found by its words only.
+- **Until the index covers 90% of the commits**, a search answers by keyword and its result says
+  `"search": {"mode": "keyword", "fallback": "indexing"}` with the coverage. A small part of the
+  history would otherwise push the commits that hold your words down the list.
+- **From 90% on**, a search uses the vectors. The result carries `coverage: {embedded, total}`, and
+  a commit without a vector is found by its words only.
 - **The index line** in the Search section shows the same numbers: "312 of 314 commits indexed, 2
   failed", or "Not indexed yet: starts at the next scan or search". Under it the section says why
   the last update stopped, when it did.
@@ -373,10 +375,12 @@ The index then keeps itself current. An update starts:
 An update embeds only what is new or changed. A commit is embedded again when its text changes: a
 new description, or a pull request that was linked to it later. **Update index** also tries the
 commits that the provider refused before ("failed" on the index line), and it never deletes a vector
-of the current model. At most two projects update at one time on a portal; the others wait.
+of the current model. A portal sends at most two batches at one time, in the order the projects asked, so a small project
+waits for one batch of a large one at most.
 
 **A change of the provider, its address or the model builds a new index**, because vectors of two
-models cannot be compared. The search answers by keyword until the first new vectors exist, and the
+models cannot be compared. The search answers by keyword until the new index covers 90% of the
+commits, and the
 old vectors are removed when the new build is complete.
 
 **Back to keyword.** Choose **Keyword (BM25)** and save. The next search is a keyword search, a
@@ -409,7 +413,7 @@ A search in semantic mode never fails because of the provider. The keyword resul
 | `fallback` | Meaning |
 |---|---|
 | `no_key` | No provider or model is chosen, the key is missing, or the provider refused the key |
-| `indexing` | No commit has a vector for the current provider and model yet |
+| `indexing` | The index for the current provider and model covers less than 90% of the commits |
 | `budget` | A [budget](../portal/usage.md#budgets-and-the-hard-stop) with a hard stop is used up |
 | `timeout` | The provider did not answer in 3 seconds, or could not be reached. A search is not retried |
 | `provider_error` | Any other failure of the provider |
@@ -430,18 +434,19 @@ no new one for 10 minutes; a save of the Search section or **Update index** star
     | `GET /api/projects/{slug}/search-index` | Everyone who can open the project | The resolved `mode`, `provider` and `model`, which of the three are `inherited`, the state of the `key` (`set`, `missing` or `not_needed`), the counts `embedded`, `failed` and `total`, whether an update is `running`, and `last_error` |
     | `POST /api/projects/{slug}/search-index/rebuild` | Project admins | Starts **Update index** and answers `202` at once, with the same body plus `queued`: `true` when an update was running already and will run once more after it ends. `409 search_not_semantic` in keyword mode |
 
-    `last_error` is why the last update stopped. It is one of seven fixed codes, never the provider's
+    `last_error` is why the last update stopped. It is one of eight fixed codes, never the provider's
     own text, and it is forgotten when the portal restarts:
 
     | `last_error` | Meaning |
     |---|---|
     | `no_key` | No provider, model or key is configured |
     | `rejected` | The provider refused the key |
+    | `bad_request` | The provider refused the request itself, for example a model name it does not know. Nothing was indexed, and the index of the earlier model stays |
     | `rate_limited` | The provider answered "too many requests" (HTTP 429) after the retries |
-    | `input_rejected` | The provider refused the text of a commit. The update went on, and the commit counts as failed |
+    | `input_rejected` | The provider refused the text of a commit, or failed on that commit only. The update went on, and the commit counts as failed |
     | `unreachable` | A timeout (30 seconds for a batch) or no connection |
     | `budget` | A budget with a hard stop is used up |
-    | `unexpected` | Anything else |
+    | `unexpected` | Anything else, for example a server error of the provider. Nothing was indexed in that batch |
 
 ### Team notes { #team-notes }
 

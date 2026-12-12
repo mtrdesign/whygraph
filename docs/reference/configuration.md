@@ -287,8 +287,13 @@ model = "text-embedding-3-small"
   reported on import, because semantic mode spends money and sends commit text to a provider.
 - **Linked projects** have no local search. The platform owns the setting, and a change answers
   `403 managed_on_platform`.
-- **Semantic mode without a usable provider is not an error.** With no provider, no model for Ollama
-  or no key, the save succeeds and the search answers by keyword, with the reason in its result.
+- **Semantic mode without a usable provider is not an error.** The Settings form asks for a provider,
+  and for a model when the provider is Ollama, before it saves. A missing key does not stop the save.
+  Whenever the stored setting cannot be used (no key, or a setting saved another way without a
+  provider or without an Ollama model), the search answers by keyword, with the reason in its result.
+- **A model belongs to its provider.** Settings are merged key by key. When a project chooses another
+  provider than the defaults and leaves the model empty, the Settings form saves that provider's
+  default model with it, so the project never sends the defaults' model name to another provider.
 - **Values.** An unknown `mode` or `provider` is refused when you save. A stored value that a later
   version no longer knows loads as `keyword` (or as no provider), with a warning in the log.
 - **A change of `provider`, `model`, or the provider's `base_url` / `host` builds a new vector index.**

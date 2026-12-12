@@ -347,6 +347,59 @@ def test_a_malformed_answer_is_an_llm_error(vectors) -> None:  # noqa: ANN001
             adapter.embed(["a", "b"], purpose="document")
         assert raised.value.code is None
         assert "not a list" not in str(raised.value)
+        # The provider answered: the error carries what the meter needs.
+        assert raised.value.billed.vectors.shape == (0, 0)
+
+
+def test_an_unusable_answer_carries_its_token_count_for_the_meter() -> None:
+    class _Sink:
+        scope = UsageScope(source="mcp")
+
+        def __init__(self) -> None:
+            self.records: list[UsageRecord] = []
+
+        def record(self, rec: UsageRecord) -> None:
+            self.records.append(rec)
+
+        def blocked_scope(self) -> str | None:
+            return None
+
+    usage = {"prompt_tokens": 21, "total_tokens": 21, "cost": 0.0003}
+    cases = [
+        (
+            _openai_adapter(
+                _Wire(_openai_answer([[1.0, 0.0]], usage=usage)),
+                provider="openrouter",
+                model="openai/text-embedding-3-small",
+            ),
+            ("served-model", 21, 0.0003),
+        ),
+        (
+            _ollama_adapter(_Wire(_ollama_answer([[1.0, 0.0]])), "embeddinggemma"),
+            ("served-ollama", 8, None),
+        ),
+    ]
+    for adapter, (served, tokens, cost) in cases:
+        with pytest.raises(LlmError, match="malformed response") as raised:
+            adapter.embed(["a", "b"], purpose="document")  # one row for two texts
+        billed = raised.value.billed
+        assert isinstance(billed, EmbeddingResponse)
+        assert (billed.model, billed.input_tokens) == (served, tokens)
+        assert billed.cost_usd == (pytest.approx(cost) if cost else None)
+        sink = _Sink()
+        with use_usage_sink(sink):
+            record_usage(
+                "embed",
+                billed,
+                provider=adapter.provider,
+                model_requested=adapter.model,
+            )
+        (rec,) = sink.records
+        assert (rec.task, rec.model_served, rec.input_tokens) == (
+            "embed",
+            served,
+            tokens,
+        )
 
 
 def test_the_response_feeds_record_usage() -> None:
@@ -434,6 +487,7 @@ def test_a_provider_error_keeps_the_body_out_of_the_message(
         assert type(exc) is error_type
         assert exc.code == code
         assert f"HTTP {status}" in str(exc)
+        assert not hasattr(exc, "billed")  # refused: nothing to meter
         _assert_clean(exc, adapter.provider)
         # The SDK's own error, with its text, stays reachable for a log.
         assert SECRET in str(exc.__cause__)
@@ -448,6 +502,7 @@ def test_a_timeout_or_refused_connection_is_unreachable(failure) -> None:  # noq
         with pytest.raises(LlmError) as raised:
             adapter.embed(["text"], purpose="query", timeout=3.0, max_retries=0)
         assert raised.value.code == EMBED_UNREACHABLE
+        assert not hasattr(raised.value, "billed")
         assert "HTTP" not in str(raised.value)
         _assert_clean(raised.value, adapter.provider)
 

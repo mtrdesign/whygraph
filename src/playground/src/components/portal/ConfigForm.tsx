@@ -20,6 +20,7 @@ import {
   CHAT_PROVIDER_TAGS,
   DEFAULT_AGENT_DESCRIPTIONS,
   DEFAULT_AGENT_GENERATIONS,
+  DEFAULT_EMBED_MODELS,
   EMBED_PROVIDERS,
   HOOK_NAMES,
   KEYED_PROVIDERS,
@@ -54,6 +55,7 @@ import {
   projectKeyStatus,
   resolvedTaskProvider,
   revertKeyLabel,
+  searchProviderChanged,
   revertTakesOver,
   tasksWithoutKey,
 } from "../../lib/settings";
@@ -171,6 +173,9 @@ function FormSelect({
   className: string;
   id?: string;
   "aria-label": string;
+  /** The `Field`'s wiring, as the inputs of this form receive it. */
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
   title?: string;
 }) {
   const selectItems = items.map((item) => ({ ...item, value: item.value || INHERIT }));
@@ -536,8 +541,25 @@ export function ConfigForm({
   };
   const saveSection = async (section: SectionId) => {
     const fields = SECTION_FIELDS[section];
-    if (!(await trigger(fields as FieldPath<ConfigFormValues>[]))) return false;
+    // The embedding model is checked only while it shows: in keyword mode its field is hidden,
+    // so an id typed earlier must not block the save without a visible message.
+    const hidden: (keyof ConfigFormValues)[] =
+      section === "search" && (getValues("searchMode") || inheritedSearch(orgLayer).mode) !== "semantic"
+        ? ["searchModel"]
+        : [];
+    clearErrors(hidden as FieldPath<ConfigFormValues>[]);
+    if (!(await trigger(fields.filter((f) => !hidden.includes(f)) as FieldPath<ConfigFormValues>[]))) return false;
     const merged = { ...base, ...pick(getValues(), fields) } as ConfigFormValues;
+    // A project that changes the provider must not keep the inherited model, which is another
+    // provider's: a blank model is stored as the new provider's default.
+    if (
+      section === "search" &&
+      orgLayer !== null &&
+      searchProviderChanged(merged.searchProvider, orgLayer) &&
+      merged.searchModel.trim() === ""
+    ) {
+      merged.searchModel = DEFAULT_EMBED_MODELS[merged.searchProvider] ?? "";
+    }
     const next = valuesToLayer(layer, merged, {
       scan: isProject,
       limits: section === "limits",
@@ -1168,7 +1190,9 @@ function SearchSection({
   const inherited = inheritedSearch(isProject ? orgLayer : null);
   const semantic = (ownMode || inherited.mode) === "semantic";
   const provider = ownProvider || inherited.provider;
-  const hasModel = !!(ownModel.trim() || inherited.model);
+  // With another provider chosen here, the inherited model is not this provider's and does not count.
+  const providerChanged = isProject && orgKnown && searchProviderChanged(ownProvider, orgLayer);
+  const hasModel = !!(ownModel.trim() || (!providerChanged && inherited.model));
   // What semantic mode cannot run without. Derived from the fields, so each clears as soon as it is met.
   const providerMissing = semantic && orgKnown && !provider ? "Choose a provider for semantic search." : undefined;
   const modelMissing =
@@ -1233,7 +1257,7 @@ function SearchSection({
                 name="searchMode"
                 render={({ field }) => (
                   <FormSelect
-                    id={p.id}
+                    {...p}
                     aria-label="Search mode"
                     className="w-full sm:w-80"
                     // The org defaults have nothing to inherit from: unset shows the default, Keyword.
@@ -1265,7 +1289,7 @@ function SearchSection({
                     name="searchProvider"
                     render={({ field }) => (
                       <FormSelect
-                        id={p.id}
+                        {...p}
                         aria-label="Embedding provider"
                         className="w-full sm:w-80"
                         value={field.value}
@@ -1289,7 +1313,9 @@ function SearchSection({
               hint={
                 provider === "ollama"
                   ? "Ollama has no default model. For example: nomic-embed-text or mxbai-embed-large."
-                  : "Leave it blank for the provider's default."
+                  : providerChanged
+                    ? "Blank saves this provider's default model."
+                    : "Leave it blank for the provider's default."
               }
               error={formState.errors.searchModel?.message ?? modelMissing}
             >
@@ -1308,7 +1334,12 @@ function SearchSection({
                           inputRef={field.ref}
                           models={undefined}
                           label="Embedding"
-                          placeholder={embedModelPlaceholder({ provider, projectScope: isProject, orgLayer, mode })}
+                          placeholder={embedModelPlaceholder({
+                            provider,
+                            projectScope: isProject && !providerChanged,
+                            orgLayer,
+                            mode,
+                          })}
                         />
                       )}
                     />

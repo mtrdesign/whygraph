@@ -165,6 +165,8 @@ def test_authorizer_refuses_every_non_read_action(stats_db: Path, sql: str) -> N
         ("rationale_cache", "purpose"),
         ("project_note", "body"),
         ("project_purpose_run", "input_hash"),
+        ("note_suggest_run", "read_sources"),
+        ("note_suggestion", "quote"),
         ("sqlite_master", "sql"),
     ],
 )

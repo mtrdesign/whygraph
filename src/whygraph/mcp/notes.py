@@ -63,6 +63,8 @@ from whygraph.db.models import (
     Commit,
     CommitFileChange,
     Issue,
+    NoteSuggestion,
+    NoteSuggestRun,
     ProjectNote,
     PullRequest,
 )
@@ -89,7 +91,8 @@ ANCHOR_KINDS = ("project", "area", "path", "symbol", "range")
 
 SOURCES = ("human", "chat", "mcp", "analysis")
 """Who proposed a note: a person in the UI, the Chat assistant, an MCP client,
-or the project purpose action (``analysis``, only through :func:`propose_purpose`)."""
+or the portal's own analysis (``analysis``, only through :func:`propose_purpose`
+and :func:`propose_suggestions`)."""
 
 RETIRE_REASONS = ("rejected", "outdated", "wrong", "superseded")
 """Why a note was retired.
@@ -103,7 +106,16 @@ PURPOSE_KIND = "purpose"
 """The kind of the project purpose note (at most one proposed, one confirmed)."""
 
 PURPOSE_SOURCE = "analysis"
-"""The source of a project purpose note; :func:`propose` refuses it."""
+"""The source of a project purpose note and of a suggested note.
+
+:func:`propose` refuses it. A suggested note is one with this source and a
+kind other than ``purpose``."""
+
+SUGGESTION_KINDS = ("decision", "constraint", "gotcha", "convention")
+"""The kinds a suggested note may have.
+
+A literal, not derived from :data:`NOTE_KINDS`: a kind added later stays out
+of the suggestions until someone decides otherwise."""
 
 PURPOSE_BODY_MAX_CHARS = 600
 """Longest body :func:`propose_purpose` accepts, in characters."""
@@ -215,7 +227,7 @@ _DUPLICATE_KEYS: dict[str, tuple[str, ...]] = {
 _RETIRE_FROM = {"rejected": "proposed", "outdated": "confirmed", "wrong": "confirmed"}
 """A retire reason a caller may pass, and the status it retires from."""
 
-_ORIGIN_RE = re.compile(r"ui|mcp|chat:[0-9]{1,18}|link:[0-9]{1,18}")
+_ORIGIN_RE = re.compile(r"ui|mcp|chat:[0-9]{1,18}|link:[0-9]{1,18}|suggest:[0-9]{1,18}")
 """An origin: never free text."""
 
 _SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}")
@@ -1777,6 +1789,293 @@ def propose_purpose(
     return _view_by_id(note_id, duplicate=is_duplicate), retired
 
 
+@dataclass(frozen=True)
+class Suggestion:
+    """One suggested note, checked by ``analyze/note_candidates.py``.
+
+    Attributes
+    ----------
+    body : str
+        The note text.
+    kind : str
+        One of :data:`SUGGESTION_KINDS`.
+    anchor : Mapping
+        A ``path`` or ``project`` anchor, as :func:`propose` takes it.
+    quote : str
+        The verbatim words of the source (people see them, models never do).
+    score : float
+        The rank score.
+    fingerprints : tuple of str
+        Every source that stated the rule.
+    refs : tuple of str
+        ``#N`` and commit SHAs, at most :data:`MAX_REFS`.
+    ref : str or None
+        Where the quote is from: ``#N`` or a full SHA; ``None`` for a document.
+    path : str or None
+        The path of the review thread or the document.
+    """
+
+    body: str
+    kind: str
+    anchor: Mapping[str, Any]
+    quote: str
+    score: float
+    fingerprints: tuple[str, ...]
+    refs: tuple[str, ...] = ()
+    ref: str | None = None
+    path: str | None = None
+
+
+@dataclass(frozen=True)
+class SuggestionRun:
+    """What :func:`propose_suggestions` stores about a good run.
+
+    The fields are the ``note_suggest_run`` columns of the same names;
+    ``provider`` and ``model`` are the requested pair.
+    """
+
+    started_at: str
+    input_bytes: int
+    prompt_version: int
+    read_sources: tuple[str, ...]
+    instructions_cut: bool
+    sources: Mapping[str, Any]
+    provider: str
+    model: str
+    tokens_in: int | None
+    tokens_out: int | None
+
+
+def _suggestion_row(item: Suggestion, actor: str) -> ProjectNote:
+    """The unsaved ``project_note`` row of a suggestion, or a ``WhyGraphError``."""
+    if item.kind not in SUGGESTION_KINDS:
+        raise _invalid(f"kind must be one of {', '.join(SUGGESTION_KINDS)}")
+    if item.anchor.get("kind") not in ("path", "project"):
+        raise _invalid("a suggestion takes only a path or project anchor")
+    refuse_secret_text(item.body, item.quote)
+    return ProjectNote(
+        kind=item.kind,
+        body=_clean_body(item.body),
+        status="proposed",
+        source=PURPOSE_SOURCE,
+        proposed_by=actor,
+        proposed_at=_iso(_utcnow()),
+        **_anchor_fields(item.anchor),
+    )
+
+
+def propose_suggestions(
+    items: Iterable[Suggestion], *, actor_uid: str | None, run: SuggestionRun
+) -> tuple[int, list[NoteView]]:
+    """Store a good **Suggest notes** run: the one writer of suggested notes.
+
+    One ``BEGIN IMMEDIATE`` transaction writes the ``ok``
+    ``note_suggest_run`` row, the proposals and their ``note_suggestion``
+    rows, so a run either counts as read with its notes or not at all.
+
+    Parameters
+    ----------
+    items : iterable of Suggestion
+        The suggestions, in any order. One that fails a check, or repeats a
+        non-retired note, is left out and the others are written: the model
+        calls are already paid.
+    actor_uid : str or None
+        The member who asked for them (``proposed_by``).
+    run : SuggestionRun
+        The run's own fields.
+
+    Returns
+    -------
+    tuple of (int, list of NoteView)
+        The run id, and the new proposals, best score first.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_no_actor``, ``note_linked``.
+
+    Notes
+    -----
+    None of the agent proposal caps apply: the run has its own limits.
+    """
+    _refuse_linked()
+    actor = _require_actor(actor_uid)
+    checked: list[tuple[Suggestion, ProjectNote]] = []
+    # Worst first: the notes list shows the newest id on top.
+    for item in sorted(items, key=lambda i: i.score):
+        try:
+            checked.append((item, _suggestion_row(item, actor)))
+        except WhyGraphError:
+            continue
+    note_ids: list[int] = []
+    with get_session() as session:
+        _begin_immediate(session)
+        run_row = NoteSuggestRun(
+            requested_by=actor,
+            started_at=run.started_at,
+            finished_at=_iso(_utcnow()),
+            status="ok",
+            input_bytes=run.input_bytes,
+            prompt_version=run.prompt_version,
+            read_sources=json.dumps(list(run.read_sources)),
+            instructions_cut=int(run.instructions_cut),
+            sources=json.dumps(dict(run.sources)),
+            provider=run.provider,
+            model=run.model,
+            tokens_in=run.tokens_in,
+            tokens_out=run.tokens_out,
+        )
+        session.add(run_row)
+        session.flush()
+        run_id = int(run_row.id or 0)
+        for item, row in checked:
+            try:
+                row.refs = _validate_refs(session, item.refs)
+            except WhyGraphError:
+                continue
+            if _find_duplicate(session, row.body, row.model_dump()) is not None:
+                continue
+            row.origin = f"suggest:{run_id}"
+            session.add(row)
+            session.flush()
+            note_id = int(row.id or 0)
+            session.add(
+                NoteSuggestion(
+                    note_id=note_id,
+                    run_id=run_id,
+                    quote=item.quote,
+                    ref=item.ref,
+                    path=item.path,
+                    score=item.score,
+                    fingerprints=json.dumps(list(item.fingerprints)),
+                )
+            )
+            note_ids.append(note_id)
+        run_row.proposed = len(note_ids)
+        session.commit()
+    return run_id, [_view_by_id(note_id) for note_id in reversed(note_ids)]
+
+
+def suggestion_evidence(note_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """Where suggested notes came from, for the portal's notes pages only.
+
+    The quote is repository text: no route or tool that feeds a model may
+    call this.
+
+    Parameters
+    ----------
+    note_ids : iterable of int
+        The notes to look up.
+
+    Returns
+    -------
+    dict of int to dict
+        ``{quote, ref, path, run_id}`` for each note that has an evidence
+        row; other ids are absent.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_linked`` on a linked project, before any DB access.
+    """
+    _refuse_linked()
+    with get_session() as session:
+        rows = session.exec(
+            select(NoteSuggestion).where(
+                col(NoteSuggestion.note_id).in_(list(note_ids))
+            )
+        ).all()
+        return {
+            row.note_id: {
+                "quote": row.quote,
+                "ref": row.ref,
+                "path": row.path,
+                "run_id": row.run_id,
+            }
+            for row in rows
+        }
+
+
+def _fingerprint_set(stored: Iterable[str | None]) -> set[str]:
+    """The union of stored JSON fingerprint lists."""
+    return {mark for text in stored for mark in json.loads(text or "[]")}
+
+
+def suggestion_fingerprints() -> set[str]:
+    """The sources of every suggestion ever made, also the rejected ones.
+
+    Returns
+    -------
+    set of str
+        Fingerprints a later run must not use again.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_linked`` on a linked project, before any DB access.
+    """
+    _refuse_linked()
+    with get_session() as session:
+        return _fingerprint_set(session.exec(select(NoteSuggestion.fingerprints)).all())
+
+
+def read_fingerprints(provider: str, model: str, prompt_version: int) -> set[str]:
+    """The sources that good runs of one model and prompt version already read.
+
+    Parameters
+    ----------
+    provider, model : str
+        The requested pair.
+    prompt_version : int
+        The prompt version of the run to come.
+
+    Returns
+    -------
+    set of str
+        The union of their ``read_sources``.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_linked`` on a linked project, before any DB access.
+    """
+    _refuse_linked()
+    with get_session() as session:
+        return _fingerprint_set(
+            session.exec(
+                select(NoteSuggestRun.read_sources).where(
+                    col(NoteSuggestRun.status) == "ok",
+                    col(NoteSuggestRun.provider) == provider,
+                    col(NoteSuggestRun.model) == model,
+                    col(NoteSuggestRun.prompt_version) == prompt_version,
+                )
+            ).all()
+        )
+
+
+def pending_suggestions() -> int:
+    """How many suggested notes wait for review.
+
+    Returns
+    -------
+    int
+        Proposed notes with an evidence row; an imported suggestion has none
+        and does not count.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_linked`` on a linked project, before any DB access.
+    """
+    _refuse_linked()
+    with get_session() as session:
+        return _count(
+            session,
+            col(ProjectNote.status) == "proposed",
+            col(ProjectNote.id).in_(select(NoteSuggestion.note_id)),
+        )
+
+
 def purpose_notes() -> dict[str, NoteView | None]:
     """The live project purpose: the confirmed note and the pending proposal.
 
@@ -2835,7 +3134,10 @@ def _import_refs(value: object) -> list[str]:
 
 
 def _import_origin(value: object, chat_ids: Mapping[int, int]) -> str | None:
-    """An origin: ``chat:<n>`` remapped to the imported session or nulled, ``link:<n>`` to ``mcp``."""
+    """An origin: ``chat:<n>`` remapped or nulled, ``link:<n>`` to ``mcp``, ``suggest:<n>`` nulled.
+
+    A run id means nothing on another portal.
+    """
     if value is None:
         return None
     if not isinstance(value, str) or not _ORIGIN_RE.fullmatch(value):
@@ -2844,6 +3146,8 @@ def _import_origin(value: object, chat_ids: Mapping[int, int]) -> str | None:
         )
     if value.startswith("link:"):
         return "mcp"
+    if value.startswith("suggest:"):
+        return None
     if not value.startswith("chat:"):
         return value
     target = chat_ids.get(int(value.removeprefix("chat:")))
@@ -2980,8 +3284,10 @@ def _check_import_record(
     anchor_kind = _choice(record, "anchor_kind", ANCHOR_KINDS)
     source = _choice(record, "source", SOURCES)
     status = _choice(record, "status", STATUSES)
-    if source == PURPOSE_SOURCE and kind != PURPOSE_KIND:
-        raise ImportFormatError("source", "analysis is only the purpose note's source")
+    if source == PURPOSE_SOURCE and kind not in (PURPOSE_KIND, *SUGGESTION_KINDS):
+        raise ImportFormatError(
+            "source", "analysis is only a purpose's or a suggested note's source"
+        )
     if kind == PURPOSE_KIND and (anchor_kind != "project" or source != PURPOSE_SOURCE):
         raise ImportFormatError(
             "kind", "a purpose note has a project anchor and source analysis"
@@ -3621,6 +3927,9 @@ __all__ = [
     "RETIRE_REASONS",
     "SOURCES",
     "STATUSES",
+    "SUGGESTION_KINDS",
+    "Suggestion",
+    "SuggestionRun",
     "check_import_notes",
     "confirm",
     "get_note",
@@ -3628,14 +3937,19 @@ __all__ = [
     "is_wide_anchor",
     "list_notes",
     "notes_for_target",
+    "pending_suggestions",
     "project_notes",
     "propose",
     "propose_purpose",
+    "propose_suggestions",
     "purpose_notes",
+    "read_fingerprints",
     "reconfirm",
     "reject_agent_proposals",
     "render_note_line",
     "register",
     "retire",
+    "suggestion_evidence",
+    "suggestion_fingerprints",
     "whygraph_propose_note",
 ]

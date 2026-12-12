@@ -479,6 +479,24 @@ export const MESSAGES: Record<string, Resolver> = {
     action: RETRY,
   },
 
+  // Suggested notes (plan 72)
+  suggest_in_progress: {
+    tone: "warn",
+    message: "Notes are already being suggested for this project. Wait for it to finish.",
+  },
+  suggestions_pending: {
+    tone: "warn",
+    message: "Ten suggested notes are waiting for review. Confirm or reject some, then suggest again.",
+  },
+  suggest_no_input: {
+    tone: "warn",
+    message: "There is nothing to suggest notes from yet: no review threads, merged pull requests, reverts, fixes or rule documents were found.",
+  },
+  suggest_invalid: {
+    message: "The model's answer couldn't be used, so no notes were saved. Try again, or pick another model for descriptions.",
+    action: RETRY,
+  },
+
   // Project transfer (plan 42)
   bundle_invalid: (err) =>
     err.status === 415

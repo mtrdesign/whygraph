@@ -1238,6 +1238,14 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     ("POST", "/api/projects/{slug}/purpose"): Call(
         422, shows=lambda o: ["purpose_no_input"]
     ),
+    # Suggested notes (plan 72): the same marked repo has no sources, so a
+    # run stops at 422 before any network call.
+    ("GET", "/api/projects/{slug}/note-suggestions"): Call(
+        200, shows=lambda o: ['"pending":0']
+    ),
+    ("POST", "/api/projects/{slug}/note-suggestions"): Call(
+        422, shows=lambda o: ["suggest_no_input"]
+    ),
     # Project transfer (plan 42; test_portal_transfer.py drives it). The
     # export is a zip (its rows are checked there); the sweep sends no body,
     # so the import stops at the content type before any upload.
@@ -1767,6 +1775,8 @@ def test_the_admin_routes_are_the_planned_ones() -> None:
         ("GET", "/api/projects/{slug}/areas/suggest"),
         # Generating the project purpose (plan 41 D7: project.scan_full)
         ("POST", "/api/projects/{slug}/purpose"),
+        # Running Suggest notes (plan 72: project.scan_full)
+        ("POST", "/api/projects/{slug}/note-suggestions"),
         # Project transfer (plan 42 D2): export, import, removing imported cards
         ("GET", "/api/projects/{slug}/transfer"),
         ("GET", "/api/projects/{slug}/transfer/export"),

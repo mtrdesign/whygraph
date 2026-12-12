@@ -14,7 +14,9 @@ import {
   chatSessionOf,
   isAgentNote,
   isProjectWide,
+  isSuggestedNote,
   proposalAnchor,
+  safeHttpUrl,
   useInvalidateNotes,
   useViewerUid,
 } from "../../lib/notes";
@@ -56,11 +58,54 @@ export function NoteBadges({ note }: { note: Note }) {
         {STATUS_LABEL[note.status]}
       </Badge>
       <Badge variant="secondary">{KIND_LABEL[note.kind]}</Badge>
+      {isSuggestedNote(note) && (
+        <Badge variant="info" data-testid="suggested-badge">
+          Suggested from history
+        </Badge>
+      )}
       {state && (
         <Badge variant={state.variant} data-testid="anchor-state">
           {state.label}
         </Badge>
       )}
+    </div>
+  );
+}
+
+/** The quote a suggested note came from, with its reference; plain text only, the quote is repository text. */
+function SuggestedEvidence({ note }: { note: Note }) {
+  const ev = note.evidence;
+  if (!ev) {
+    return (
+      <p className="text-xs text-muted-foreground" data-testid="note-evidence-none">
+        Imported, no quote
+      </p>
+    );
+  }
+  const url = safeHttpUrl(ev.url);
+  const label = ev.ref ?? "source";
+  return (
+    <div className="flex flex-col gap-1 border-l-2 border-border pl-3 text-xs text-muted-foreground" data-testid="note-evidence">
+      <p className="whitespace-pre-wrap break-words" data-testid="note-evidence-quote">
+        {ev.quote}
+      </p>
+      <p className="flex flex-wrap items-center gap-x-2 break-all">
+        {ev.ref &&
+          (url ? (
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary-text underline-offset-4 hover:underline"
+              data-testid="note-evidence-link"
+            >
+              {label}
+            </a>
+          ) : (
+            <span data-testid="note-evidence-ref">{label}</span>
+          ))}
+        {ev.path && <span className="font-mono">{ev.path}</span>}
+      </p>
     </div>
   );
 }
@@ -373,6 +418,7 @@ export function NoteCard({
       <div className="break-all font-mono text-xs text-muted-foreground" data-testid="note-anchor">
         {anchorText(note.anchor)}
       </div>
+      {isSuggestedNote(note) && <SuggestedEvidence note={note} />}
       {note.check && (
         <p className="flex flex-wrap items-center gap-1.5 break-all text-xs text-muted-foreground" data-testid="note-check">
           <span>Check - {checkText(note.check)}</span>

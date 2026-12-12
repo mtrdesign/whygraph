@@ -30,17 +30,21 @@ from sqlmodel import col, select
 from whygraph.db.engine import get_session as project_session
 from whygraph.db.models.imported_actor import ImportedActor
 from whygraph.db.models.project_note import ProjectNote
+from whygraph.db.models.pull_request import PullRequest
 from whygraph.mcp import notes
 from whygraph.mcp.targets import resolve_target
 from whygraph.serve.errors import ServeError, WhyGraphError
+from whygraph.services.git.credentials import github_git_host
+from whygraph.services.git.exceptions import InvalidRepoUrlError
 
 from . import authz
 from .audit import audit
 from .authz import Action, OrgAccess
 from .db import get_session
-from .deps import bound_project, current_org
-from .models import ConnectionToken, User
+from .deps import BoundProject, bound_project, current_org
+from .models import ConnectionToken, Project, User
 from .people import user_label
+from .routes import github_remote
 
 notes_read_router = APIRouter()
 """Note reads; mounted under ``project_db_access(PROJECT_READ)``."""
@@ -189,6 +193,67 @@ def _one(view: dict, project_id: int | None = None) -> dict:
     return _with_names([dict(view)], project_id)[0]
 
 
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _commit_base(project: BoundProject) -> str | None:
+    """``<GitHub web root>/<owner>/<name>/commit/`` for the project, or ``None``."""
+    with get_session() as session:
+        row = session.get(Project, project.id)
+        full_name = github_remote(row, project.root) if row is not None else None
+    if full_name is None:
+        return None
+    try:
+        return f"{github_git_host().url}/{full_name}/commit/"
+    except InvalidRepoUrlError:
+        return None
+
+
+def _with_evidence(views: list[dict], project: BoundProject) -> list[dict]:
+    """Add ``evidence`` to each note: where a suggested note came from, or ``None``.
+
+    The quote is repository text, so this runs only on the three answers the
+    Notes page reads (list, one note, for-target) and never on a view that a
+    model, a hook or a linked portal can get. ``url`` is the pull request's
+    ``html_url``, or the GitHub commit URL; ``None`` when neither is known.
+    """
+    with _mapped():
+        found = notes.suggestion_evidence([int(v["id"]) for v in views])
+    if not found:
+        for view in views:
+            view["evidence"] = None
+        return views
+    numbers = {
+        int(e["ref"][1:])
+        for e in found.values()
+        if isinstance(e["ref"], str) and e["ref"][1:].isdigit()
+    }
+    urls: dict[int, str] = {}
+    if numbers:
+        with project_session() as session:
+            urls = dict(
+                session.exec(
+                    select(PullRequest.number, PullRequest.html_url).where(
+                        col(PullRequest.number).in_(numbers)
+                    )
+                ).all()
+            )
+    base: str | None = None
+    for view in views:
+        item = found.get(int(view["id"]))
+        if item is None:
+            view["evidence"] = None
+            continue
+        ref, url = item["ref"], None
+        if isinstance(ref, str) and ref.startswith("#") and ref[1:].isdigit():
+            url = urls.get(int(ref[1:]))
+        elif isinstance(ref, str) and _FULL_SHA.fullmatch(ref):
+            base = base or _commit_base(project)
+            url = None if base is None else base + ref
+        view["evidence"] = {**item, "url": url}
+    return views
+
+
 def _can_configure(request: Request) -> bool:
     """Whether the caller holds ``project.configure`` on the bound project."""
     return authz.project_allowed(bound_project(request).role, Action.PROJECT_CONFIGURE)
@@ -326,7 +391,8 @@ def list_notes(
             before_id=before_id,
             attention=attention,
         )
-    return _with_names([dict(v) for v in views], bound_project(request).id)
+    project = bound_project(request)
+    return _with_evidence(_with_names([dict(v) for v in views], project.id), project)
 
 
 @notes_read_router.get("/summary")
@@ -379,7 +445,8 @@ def notes_for_target(
         views = notes.notes_for_target(
             target, include_proposed=include_proposed, include_missing=include_missing
         )
-    return _with_names([dict(v) for v in views], bound_project(request).id)
+    project = bound_project(request)
+    return _with_evidence(_with_names([dict(v) for v in views], project.id), project)
 
 
 @notes_read_router.get("/{note_id}")
@@ -395,7 +462,8 @@ def get_note(note_id: int, request: Request) -> dict:
                 .order_by(col(ProjectNote.id))
             ).all()
         )
-    return _one(view, bound_project(request).id)
+    project = bound_project(request)
+    return _with_evidence([_one(view, project.id)], project)[0]
 
 
 # ---------------------------------------------------------------------------

@@ -658,6 +658,59 @@ def purpose_estimate(
     return body
 
 
+SUGGEST_INPUT_TOKENS = 95_000
+"""A suggested-notes run's input: both prompts, at 2.4 bytes a token (plan 72 5.9)."""
+
+SUGGEST_OUTPUT_TOKENS = 15_000
+"""A suggested-notes run's output, thinking included."""
+
+
+def suggest_estimate(
+    config: Config, *, overrides: PriceOverrides = NO_OVERRIDES
+) -> dict:
+    """What one **Suggest notes** run would cost, at most (plan 72 section 5.9).
+
+    The two calls added up as :data:`SUGGEST_INPUT_TOKENS` in and
+    :data:`SUGGEST_OUTPUT_TOKENS` out on the ``[analyze]`` model, priced as
+    :func:`purpose_estimate` does.
+
+    Parameters
+    ----------
+    config : Config
+        The project's resolved config (the analyze model).
+    overrides : PriceOverrides, optional
+        The project's org price overrides.
+
+    Returns
+    -------
+    dict
+        ``model``, ``tokens`` and ``cost`` as :func:`render_estimate`;
+        ``missing_key`` and ``cost_hidden`` are added by the caller.
+    """
+    try:
+        choice = config.model_for("analyze")
+        provider, model = choice.provider, choice.model
+    except ConfigError:
+        provider = model = None
+    tokens = TokenEstimate(
+        commits=0,
+        large_commits=0,
+        synthesis_calls=0,
+        input_tokens=SUGGEST_INPUT_TOKENS,
+        output_tokens=SUGGEST_OUTPUT_TOKENS,
+    )
+    body = render_estimate(
+        tokens,
+        provider=provider,
+        model=model,
+        overrides=overrides,
+        custom_endpoint=has_custom_endpoint(config, provider),
+    )
+    for key in ("commits", "upper_bound", "large_commits"):
+        body.pop(key, None)
+    return body
+
+
 def compact_estimate(body: dict, missing_key: str | None) -> dict:
     """The compact estimate a full run stores in ``summary.estimate``.
 
@@ -712,6 +765,7 @@ __all__ = [
     "estimate_tokens",
     "model_profile",
     "purpose_estimate",
+    "suggest_estimate",
     "render_estimate",
     "scan_estimate",
     "waiting_commit_sizes",

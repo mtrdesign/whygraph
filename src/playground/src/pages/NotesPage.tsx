@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { portalApi, projectApi, projectKey, type Note } from "../api";
 import { NoteCard } from "../components/notes/NoteCard";
 import { ProjectPurposeCard } from "../components/portal/ProjectPurposeCard";
+import { SuggestNotesCard } from "../components/notes/SuggestNotesCard";
 import { PageContainer } from "../components/layout/PageContainer";
 import { ErrorState } from "../components/state/ErrorState";
 import { TableSkeleton } from "../components/state/Skeletons";
@@ -87,6 +88,7 @@ export function NotesPage() {
       </div>
 
       {showPurpose && <ProjectPurposeCard slug={slug} />}
+      {showPurpose && <SuggestNotesCard slug={slug} />}
 
       {search.id !== undefined && (
         <section className="flex flex-col gap-2" data-testid="linked-note" aria-label="Linked note">

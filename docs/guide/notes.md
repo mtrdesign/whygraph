@@ -171,6 +171,55 @@ rules as any other note: it is a proposal until it is confirmed, and no model re
   reads it with `find_notes` (see [Chat](chat.md#team-notes)), and on a local portal it also reaches
   MCP agents and the Claude Code session hook. On a production portal it reaches Chat only. A [linked project](../portal/platform-projects.md#notes) reads the platform's confirmed purpose through the Claude Code session hook.
 
+## Suggested notes { #suggested-notes }
+
+A new project starts with no notes, but its people have often written the rules down already: in a
+review, in a pull request description, in the reason for a revert. **Suggest notes** finds those
+sentences and proposes them as notes. It returns a rule only when a source **states** it, and shows you
+the exact words.
+
+- **How it runs.** A project admin presses **Suggest notes** on the Notes page. The portal collects
+  the candidate texts with code, then makes at most two calls to the project's `[analyze]` model: one
+  that extracts the rules, and one that drops a rule an agent would already get from an instruction file
+  (`CLAUDE.md`, `AGENTS.md`, rule files), a confirmed note or the code itself. The card shows an
+  estimate of the cost first. Nothing runs on its own.
+- **What it reads.**
+
+    | Source | Which texts |
+    |---|---|
+    | Review threads | Comments of a reviewer on a merged pull request |
+    | Replies to a review bot | What a person answered; the bot's own text is never a source |
+    | Pull request comments | Conversation comments and review summaries of a merged pull request |
+    | Pull request descriptions | Only the paragraphs with a word such as `must`, `never` or `because` |
+    | Commits | Reverts that give a reason, and fixes with a long message |
+    | Documents | `CONTRIBUTING.md`, decision records (ADRs), and guides under `docs/` |
+
+    The words that mark a rule in a description or a document are English, so a project that writes in
+    another language gets suggestions from the other sources only. Without GitHub data, only commits and
+    documents are read.
+
+- **Whose words count.** In a private repository, every person. In a public one, only its owners,
+  members and collaborators. A bot never counts. WhyGraph learns this during a GitHub scan, so pull
+  requests scanned by an earlier version take part after the next GitHub scan.
+- **Which rules come first.** At most ten for each run, at most two for one folder and at most two
+  for the whole project. The order favours parts of the code that change often, because a note there
+  helps more future tasks, then rules that came from a correction, and rules that several sources repeat.
+- **How to review.** A suggested note is an ordinary proposal with a **Suggested from history** badge,
+  the quote and a link to the pull request or commit. Read the quote, then confirm, edit and confirm, or
+  discard. No model reads the note before you confirm it, and none ever reads the quote.
+- **A second run** reads only what no earlier run read, so it goes deeper into the history. A suggestion
+  that you discarded does not come back from the same source. When nothing new is left, the card says so
+  and makes no call. While ten suggestions wait for review, a new run is refused.
+
+!!! warning "Not all sources are tested"
+    We tried the feature on review threads, and reviewers' comments gave useful notes. Pull request
+    descriptions, replies to a review bot, pull request comments, fix commits, reverts and documents had
+    too few examples in that trial to judge. They go through the same checks; read their quotes with
+    more care.
+
+A [linked project](../portal/platform-projects.md#notes) cannot run it; use the platform project. What is
+sent to the model, and what never is, is in [Security](../portal/security.md#suggested-notes).
+
 ## Where you work with notes
 
 - **The Explorer.** Select a symbol: its **Notes** tab lists the notes that apply, proposals and
@@ -180,7 +229,8 @@ rules as any other note: it is a proposal until it is confirmed, and no model re
   Four filters: **Waiting for review** (agent proposals are marked with their source and, for a Chat
   proposal, a link to the session if it is yours), **Confirmed**, **Needs attention** (confirmed notes
   whose anchor `changed` or went `missing`) and **Retired**. Each note offers Confirm, Still true,
-  Revise and Retire. A link such as `/p/<slug>/notes?id=12` opens one note.
+  Revise and Retire. The [project purpose](#project-purpose) and [Suggest notes](#suggested-notes)
+  cards are on top. A link such as `/p/<slug>/notes?id=12` opens one note.
 - **The Overview.** A **Notes** card with the counts: waiting for review (and how many came from
   agents), and confirmed. See [The Overview](../portal/projects.md#notes-card).
 - **Chat.** The assistant looks notes up with `find_notes`, cites them as `note #12`, and proposes

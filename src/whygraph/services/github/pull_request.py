@@ -45,6 +45,9 @@ class Comment:
         what to store.
     minimized : bool
         Whether GitHub hides the comment (``isMinimized``).
+    association : str or None
+        GitHub's ``authorAssociation`` (``OWNER``, ``NONE``, ...); ``None``
+        when the query did not ask for it.
     """
 
     author: str | None
@@ -52,6 +55,7 @@ class Comment:
     created_at: str
     bot: bool = False
     minimized: bool = False
+    association: str | None = None
 
     @classmethod
     def from_graphql_node(cls, node: dict) -> "Comment":
@@ -69,6 +73,7 @@ class Comment:
             created_at=node.get("createdAt") or "",
             bot=_is_bot(author),
             minimized=bool(node.get("isMinimized")),
+            association=node.get("authorAssociation"),
         )
 
 
@@ -90,6 +95,8 @@ class Review:
         Whether the reviewer is a bot (see :attr:`Comment.bot`).
     minimized : bool
         Whether GitHub hides the review (``isMinimized``).
+    association : str or None
+        GitHub's ``authorAssociation`` of the reviewer.
     """
 
     author: str | None
@@ -98,6 +105,7 @@ class Review:
     body: str = ""
     bot: bool = False
     minimized: bool = False
+    association: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +209,10 @@ class PullRequest:
         Name of the base branch.
     author : str or None
         Login of the PR author; ``None`` for deleted users.
+    association : str or None
+        GitHub's ``authorAssociation`` of the PR author.
+    author_bot : bool
+        Whether the PR author is a bot (see :attr:`Comment.bot`).
     html_url : str
         Browser URL.
     labels : tuple[str, ...]
@@ -264,6 +276,8 @@ class PullRequest:
     review_summaries: tuple[Review, ...] = ()
     review_threads_total: int = 0
     comments_total: int = 0
+    association: str | None = None
+    author_bot: bool = False
 
     @classmethod
     def from_graphql_node(cls, node: dict) -> "PullRequest":
@@ -370,6 +384,7 @@ class PullRequest:
                     body=r["body"],
                     bot=_is_bot(r.get("author") or {}),
                     minimized=bool(r.get("isMinimized")),
+                    association=r.get("authorAssociation"),
                 )
                 for r in summary_nodes
                 if (r.get("body") or "").strip()
@@ -378,4 +393,6 @@ class PullRequest:
                 (node.get("reviewThreads") or {}).get("totalCount") or 0
             ),
             comments_total=int((node.get("comments") or {}).get("totalCount") or 0),
+            association=node.get("authorAssociation"),
+            author_bot=_is_bot(author),
         )

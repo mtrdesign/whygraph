@@ -36,7 +36,12 @@ from whygraph.db.models import (
     ProjectPurposeRun,
     RationaleCache,
 )
-from whygraph.mcp.notes import AGENT_SOURCES, IMPORTED_UID_PREFIX
+from whygraph.mcp.notes import (
+    AGENT_SOURCES,
+    IMPORTED_UID_PREFIX,
+    PURPOSE_KIND,
+    PURPOSE_SOURCE,
+)
 from whygraph.mcp.rationale_cache import decode_items
 from whygraph.serve.chat import native_origin_key
 from whygraph.serve.errors import ServeError
@@ -280,9 +285,14 @@ def _note_rows(session: Session) -> list[ProjectNote]:
     rejected = (ProjectNote.status == "retired") & (
         ProjectNote.retire_reason == "rejected"
     )
+    suggested = (
+        (ProjectNote.source == PURPOSE_SOURCE)
+        & (ProjectNote.status == "proposed")
+        & (ProjectNote.kind != PURPOSE_KIND)
+    )
     stmt = (
         select(ProjectNote)
-        .where(~agent_pending, ~rejected)
+        .where(~agent_pending, ~rejected, ~suggested)
         .order_by(col(ProjectNote.id))
     )
     return list(session.exec(stmt).all())

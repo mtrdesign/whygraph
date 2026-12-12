@@ -36,6 +36,8 @@ from whygraph.db.models import (
     Commit,
     CommitFileChange,
     Issue,
+    NoteSuggestion,
+    NoteSuggestRun,
     ProjectNote,
     PullRequest,
 )
@@ -2555,3 +2557,217 @@ def test_anchored_paths_caps_and_counts(project: SimpleNamespace) -> None:
         _insert(status="confirmed", anchor_kind="path", anchor_path=f"f{n:02}.py")
     shown, total = notes.anchored_paths()
     assert total == 25 and shown == [f"f{n:02}.py" for n in range(20)]
+
+
+# ---------------------------------------------------------------------------
+# Suggested notes (plan 72)
+# ---------------------------------------------------------------------------
+
+PKG = {"kind": "path", "path": "src/pkg/a.py"}
+
+
+def _item(body: str = "Do not retry the importer.", **kw: Any) -> notes.Suggestion:
+    values: dict[str, Any] = {
+        "kind": "constraint",
+        "anchor": PKG,
+        "quote": "please do not add a retry here",
+        "score": 1.0,
+        "fingerprints": ("pr:1",),
+        **kw,
+    }
+    return notes.Suggestion(body=body, **values)
+
+
+def _run(**kw: Any) -> notes.SuggestionRun:
+    values: dict[str, Any] = {
+        "started_at": NOW.isoformat(),
+        "input_bytes": 1200,
+        "prompt_version": 1,
+        "read_sources": ("pr:1", "pr:2"),
+        "instructions_cut": False,
+        "sources": {"pr": 2, "doc": ["CONTRIBUTING.md"]},
+        "provider": "anthropic",
+        "model": "m",
+        "tokens_in": 100,
+        "tokens_out": 20,
+        **kw,
+    }
+    return notes.SuggestionRun(**values)
+
+
+def _suggest(*items: notes.Suggestion, actor: str | None = "adm", **kw: Any):
+    return notes.propose_suggestions(items, actor_uid=actor, run=_run(**kw))
+
+
+def _pull(number: int) -> PullRequest:
+    return PullRequest(
+        number=number,
+        title="t",
+        state="MERGED",
+        created_at="x",
+        updated_at="x",
+        head_sha="h",
+        base_ref="main",
+        html_url="u",
+        labels="[]",
+        fetched_at="x",
+    )
+
+
+def _all(model: type) -> list[Any]:
+    with get_session() as session:
+        rows = list(session.exec(select(model)).all())
+        for row in rows:
+            session.expunge(row)
+    return rows
+
+
+def test_suggestions_write_the_run_the_notes_and_the_evidence(
+    project: SimpleNamespace,
+) -> None:
+    with get_session() as session:
+        session.add(_pull(7))
+    run_id, views = _suggest(
+        _item(refs=("#7",), ref="#7", path="src/pkg/a.py", score=2.5)
+    )
+    (run,) = _all(NoteSuggestRun)
+    assert (run.id, run.status, run.proposed) == (run_id, "ok", 1)
+    assert (run.requested_by, run.error_code, run.instructions_cut) == ("adm", None, 0)
+    assert json.loads(run.read_sources) == ["pr:1", "pr:2"]
+    assert json.loads(run.sources) == {"pr": 2, "doc": ["CONTRIBUTING.md"]}
+    (view,) = views
+    row = _row(view["id"])
+    assert (row.status, row.source, row.origin) == (
+        "proposed",
+        "analysis",
+        f"suggest:{run_id}",
+    )
+    assert (row.kind, row.proposed_by, row.anchor_path) == (
+        "constraint",
+        "adm",
+        "src/pkg/a.py",
+    )
+    assert json.loads(row.refs or "[]") == ["#7"]
+    assert notes.suggestion_evidence([view["id"], 999]) == {
+        view["id"]: {
+            "quote": "please do not add a retry here",
+            "ref": "#7",
+            "path": "src/pkg/a.py",
+            "run_id": run_id,
+        }
+    }
+    assert "evidence" not in view and "quote" not in json.dumps(view)
+
+
+def test_the_best_suggestion_is_listed_first(project: SimpleNamespace) -> None:
+    _, views = _suggest(
+        _item("Middle.", score=2.0), _item("Best.", score=3.0), _item("Last.", score=1)
+    )
+    assert [v["body"] for v in views] == ["Best.", "Middle.", "Last."]
+    listed = notes.list_notes(status="proposed")
+    assert [n["body"] for n in listed] == ["Best.", "Middle.", "Last."]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"anchor": {"kind": "path", "path": "src/pkg/gone.py"}},
+        {"anchor": {"kind": "symbol", "qualified_name": "pkg.a"}},
+        {"kind": "purpose", "anchor": PROJECT},
+        {"refs": ("#404",)},
+        {"body": "x" * 1001},
+        {"body": "Use ghp_" + "a" * 36},
+        {"quote": "the key is ghp_" + "a" * 36},
+    ],
+)
+def test_a_bad_suggestion_drops_only_itself(
+    project: SimpleNamespace, bad: dict[str, Any]
+) -> None:
+    run_id, views = _suggest(_item(**bad), _item("Good."))
+    assert [v["body"] for v in views] == ["Good."]
+    assert [(r.id, r.proposed) for r in _all(NoteSuggestRun)] == [(run_id, 1)]
+    assert len(_all(NoteSuggestion)) == 1
+    assert project.syncs == []
+
+
+def test_a_duplicate_suggestion_is_not_written(project: SimpleNamespace) -> None:
+    _propose("Do not retry  the importer.", PKG)
+    _, views = _suggest(_item(), _item("Twice."), _item("Twice."))
+    assert [v["body"] for v in views] == ["Twice."]
+
+
+def test_a_run_with_nothing_to_propose_is_stored(project: SimpleNamespace) -> None:
+    run_id, views = _suggest(instructions_cut=True)
+    (run,) = _all(NoteSuggestRun)
+    assert (run.id, run.status, run.proposed, views) == (run_id, "ok", 0, [])
+    assert run.instructions_cut == 1
+
+
+def test_a_failed_insert_leaves_no_run_and_no_note(
+    project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, calls = notes._find_duplicate, []
+
+    def boom(*args: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("disk")
+        return real(*args)
+
+    monkeypatch.setattr(notes, "_find_duplicate", boom)
+    with pytest.raises(RuntimeError):
+        _suggest(_item("One."), _item("Two."))
+    assert _all(NoteSuggestRun) == _all(NoteSuggestion) == _all(ProjectNote) == []
+
+
+def test_used_and_read_fingerprints(project: SimpleNamespace) -> None:
+    _, (view,) = _suggest(_item(fingerprints=("pr:1", "commit:abc")))
+    notes.retire(view["id"], reason="rejected", actor_uid="u2")
+    _suggest(read_sources=("pr:3",))
+    _suggest(read_sources=("pr:4",), model="other")
+    _suggest(read_sources=("pr:5",), prompt_version=2)
+    with get_session() as session:
+        session.add(
+            NoteSuggestRun(
+                requested_by="adm",
+                started_at=NOW.isoformat(),
+                finished_at=NOW.isoformat(),
+                status="failed",
+                prompt_version=1,
+                provider="anthropic",
+                model="m",
+                read_sources='["pr:6"]',
+            )
+        )
+    assert notes.suggestion_fingerprints() == {"pr:1", "commit:abc"}
+    assert notes.read_fingerprints("anthropic", "m", 1) == {"pr:1", "pr:2", "pr:3"}
+    assert notes.read_fingerprints("openai", "m", 1) == set()
+
+
+def test_pending_suggestions_counts_waiting_ones_only(project: SimpleNamespace) -> None:
+    _, views = _suggest(_item("One."), _item("Two."), _item("Three."))
+    _propose("A person's note.")
+    notes.propose_purpose("A purpose.", actor_uid="adm")
+    # An imported suggestion has no evidence row.
+    _insert(source="analysis", kind="gotcha", origin=None, body="Imported.")
+    assert notes.pending_suggestions() == 3
+    _confirm(views[0]["id"], admin=True)
+    notes.retire(views[1]["id"], reason="rejected", actor_uid="u2")
+    assert notes.pending_suggestions() == 1
+
+
+def test_suggestions_have_no_agent_caps_and_keep_the_boundaries(
+    project: SimpleNamespace,
+) -> None:
+    for n in range(notes.MAX_AGENT_PROPOSALS_PER_USER_PER_DAY):
+        _propose(f"Agent {n}.", source="mcp", actor="adm")
+    assert len(_suggest(_item())[1]) == 1
+    assert _code(lambda: _propose("No.", source="analysis")) == "note_invalid"
+    assert _code(lambda: _suggest(_item("B."), actor=None)) == "note_no_actor"
+    linked = _context(project.root, project.db, remote=object())
+    with use_project(linked):
+        assert _code(lambda: _suggest(_item("C."))) == "note_linked"
+        assert _code(lambda: notes.pending_suggestions()) == "note_linked"
+        assert _code(lambda: notes.suggestion_evidence([1])) == "note_linked"
+        assert _code(lambda: notes.suggestion_fingerprints()) == "note_linked"
+        assert _code(lambda: notes.read_fingerprints("a", "b", 1)) == "note_linked"

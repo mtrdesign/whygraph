@@ -1181,6 +1181,8 @@ NOT_TRANSFERRED: dict[str, str] = {
     "core_bulk_pair": "recomputed by the next scan",
     "plan": "rebuilt from HEAD by the next scan",
     "plan_link": "rebuilt by the next scan",
+    "note_suggest_run": "run bookkeeping; its ids mean nothing on the target (plan 72)",
+    "note_suggestion": "quotes of the source repository stay there (plan 72)",
 }
 """Tables that never travel, with why."""
 

@@ -288,7 +288,24 @@ def test_note_filter_and_edited_flag(env: SimpleNamespace) -> None:
         s.add(_note(2, status="proposed", source="chat", confirmed_by=None))  # agent
         s.add(_note(3, status="proposed", source="mcp", confirmed_by=None))  # agent
         s.add(_note(4, status="proposed", source="human", confirmed_by=None))
-        s.add(_note(5, status="proposed", source="analysis", confirmed_by=None))
+        s.add(
+            _note(
+                5,
+                kind="constraint",
+                status="proposed",
+                source="analysis",
+                confirmed_by=None,
+            )
+        )
+        s.add(
+            _note(
+                11,
+                kind="purpose",
+                status="proposed",
+                source="analysis",
+                confirmed_by=None,
+            )
+        )
         s.add(
             _note(
                 6,
@@ -322,7 +339,7 @@ def test_note_filter_and_edited_flag(env: SimpleNamespace) -> None:
         s.commit()
     bundle = _read(_export(env))
     notes = {n.id: n for n in recs(bundle, tb.NOTES)}
-    assert set(notes) == {1, 4, 5, 7, 8, 9, 10}
+    assert set(notes) == {1, 4, 7, 8, 9, 10, 11}
     assert notes[9].edited_on_confirm is True
     assert notes[1].edited_on_confirm is False
     assert "original proposal" not in json.dumps(

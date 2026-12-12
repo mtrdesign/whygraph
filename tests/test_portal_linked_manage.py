@@ -174,6 +174,9 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     # ... and so does the project-purpose card (plan 41).
     ("GET", f"/api/projects/{SLUG}/purpose", None),
     ("POST", f"/api/projects/{SLUG}/purpose", None),
+    # ... and so do suggested notes (plan 72).
+    ("GET", f"/api/projects/{SLUG}/note-suggestions", None),
+    ("POST", f"/api/projects/{SLUG}/note-suggestions", None),
     # ... and project transfer (plan 42 section 8.2).
     ("GET", f"/api/projects/{SLUG}/transfer", None),
     ("GET", f"/api/projects/{SLUG}/transfer/export", None),

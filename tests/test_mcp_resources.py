@@ -314,6 +314,30 @@ def _review_thread(path: str, *bodies: str, bot_opener: bool = False) -> dict:
     }
 
 
+def test_pr_resource_drops_the_stored_trusted_flag(
+    whygraph_db_initialized: Path,
+) -> None:
+    with get_session() as session:
+        pr = _db_pr(
+            number=47,
+            comments=json.dumps([{"author": "a", "body": "c", "trusted": True}]),
+        )
+        pr.review_summaries = json.dumps(
+            [{"author": "o", "state": "APPROVED", "body": "ok", "trusted": False}]
+        )
+        thread = _review_thread("a.py", "q?")
+        thread["comments"][0]["trusted"] = True
+        pr.review_threads = json.dumps([thread])
+        session.add(pr)
+
+    payload = _pr_resource(47)["pull_request"]
+
+    assert payload["comments"][0]["body"] == "c"
+    assert payload["review_summaries"][0]["body"] == "ok"
+    assert payload["review_threads"][0]["comments"][0]["body"] == "q?"
+    assert "trusted" not in json.dumps(payload)
+
+
 def test_pr_resource_review_discussion_before_comments(
     whygraph_db_initialized: Path,
 ) -> None:

@@ -414,6 +414,67 @@ describe("Notes page", () => {
     });
   });
 
+  describe("suggested notes", () => {
+    const evidence = (over: Record<string, unknown> = {}) => ({
+      quote: "Please keep <b>handlers</b> thin, # not a heading",
+      ref: "#42",
+      path: "src/app/handlers.py",
+      run_id: 3,
+      url: "https://github.com/acme/repo/pull/42",
+      ...over,
+    });
+    const suggested = (id: number, over: Partial<Note> = {}) =>
+      note({ id, source: "analysis", origin: "suggest:3", ...over });
+
+    it("shows the badge, the quote as plain text and the reference as a link", async () => {
+      fake.notes = [suggested(1, { evidence: evidence() })];
+      mount("/p/alpha/notes");
+      const card = await screen.findByTestId("note-1");
+      expect(within(card).getByTestId("suggested-badge")).toHaveTextContent("Suggested from history");
+      const quote = within(card).getByTestId("note-evidence-quote");
+      expect(quote).toHaveTextContent("Please keep <b>handlers</b> thin, # not a heading");
+      expect(quote.querySelector("b")).toBeNull();
+      const link = within(card).getByRole("link", { name: "#42" });
+      expect(link).toHaveAttribute("href", "https://github.com/acme/repo/pull/42");
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noreferrer");
+      expect(within(card).getByText("src/app/handlers.py")).toBeInTheDocument();
+    });
+
+    it("gives no link for a url that is not http(s), or for none", async () => {
+      fake.notes = [
+        suggested(1, { evidence: evidence({ url: "javascript:alert(1)" }) }),
+        suggested(2, { evidence: evidence({ url: null, ref: null, path: "CONTRIBUTING.md" }) }),
+      ];
+      mount("/p/alpha/notes");
+      const one = await screen.findByTestId("note-1");
+      expect(within(one).queryByRole("link")).toBeNull();
+      expect(within(one).getByTestId("note-evidence-ref")).toHaveTextContent("#42");
+      const two = screen.getByTestId("note-2");
+      expect(within(two).queryByRole("link")).toBeNull();
+      expect(within(two).getByText("CONTRIBUTING.md")).toBeInTheDocument();
+    });
+
+    it("says 'Imported, no quote' for a suggested note without evidence", async () => {
+      fake.notes = [suggested(1, { evidence: null }), suggested(2)];
+      mount("/p/alpha/notes");
+      const one = await screen.findByTestId("note-1");
+      expect(within(one).getByTestId("note-evidence-none")).toHaveTextContent("Imported, no quote");
+      expect(within(screen.getByTestId("note-2")).getByTestId("note-evidence-none")).toBeInTheDocument();
+    });
+
+    it("marks neither a purpose note nor an ordinary agent note", async () => {
+      fake.notes = [
+        note({ id: 1, kind: "purpose", source: "analysis", origin: "ui" }),
+        note({ id: 2, source: "mcp", origin: "mcp:x" }),
+      ];
+      mount("/p/alpha/notes");
+      await screen.findByTestId("note-2");
+      expect(screen.queryByTestId("suggested-badge")).toBeNull();
+      expect(screen.queryByTestId("note-evidence-none")).toBeNull();
+    });
+  });
+
   it("is read-only for a viewer", async () => {
     fake.notes = [note({ id: 1 }), note({ id: 2, source: "mcp", origin: "mcp:x" })];
     fake.permissions = ["project.read"];

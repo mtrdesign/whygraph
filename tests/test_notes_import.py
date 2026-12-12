@@ -472,7 +472,6 @@ def test_edited_on_confirm_stores_an_empty_proposed_body(
         (_rec(1, source="bot"), "source"),
         (_rec(1, status="open"), "status"),
         (_retired(1, reason="bored"), "retire_reason"),
-        (_rec(1, source="analysis"), "source"),
         (_rec(1, kind="purpose", source="human"), "kind"),
         (_rec(1, kind="purpose", source="analysis", anchor_kind="path",
               anchor_path="src"), "kind"),
@@ -488,6 +487,21 @@ def test_value_set_violations_refuse(
     project: SimpleNamespace, record: dict[str, Any], field: str
 ) -> None:
     assert _format_error([record]).field == field
+
+
+def test_a_suggested_note_is_imported_without_its_run(
+    project: SimpleNamespace,
+) -> None:
+    notes_in = [
+        _rec(1, source="analysis", kind="constraint", origin="suggest:4"),
+        _proposed(2, source="analysis", kind="gotcha", origin="suggest:4"),
+    ]
+    _import(notes_in)
+    assert [(r.source, r.origin, r.status) for r in _rows()] == [
+        ("analysis", None, "confirmed"),
+        ("analysis", None, "proposed"),
+    ]
+    assert notes.pending_suggestions() == 0
 
 
 @pytest.mark.parametrize(

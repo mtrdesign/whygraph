@@ -19,9 +19,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from whygraph.core import Shell
+from whygraph.core import Shell, ShellError
 from whygraph.services.git import Repository
 
+from .commands import GhApiGraphqlCmd
 from .exceptions import GitHubError
 from .issues import Issues
 from .milestones import Milestones
@@ -36,6 +37,12 @@ _GITHUB_URL_PATTERNS = (
 """Remote URL forms: ``https://host[:port]/o/r``, ``git@host:o/r`` and
 ``ssh://git@host[:port]/o/r``, each with an optional ``.git``. Groups: host,
 port (empty for the scp form), owner, name."""
+
+_VISIBILITY_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { isPrivate }
+}
+"""
 
 
 def _parse_remote(url: str) -> tuple[str, str | None, str, str] | None:
@@ -182,6 +189,34 @@ class GitHubClient:
                 "GitHub rejected the token, or none is set. "
                 "Check the GitHub token in the project's Settings."
             )
+
+    def is_private(self) -> bool:
+        """Return whether the repository is private.
+
+        Returns
+        -------
+        bool
+            GitHub's ``repository.isPrivate``.
+
+        Raises
+        ------
+        GitHubError
+            If ``gh`` fails or the answer is not a boolean; no guess is made.
+        """
+        try:
+            data = self.shell.run(
+                GhApiGraphqlCmd(
+                    _VISIBILITY_QUERY, {"owner": self.owner, "name": self.name}
+                ),
+                env=token_env(GH_TOKEN_ENV),
+            )
+        except ShellError as exc:
+            detail = exc.stderr.strip() or exc.stdout.strip()
+            raise GitHubError(f"gh api graphql failed: {detail}") from exc
+        value = ((data or {}).get("repository") or {}).get("isPrivate")
+        if not isinstance(value, bool):
+            raise GitHubError("GraphQL response missing repository.isPrivate")
+        return value
 
     @cached_property
     def pull_requests(self) -> PullRequests:

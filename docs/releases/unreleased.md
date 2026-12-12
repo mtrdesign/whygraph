@@ -1,12 +1,20 @@
 # Unreleased
 
-Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, the UI inventory is removed, and the hook helpers close a letter-case gap.
+Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, **Suggest notes** drafts a project's first notes from its history, the UI inventory is removed, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
 
 ## Changes
 
+- **Suggest notes.** A new card on the Notes page proposes up to ten notes from what your team already
+  wrote: review comments, pull request descriptions, reverts, fixes and rule documents. Each proposal
+  shows the exact words it comes from, with a link, and waits for a person to confirm it. Project admins
+  start it; it makes at most two calls to the `[analyze]` model and shows the estimated cost first.
+  The next GitHub scan reads every pull request of the project again, once, to store who may be trusted
+  as a source, so it takes longer than usual; suggestions use pull request texts after it. We tested the
+  feature on review threads only; the guide names the sources that we could not measure. See
+  [Suggested notes](../guide/notes.md#suggested-notes).
 - **`/wg-plan` for a complex change (Claude Code).** Type `/wg-plan` with a task, and the agent writes
   one plan file (about 15 steps at most, as advice), checks it with a small script, and waits for your approval before it
   changes code. Step 1 is the failing tests; each step has a `Verify` command; with your consent each

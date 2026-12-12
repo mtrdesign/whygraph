@@ -2787,6 +2787,17 @@ export interface Note {
   check?: NoteCheck | null;
   /** Only on a single-note view and the for-target view; absent from list views. */
   check_state?: NoteCheckState | null;
+  /** A suggested note: the quote it came from (UI only); `null` for an imported one. */
+  evidence?: NoteEvidence | null;
+}
+
+/** Where a suggested note came from (`note_suggestion`); the quote is untrusted repository text. */
+export interface NoteEvidence {
+  quote: string;
+  ref: string | null;
+  path: string | null;
+  run_id: number;
+  url: string | null;
 }
 
 export interface NotesSummary {
@@ -2835,6 +2846,38 @@ export interface PurposeState {
   can_generate: boolean;
   estimate: Pick<ScanEstimate, "model" | "tokens" | "cost" | "missing_key"> & { cost_hidden?: boolean };
   /** POST only: the inputs had not changed, nothing was run. */
+  unchanged?: boolean;
+}
+
+/** One recorded suggest run (`GET .../note-suggestions` `last_run`); `cost_usd` is absent or `null` without `project.usage`. */
+export interface SuggestRun {
+  id: number;
+  status: string;
+  proposed: number;
+  finished_at: string | null;
+  provider: string | null;
+  model: string | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  /** Counts by source kind, and the document paths under `doc`. */
+  sources: Record<string, number | string[]>;
+  instructions_cut: boolean;
+  error_code: string | null;
+  cost_usd?: number | null;
+}
+
+/** `GET .../note-suggestions` and the `POST` answer (`portal/suggest_routes.py`). */
+export interface SuggestState {
+  running: boolean;
+  /** Suggested notes waiting for review. */
+  pending: number;
+  can_suggest: boolean;
+  has_github_data: boolean;
+  /** Merged pull requests that wait for the next GitHub scan. */
+  stale_prs: number;
+  estimate: Pick<ScanEstimate, "model" | "tokens" | "cost" | "missing_key"> & { cost_hidden?: boolean };
+  last_run: SuggestRun | null;
+  /** POST only: nothing new to read, no run started. */
   unchanged?: boolean;
 }
 
@@ -2918,6 +2961,8 @@ export function projectApi(slug: string) {
     },
     getPurpose: () => get<PurposeState>(`${base}/purpose`),
     generatePurpose: () => send<PurposeState>("POST", `${base}/purpose`),
+    getNoteSuggestions: () => get<SuggestState>(`${base}/note-suggestions`),
+    suggestNotes: () => send<SuggestState>("POST", `${base}/note-suggestions`),
     notesSummary: () => get<NotesSummary>(`${base}/notes/summary`),
     notesForTarget: (qualified_name: string) =>
       get<Note[]>(`${base}/notes/for-target?qualified_name=${q(qualified_name)}`),

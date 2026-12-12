@@ -153,7 +153,7 @@ def _clipped_entries(entries: list, limit: int, max_chars: int) -> tuple[list, i
             new = _clip(body, max_chars)
             if new != body:
                 clipped += len(body) - max_chars
-            entry = {**entry, "body": new}
+            entry = {**{k: v for k, v in entry.items() if k != "trusted"}, "body": new}
         out.append(entry)
     return out, clipped
 

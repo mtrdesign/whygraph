@@ -14,12 +14,16 @@ notes back to your machine, or to seed a second portal. To move a **whole** port
 
 | Travels | Stays behind |
 |---|---|
-| Project notes: confirmed, proposed and retired, with their anchors, revision chains and the names of who proposed and confirmed them | Rejected notes and pending agent proposals |
+| Project notes: confirmed, proposed and retired, with their anchors, revision chains and the names of who proposed and confirmed them | Rejected notes, pending agent proposals and pending [suggested notes](../guide/notes.md#suggested-notes) |
 | The purpose card and the runs that drafted it | Commits, file changes, pull requests, issues, tags and the CodeGraph index (the target scans them) |
 | Commit and file **descriptions** | Keys, tokens, passwords and every secret |
 | Rationale cards | Other people's chats, and ratings |
 | Your chats, when you tick **Include my chats** | Scan settings (`[scan]`), hooks, the organization's `[areas]` and every [organization-only limit](projects.md#settings) |
 | A few settings: the models (`llm.model`, `llm.<provider>.model`) and the `[analyze]`, `[rationale]`, `[chat]` and project-level `areas` sections - only when you opt in | Usage and cost records |
+
+A confirmed suggested note travels without its quote and without the list of sources that were already
+read, so **Suggest notes** on the target can propose a rule again. A bundle that holds one needs a target
+with the same WhyGraph version or a later one.
 
 All four directions work: local to local, local to production, production to production and
 production to local. A bundle names the repository by its root commits, so it can only be imported

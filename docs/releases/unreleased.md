@@ -1,12 +1,17 @@
 # Unreleased
 
-Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes, **Suggest notes** drafts a project's first notes from its history, the UI inventory is removed, and the hook helpers close a letter-case gap.
+Claude Code gets `/wg-plan` and `/wg-plan-deep` for complex changes and `/wg-claude-md` for a short project `CLAUDE.md`, **Suggest notes** drafts a project's first notes from its history, the UI inventory is removed, and the hook helpers close a letter-case gap.
 
 !!! note "Not released yet"
     This page describes what is on `main` and will become the next release's notes.
 
 ## Changes
 
+- **`/wg-claude-md` (Claude Code).** Writes a short project `CLAUDE.md` when there is none, and shortens
+  the one you have: it keeps what the code cannot show, moves a rule about some folders into a path
+  rule file under `.claude/rules/`, and accounts for every rule of the old file in a ledger that you
+  see before anything is written. Only when you type it. See
+  [Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md).
 - **Suggest notes.** A new card on the Notes page proposes up to ten notes from what your team already
   wrote: review comments, pull request descriptions, reverts, fixes and rule documents. Each proposal
   shows the exact words it comes from, with a link, and waits for a person to confirm it. Project admins

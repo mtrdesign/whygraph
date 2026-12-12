@@ -28,6 +28,9 @@ the paths.
 - **Claude Code only: the skills `wg-plan` and `wg-plan-deep`** and four small agents, `wg-scout`,
   `wg-worker`, `wg-reviewer` and, for the deep plan, `wg-auditor`. See
   [Planning a complex change](#wg-plan) and [A deep plan that runs alone](#wg-plan-deep).
+- **Claude Code only: the skill `wg-claude-md`,** which writes or shortens the project's own
+  `CLAUDE.md` when you type `/wg-claude-md`. See
+  [Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md).
 
 ### The block
 
@@ -609,6 +612,8 @@ WhyGraph no longer runs or writes end-to-end tests for a plan.
 
 Claude Code and Cursor get the same block and the same two skills. Claude Code also gets
 [`/wg-plan`](#wg-plan) and [`/wg-plan-deep`](#wg-plan-deep), their four agents and hooks, and the block's
-defect and plan lines. In a project with both agents, Cursor also lists the two plan skills, because it
-reads `.claude/skills/`, but the agents and the hooks work in Claude Code only. VS Code and Codex are no longer supported; see
+defect and plan lines, and [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md). In a project with
+both agents, Cursor also lists the two plan skills and `wg-claude-md`, because it reads
+`.claude/skills/`, but these are written for Claude Code, and the agents and the hooks work in Claude
+Code only. VS Code and Codex are no longer supported; see
 [Wiring your editor](editors.md).

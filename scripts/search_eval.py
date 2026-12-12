@@ -3,8 +3,10 @@
 The Chat tool ``find_changes`` searches a project's commits by their text. This
 script asks it a fixed list of questions on one WhyGraph project database and
 counts how often a commit that answers the question comes back, and where. It
-exists to compare search *arms* (today's substring search, and later a ranked
-keyword search and a semantic one) on the same questions, with the same rules.
+exists to compare search *arms* on the same questions, with the same rules:
+``like`` (the old substring search, newest first, read only from a frozen
+baseline file) and ``bm25`` (the live ranked search of the code under test).
+Later steps add ``bm25_safe``, ``bm25-or``, ``vector`` and ``hybrid``.
 
 Deliberately **not** pytest and never in CI: it reads a real project database
 that is not in this repository, and its later arms call a paid provider. It is
@@ -53,11 +55,14 @@ itself stays byte for byte the same.
 
 The frozen baseline
 -------------------
-``--write-baseline`` stores the ``like`` arm's result for every query in the
-``--baseline`` file, with the database's commit count and newest
-``authored_at``. With ``--baseline`` alone, the ``like`` arm reads that file
-and calls no code, so the baseline survives a rewrite of the search. The file
-is refused when the database or a question differs from the stored ones.
+The ``like`` arm is the substring search that the code no longer holds: the
+live call is the ranked search now. Its results were written once, with this
+script at the commit "Plan 75 step 1", into a baseline file (every query's
+results, with the database's commit count and newest ``authored_at``).
+``--baseline`` makes the ``like`` arm read that file and call no code. The file
+is refused when the database or a question differs from the stored ones, and
+``--write-baseline`` is refused: no live code can write a ``like`` baseline
+any more.
 
 Usage
 -----
@@ -65,13 +70,12 @@ Every path is an argument; none has a default::
 
     uv run python scripts/search_eval.py --self-test
 
-    # first run: measure today's search and freeze its results
-    uv run python scripts/search_eval.py --db COPY.db --golden GOLDEN.json \\
-      --baseline BASELINE.json --write-baseline
+    # the live ranked search alone
+    uv run python scripts/search_eval.py --db COPY.db --golden GOLDEN.json
 
-    # later runs: `like` comes from the frozen file
+    # with `like` from the frozen file (--arms defaults to like,bm25)
     uv run python scripts/search_eval.py --db COPY.db --golden GOLDEN.json \\
-      --baseline BASELINE.json --arms like --json-out RESULTS.json
+      --baseline BASELINE.json --json-out RESULTS.json
 
 Adding an arm
 -------------
@@ -84,6 +88,7 @@ and then calls the same arms.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -447,21 +452,30 @@ def each_question(search: Callable[[str], Found]) -> Arm:
 
 
 def arm_like(queries: list[Query], run: Run) -> dict[str, Found]:
-    """Today's search: substring ``LIKE``, every word required, newest first.
+    """The old search: substring ``LIKE``, every word required, newest first.
 
-    Live, it is :func:`search_resource`. With a baseline loaded it reads the
-    frozen results and calls nothing. Once the resource holds the ranked
-    search, the live call belongs to that arm and ``like`` exists only as
-    the baseline.
+    Baseline only. The live code is the ranked search now, so the arm reads
+    the frozen results of ``--baseline`` and calls nothing.
+
+    Raises
+    ------
+    Refusal
+        No baseline is loaded.
     """
-    if run.baseline is not None:
-        return {query.id: run.baseline[query.id] for query in queries}
-    return each_question(search_resource)(queries, run)
+    if run.baseline is None:
+        raise Refusal(
+            "the `like` arm is baseline-only: the live code is the ranked "
+            "search now. Pass --baseline with the file written before that change."
+        )
+    return {query.id: run.baseline[query.id] for query in queries}
 
 
-ARMS: dict[str, Arm] = {"like": arm_like}
-"""The arms that exist. Later steps add ``bm25``, ``bm25_safe``, ``bm25-or``,
-``vector`` and ``hybrid`` here."""
+arm_bm25 = each_question(search_resource)
+"""The ranked search of the code under test (three tiers inside the filters)."""
+
+ARMS: dict[str, Arm] = {"like": arm_like, "bm25": arm_bm25}
+"""The arms that exist: ``like`` (frozen baseline) and ``bm25`` (live code).
+Later steps add ``bm25_safe``, ``bm25-or``, ``vector`` and ``hybrid`` here."""
 
 
 def refuse_over_budget(estimate_usd: float, max_usd: float) -> None:
@@ -500,7 +514,7 @@ def baseline_payload(stamp: dict, queries: list[Query], found: dict) -> dict:
     """The baseline file's content: one entry for each query, by id."""
     return {
         "version": 1,
-        "arm": "like",
+        "arm": "like",  # the stored rows are the old search's
         "database": stamp,
         "queries": {
             query.id: {
@@ -517,10 +531,7 @@ def baseline_payload(stamp: dict, queries: list[Query], found: dict) -> dict:
 def refuse_existing_baseline(path: Path) -> None:
     """Refuse to replace a baseline file: it is frozen once written."""
     if path.exists():
-        raise Refusal(
-            f"{path} exists. The baseline is frozen: delete the file by hand "
-            "only if today's search is still the code that `like` calls."
-        )
+        raise Refusal(f"{path} exists. The baseline is frozen: it is never replaced.")
 
 
 def write_baseline(path: Path, payload: dict) -> None:
@@ -814,6 +825,57 @@ def parse_arms(text: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+@contextlib.contextmanager
+def live_copy(db: Path):
+    """Give the live arms a database at the current schema.
+
+    The ranked search reads ``commit_fts``. A frozen database from before that
+    table is never upgraded in place: when the schema is not at head, the file
+    is copied with SQLite's backup API (read-only source) into a temporary
+    directory, the copy is upgraded, and it is deleted afterwards.
+
+    Yields
+    ------
+    tuple of (Path, str)
+        The database the live arms run on and a words describing it.
+    """
+    from alembic.script import ScriptDirectory
+
+    from whygraph.db.bootstrap import alembic_config
+
+    config = alembic_config()
+    head = ScriptDirectory.from_config(config).get_current_head()
+    conn = open_read_only(db)
+    try:
+        row = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+        current = row and row[0]
+    finally:
+        conn.close()
+    if current == head:
+        yield db, f"--db itself ({db})"
+        return
+
+    from alembic import command
+
+    from whygraph.db.engine import dispose_engine
+
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder) / "whygraph.db"
+        source = open_read_only(db)
+        target = sqlite3.connect(copy)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        with bound_project(copy):
+            command.upgrade(config, "head")
+        try:
+            yield copy, f"a temporary copy upgraded to head ({current} -> {head})"
+        finally:
+            dispose_engine(copy)
+
+
 def run_sets(sets: dict[str, list[Query]], arms: list[str], run: Run) -> dict:
     """Run every arm on every set under the bound project."""
     with bound_project(run.db):
@@ -829,14 +891,15 @@ def run_eval(args: argparse.Namespace) -> int:
         raise Refusal("--db is required (or pass --self-test)")
     db = args.db.resolve()
     refuse_unsafe_db(db)
-    arms = parse_arms(args.arms)
     if args.write_baseline:
-        if args.baseline is None or args.golden is None or "like" not in arms:
-            raise Refusal(
-                "--write-baseline needs --baseline PATH, --golden PATH and the "
-                "`like` arm: the file holds both sets and is written once"
-            )
-        refuse_existing_baseline(args.baseline)
+        raise Refusal(
+            "--write-baseline is refused: the live code is the ranked search, so "
+            "no live arm can produce a `like` baseline. The baseline was written "
+            'with this script at the commit "Plan 75 step 1" (`git log --oneline`).'
+        )
+    arms = parse_arms(
+        args.arms or ("like,bm25" if args.baseline is not None else "bm25")
+    )
     digest = file_digest(db)
 
     conn = open_read_only(db)
@@ -858,23 +921,22 @@ def run_eval(args: argparse.Namespace) -> int:
 
     run = Run(db=db, vectors=args.vectors, max_usd=args.max_usd)
     every = [query for queries in sets.values() for query in queries]
-    if args.baseline is not None and not args.write_baseline:
+    if args.baseline is not None:
         run.baseline = read_baseline(args.baseline, stamp, every)
-    results = run_sets(sets, arms, run)
+    live = [arm for arm in arms if arm != "like"]
+    if live:
+        with live_copy(db) as (live_db, how):
+            run.db = live_db
+            results = run_sets(sets, arms, run)
+    else:
+        how = "no live arm"
+        results = run_sets(sets, arms, run)
 
-    if args.write_baseline:
-        found = {
-            key: row
-            for by_arm in results.values()
-            for key, row in by_arm["like"].items()
-        }
-        write_baseline(args.baseline, baseline_payload(stamp, every, found))
-        print(f"wrote the `like` baseline for {len(every)} queries to {args.baseline}")
-
-    source = "the frozen baseline" if run.baseline is not None else "the live code"
+    like_from = "the frozen baseline" if "like" in arms else "-"
     print(
         f"database: {stamp['commits']} commits, {len(on_default)} on the default "
-        f"branch, newest {stamp['newest_authored_at']}; `like` from {source}"
+        f"branch, newest {stamp['newest_authored_at']}; `like` from {like_from}; "
+        f"live arms ran on {how}"
     )
     report = {"database": stamp, "arms": arms, "sets": {}}
     for set_name, queries in sets.items():
@@ -1063,17 +1125,18 @@ def self_test() -> int:
 
             sets = {"golden": golden, "issues": issues}
             run = Run(db=db)
-            results = run_sets(sets, ["like"], run)
-            like = results["golden"]["like"]
+            check.refused(
+                "like without a baseline", lambda: run_sets(sets, ["like"], run)
+            )
+            results = run_sets(sets, ["bm25"], run)
+            live = results["golden"]["bm25"]
             for entry, query in zip(fixture["questions"], golden, strict=True):
-                outcome = score(query, like[query.id])
-                check.equal(f"{entry['id']} rank", outcome.rank, entry["like_rank"])
+                outcome = score(query, live[query.id])
+                check.equal(f"{entry['id']} rank", outcome.rank, entry["rank"])
                 check.equal(
-                    f"{entry['id']} delivered",
-                    outcome.delivered,
-                    entry["like_delivered"],
+                    f"{entry['id']} delivered", outcome.delivered, entry["delivered"]
                 )
-            cut = like["golden:q04"]
+            cut = live["golden:q04"]
             check.equal("budget cut", (cut.rows, len(cut.ranked)), (4, 6))
             check.equal("ranked head", cut.ranked[: cut.rows], cut.delivered)
             with bound_project(db):
@@ -1081,50 +1144,69 @@ def self_test() -> int:
             check.equal("off-branch commit", off_branch.delivered, ())
 
             numbers = evaluate("golden", golden, results["golden"])
-            total = numbers["summary"]["like"]["all"]
+            total = numbers["summary"]["bm25"]["all"]
             check.equal(
                 "golden counts",
                 {key: total[key] for key in ("n", "hit5", "delivered", "first15")},
-                {"n": 9, "hit5": 5, "delivered": 5, "first15": 6},
+                {"n": 9, "hit5": 7, "delivered": 6, "first15": 8},
             )
-            check.equal("golden empty", total["empty"], 3)
-            check.equal("golden MRR", round(total["mrr"], 4), round(14 / 27, 4))
-            check.equal("no_answer", numbers["no_answer"]["like"]["n"], 1)
+            check.equal("golden empty", total["empty"], 0)
+            check.equal("golden MRR", round(total["mrr"], 4), round(26 / 45, 4))
+            check.equal("no_answer", numbers["no_answer"]["bm25"]["n"], 1)
             check.equal(
                 "groups",
-                list(numbers["summary"]["like"])[:6],
+                list(numbers["summary"]["bm25"])[:6],
                 ["all", "tune", "test", "subject", "subject/tune", "subject/test"],
             )
             issue_numbers = evaluate("issues", issues, results["issues"])
             check.equal(
                 "issues counts",
-                issue_numbers["summary"]["like"]["all"]["hit5"],
-                1,
+                issue_numbers["summary"]["bm25"]["all"]["hit5"],
+                2,
             )
             check.equal(
                 "low-overlap bucket",
-                issue_numbers["summary"]["like"]["low-overlap"]["n"],
+                issue_numbers["summary"]["bm25"]["low-overlap"]["n"],
                 1,
             )
-            other = {"like": like, "other": {key: Found((), (), 0) for key in like}}
-            pairs = evaluate("golden", golden, other)["paired"]["other"]["like"]
+            other = {"bm25": live, "other": {key: Found((), (), 0) for key in live}}
+            pairs = evaluate("golden", golden, other)["paired"]["other"]["bm25"]
             check.equal(
-                "paired against like",
+                "paired against bm25",
                 pairs["all"]["hit5"],
-                {"won": 0, "lost": 5, "both": 0, "neither": 4},
+                {"won": 0, "lost": 7, "both": 0, "neither": 2},
             )
 
-            # The baseline: a round trip, then two refusals.
+            # The baseline: a round trip, then two refusals. The rows of the
+            # live arm stand in for a baseline file's content: the baseline
+            # functions do not care which search produced them.
             every = golden + issues
             found = {
-                key: row for arm in results.values() for key, row in arm["like"].items()
+                key: row for arm in results.values() for key, row in arm["bm25"].items()
             }
             path = Path(folder) / "baseline.json"
             write_baseline(path, baseline_payload(stamp, every, found))
             check.equal("baseline round trip", read_baseline(path, stamp, every), found)
             run.baseline = read_baseline(path, stamp, every)
+            both = run_sets(sets, ["like", "bm25"], run)
             check.equal(
-                "like from the baseline", run_sets(sets, ["like"], run), results
+                "like from the baseline",
+                {name: arm["like"] for name, arm in both.items()},
+                {name: arm["bm25"] for name, arm in results.items()},
+            )
+            pairs = evaluate("golden", golden, both["golden"])["paired"]["bm25"]["like"]
+            check.equal(
+                "paired bm25 against like",
+                pairs["all"]["hit5"],
+                {"won": 0, "lost": 0, "both": 7, "neither": 2},
+            )
+            check.refused(
+                "write-baseline",
+                lambda: run_eval(
+                    build_parser().parse_args(
+                        ["--db", str(db), "--baseline", "x.json", "--write-baseline"]
+                    )
+                ),
             )
             check.refused("baseline overwrite", lambda: write_baseline(path, {}))
             changed = [dc_replace(golden[0], question="another question")] + golden[1:]
@@ -1169,25 +1251,30 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", type=Path, help="a WhyGraph project SQLite database")
     parser.add_argument("--golden", type=Path, help="the golden questions (JSON)")
     parser.add_argument(
-        "--baseline", type=Path, help="the frozen `like` results (JSON)"
+        "--baseline",
+        type=Path,
+        help="the frozen `like` results (JSON), written before the ranked search",
     )
     parser.add_argument(
         "--write-baseline",
         action="store_true",
-        help="write --baseline from the live `like` arm; never replaces a file",
+        help="refused: the baseline was written at the commit 'Plan 75 step 1'",
     )
     parser.add_argument(
         "--vectors", type=Path, help="the vector cache of the vector arms"
     )
     parser.add_argument(
-        "--arms", default="like", help=f"comma list; available: {', '.join(ARMS)}"
+        "--arms",
+        default=None,
+        help="comma list; default like,bm25 with --baseline, else bm25; "
+        f"available: {', '.join(ARMS)}",
     )
     parser.add_argument(
         "--max-usd",
         type=float,
         default=0.05,
         metavar="USD",
-        help="refuse a run priced above this (the `like` arm costs nothing)",
+        help="refuse a run priced above this (the `like` and `bm25` arms cost nothing)",
     )
     parser.add_argument(
         "--json-out", type=Path, help="write the full per-query results here"

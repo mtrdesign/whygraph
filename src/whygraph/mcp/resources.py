@@ -95,6 +95,7 @@ from .evidence import (
     local_push_status,
 )
 from .path_history import current_branch_scope, resolve_path_aliases
+from .search import ParsedQuery, keyword_ranked, parse_query
 from .targets import repo_root
 
 _log = logging.getLogger(__name__)
@@ -672,6 +673,17 @@ emitted in full and vary from a sentence to several paragraphs — that is what
 :data:`_FIND_CHANGES_PAYLOAD_BUDGET` is for.
 """
 
+_FIND_CHANGES_WITHHELD_BUDGET = 1_500
+"""Chars kept back for the ``withheld`` list of a ranked ``find_changes`` result.
+
+When the payload budget cuts ranked rows, the result still names them (SHA,
+subject, match), so the model can fetch one with ``get_commit`` instead of
+taking the delivered rows for the whole answer.
+"""
+
+_FIND_CHANGES_WITHHELD_SUBJECT_CHARS = 80
+"""Clip for a subject in the ``withheld`` list."""
+
 _FIND_CHANGES_PAYLOAD_BUDGET = 26_000
 """Char budget for the ``commits`` array, the real bound on result size.
 
@@ -763,7 +775,7 @@ def _find_changes_resource(
     area_predicates: list[tuple[str, str | None]] | None = None,
     since_days: int | None = None,
 ) -> dict:
-    """Commits found by *what they changed* — keyword and/or path.
+    """Commits found by *what they changed* — keyword and/or path, ranked.
 
     The one content-keyed history read. Every other one needs an identifier the
     caller must already know: :func:`whygraph.mcp.evidence.whygraph_evidence_for`
@@ -776,19 +788,21 @@ def _find_changes_resource(
     Parameters
     ----------
     query : str, optional
-        Whitespace-separated terms, **AND**-ed. Each is matched
-        case-insensitively as a substring of the commit's own text
-        (``llm_description`` / ``subject`` / ``body``) or of a linked pull
-        request's **title**. PR *bodies* are deliberately not searched — they
-        are 39x the size of the titles and are the unreliable prose this tool
-        exists to route around.
+        Words, or one sentence; a ``"quoted span"`` is one phrase. The result
+        is **ranked** (:mod:`whygraph.mcp.search`): commits whose own text
+        (``subject`` / ``body`` / ``llm_description``) holds every word come
+        first, by BM25; then commits that hold every word only as a substring,
+        or through a linked pull request's **title**, newest first; then
+        commits that hold some of the words. PR *bodies* are deliberately not
+        searched — they are 39x the size of the titles and are the unreliable
+        prose this tool exists to route around.
     path : str, optional
         A repo-relative file or directory prefix, expanded through
         :func:`resolve_path_aliases` so a renamed file's earlier history is
         included rather than silently dropped.
     limit : int, optional
-        Maximum commits, newest first. Default 15, clamped to
-        ``[1, _FIND_CHANGES_MAX_LIMIT]``.
+        Maximum commits, best first (newest first without a ``query``).
+        Default 15, clamped to ``[1, _FIND_CHANGES_MAX_LIMIT]``.
     area : str, optional
         An already-resolved area name, echoed in the result and counted as a
         filter. Mutually exclusive with ``path``.
@@ -805,7 +819,13 @@ def _find_changes_resource(
     -------
     dict
         ``{"query", "path", "count", "commits"}`` (plus ``"area"`` and
-        ``"since_days"`` when given). Each commit carries its
+        ``"since_days"`` when given). With a ``query`` it also carries
+        ``"ranking"`` (``"relevance"``), a ``"search"`` block (``{"mode":
+        "keyword"}``; with ``"fallback": "index_error"`` and ``"ranking":
+        "recency"`` when the index could not be read), ``"words_dropped"`` when
+        the query was cut, and each commit a ``"match"`` (``"all"`` or
+        ``"some"``). Rows that the payload budget cut are named in
+        ``"withheld"`` (SHA, subject, match). Each commit carries its
         **full** ``llm_description`` — that is the payload, so it is never
         clipped — plus stats and ``linked_prs`` as number + title. PR bodies,
         comments, commit titles, and the commit ``body`` are omitted: together
@@ -824,7 +844,8 @@ def _find_changes_resource(
     blobs are documented and deliberate, and the planner subagents consume it.
     """
     _log.debug("find changes: query=%r path=%r limit=%r", query, path, limit)
-    terms = (query or "").split()
+    parsed = parse_query(query)
+    ranked_search = bool(parsed.like_terms)
     path = (path or "").strip().removeprefix("./").rstrip("/")
     area = (area or "").strip() or None
     if area and path:
@@ -834,7 +855,7 @@ def _find_changes_resource(
                 "a configured set of paths."
             )
         }
-    if not terms and not path and not area:
+    if not ranked_search and not path and not area:
         return {
             "error": (
                 "pass `query` (keywords matched against commit diff "
@@ -851,6 +872,10 @@ def _find_changes_resource(
         **({"area": area} if area else {}),
         **({"since_days": since_days} if since_days is not None else {}),
     }
+    rows: list[dict] = []
+    withheld: list[dict] = []
+    dropped = 0
+    fallback: str | None = None
 
     try:
         with get_session() as session:
@@ -861,35 +886,58 @@ def _find_changes_resource(
                 if path
                 else set()
             )
-            shas = _find_changes_shas(session, terms, path, aliases, predicates, cutoff)
-            if not shas:
-                return {
-                    "query": query,
-                    "path": path or None,
-                    **echo,
-                    "count": 0,
-                    "commits": [],
-                }
-
-            commits = session.exec(
-                select(Commit)
-                .where(col(Commit.sha).in_(shas))
-                .where(col(Commit.on_default_branch) == 1)
-                .order_by(col(Commit.authored_at).desc())
-                .limit(limit)
-            ).all()
+            ranked, fallback = _find_changes_shas(
+                session, parsed, path, aliases, predicates, cutoff, limit
+            )
+            ranked = ranked[:limit]
+            # The ranked order is the result order: load the rows by SHA and
+            # put them back in list order. A newest-first sort here would undo
+            # the ranking.
+            order = {sha: index for index, (sha, _match) in enumerate(ranked)}
+            match_of = dict(ranked)
+            commits = sorted(
+                session.exec(select(Commit).where(col(Commit.sha).in_(list(order)))),
+                key=lambda commit: order[commit.sha],
+            )
             # Assemble under a char budget, not just a row count: descriptions
             # are emitted in full and vary wildly, so N rows is not a bound on
             # payload size. Stopping early keeps the JSON valid and parseable.
-            rows: list[dict] = []
+            costs: list[int] = []
             spent = 0
             for commit in commits:
-                row = _find_changes_row(session, commit, path, aliases, predicates)
+                row = _find_changes_row(
+                    session,
+                    commit,
+                    path,
+                    aliases,
+                    predicates,
+                    match=match_of[commit.sha],
+                )
                 cost = len(json.dumps(row, default=str))
                 if rows and spent + cost > _FIND_CHANGES_PAYLOAD_BUDGET:
                     break
                 rows.append(row)
+                costs.append(cost)
                 spent += cost
+            if ranked_search and len(rows) < len(commits):
+                # Make room to name the rows that do not fit.
+                room = _FIND_CHANGES_PAYLOAD_BUDGET - _FIND_CHANGES_WITHHELD_BUDGET
+                while len(rows) > 1 and spent > room:
+                    rows.pop()
+                    spent -= costs.pop()
+                listed = 0
+                for commit in commits[len(rows) :]:
+                    entry = {
+                        "sha": commit.sha,
+                        "subject": _clip(
+                            commit.subject, _FIND_CHANGES_WITHHELD_SUBJECT_CHARS
+                        ),
+                        "match": match_of[commit.sha],
+                    }
+                    listed += len(json.dumps(entry, default=str))
+                    if listed > _FIND_CHANGES_WITHHELD_BUDGET:
+                        break
+                    withheld.append(entry)
             dropped = len(commits) - len(rows)
     except OperationalError as exc:
         raise WhyGraphError(_DB_UNSCANNED_MESSAGE) from exc
@@ -901,16 +949,33 @@ def _find_changes_resource(
         "count": len(rows),
         "commits": rows,
     }
+    if ranked_search:
+        result["ranking"] = "recency" if fallback else "relevance"
+        result["search"] = {
+            "mode": "keyword",
+            **({"fallback": fallback} if fallback else {}),
+        }
+        if parsed.words_dropped:
+            result["words_dropped"] = parsed.words_dropped
     if dropped:
         # Say what was withheld and how to get it. Silence here would read as
         # "these are all the matches", which is the one wrong answer that
         # cannot be spotted downstream.
         result["omitted"] = dropped
-        result["note"] = (
-            f"{dropped} more matching commit(s) were withheld to keep this "
-            "result parseable — the descriptions are long. Narrow the query, "
-            "add a `path`, or fetch specific SHAs with get_commit."
-        )
+        if withheld:
+            result["withheld"] = withheld
+            result["note"] = (
+                f"{dropped} more matching commit(s) were withheld to keep this "
+                "result parseable — the descriptions are long. `withheld` "
+                "names them, best first: fetch one with get_commit, narrow "
+                "the query, or add a `path`."
+            )
+        else:
+            result["note"] = (
+                f"{dropped} more matching commit(s) were withheld to keep this "
+                "result parseable — the descriptions are long. Narrow the "
+                "query, add a `path`, or fetch specific SHAs with get_commit."
+            )
     return result
 
 
@@ -926,77 +991,97 @@ def _area_clause(predicates: list[tuple[str, str | None]]):
     return or_(*clauses)
 
 
+def _find_changes_filters(
+    path: str,
+    aliases: set[str],
+    predicates: list[tuple[str, str | None]] | None,
+    cutoff: str | None,
+) -> list:
+    """The filter set of :func:`_find_changes_resource` as clauses on ``commit``.
+
+    The default branch, the path with its rename aliases, the area and the
+    date cutoff. Every search tier applies all of them **before** it ranks or
+    counts, so a commit they exclude can never fill the list.
+    """
+    conditions = [col(Commit.on_default_branch) == 1]
+    if path:
+        conditions.append(
+            col(Commit.sha).in_(
+                select(CommitFileChange.commit_sha).where(
+                    col(CommitFileChange.path).in_(sorted(aliases))
+                    | col(CommitFileChange.path).like(
+                        f"{like_escape(path)}/%", escape=LIKE_ESCAPE_CHAR
+                    )
+                )
+            )
+        )
+    if predicates:
+        conditions.append(
+            col(Commit.sha).in_(
+                select(CommitFileChange.commit_sha).where(_area_clause(predicates))
+            )
+        )
+    if cutoff is not None:
+        conditions.append(col(Commit.authored_at) >= cutoff)
+    return conditions
+
+
 def _find_changes_shas(
     session: Session,
-    terms: list[str],
+    parsed: ParsedQuery,
     path: str,
     aliases: set[str],
     predicates: list[tuple[str, str | None]] | None = None,
     cutoff: str | None = None,
-) -> set[str]:
-    """The candidate SHA set for :func:`_find_changes_resource`.
+    want: int = _FIND_CHANGES_MAX_LIMIT,
+) -> tuple[list[tuple[str, str | None]], str | None]:
+    """The ordered candidates for :func:`_find_changes_resource`.
 
-    Keyword matching runs in two passes because the two haystacks live in
-    different tables. The commit's own text is one ``LIKE`` per term, AND-ed in
-    SQL. A linked PR's **title** is resolved separately — matching PR titles
-    first, then expanding each to the commits it contains via
+    The filter set comes first (:func:`_find_changes_filters`); the ranking
+    runs inside it (:func:`whygraph.mcp.search.keyword_ranked`). Without a
+    query the list is every commit inside the filters, newest first.
+
+    A linked PR's **title** is a second haystack, resolved here — matching PR
+    titles first, then expanding each to the commits it contains via
     :func:`_pr_commit_shas` — because the commit-to-PR linkage needs the exact
     ``oid`` comparison that a SQL join over the JSON blob cannot express.
+
+    Returns
+    -------
+    tuple
+        ``(rows, fallback)``: ``rows`` is an ordered list of ``(sha, match)``
+        without duplicates, ``match`` being ``"all"``, ``"some"`` or ``None``
+        (no query); ``fallback`` is ``"index_error"`` when the full-text index
+        could not be read, else ``None``.
     """
-    if terms:
-        stmt = select(Commit.sha)
-        for term in terms:
-            pattern = f"%{like_escape(term)}%"
-            stmt = stmt.where(
-                func.coalesce(col(Commit.llm_description), "").like(
-                    pattern, escape=LIKE_ESCAPE_CHAR
-                )
-                | func.coalesce(col(Commit.subject), "").like(
-                    pattern, escape=LIKE_ESCAPE_CHAR
-                )
-                | func.coalesce(col(Commit.body), "").like(
-                    pattern, escape=LIKE_ESCAPE_CHAR
-                )
-            )
-        shas = set(session.exec(stmt).all())
+    conditions = _find_changes_filters(path, aliases, predicates, cutoff)
+    if not parsed.like_terms:
+        newest = session.exec(
+            select(Commit.sha)
+            .where(*conditions)
+            .order_by(col(Commit.authored_at).desc())
+            .limit(want)
+        ).all()
+        return [(sha, None) for sha in newest], None
 
-        # Second haystack: PR titles. A commit whose own text says nothing
-        # useful — the common case for a squash merge — is still findable
-        # through the title of the PR that carried it.
-        pr_stmt = select(PullRequest)
-        for term in terms:
-            pr_stmt = pr_stmt.where(
-                col(PullRequest.title).like(
-                    f"%{like_escape(term)}%", escape=LIKE_ESCAPE_CHAR
-                )
-            )
-        for pr in session.exec(pr_stmt).all():
-            shas.update(_pr_commit_shas(pr))
-    else:
-        shas = None  # path-only search: every commit touching the path
-
-    if path:
-        path_stmt = select(CommitFileChange.commit_sha).where(
-            col(CommitFileChange.path).in_(aliases)
-            | col(CommitFileChange.path).like(
-                f"{like_escape(path)}/%", escape=LIKE_ESCAPE_CHAR
+    # Second haystack: PR titles. A commit whose own text says nothing
+    # useful — the common case for a squash merge — is still findable
+    # through the title of the PR that carried it.
+    pr_stmt = select(PullRequest)
+    for term in parsed.like_terms:
+        pr_stmt = pr_stmt.where(
+            col(PullRequest.title).like(
+                f"%{like_escape(term)}%", escape=LIKE_ESCAPE_CHAR
             )
         )
-        touching = set(session.exec(path_stmt).all())
-        shas = touching if shas is None else shas & touching
-    if predicates:
-        area_stmt = select(CommitFileChange.commit_sha).where(_area_clause(predicates))
-        touching = set(session.exec(area_stmt).all())
-        shas = touching if shas is None else shas & touching
-    if shas and cutoff is not None:
-        shas = set(
-            session.exec(
-                select(Commit.sha)
-                .where(col(Commit.sha).in_(shas))
-                .where(col(Commit.authored_at) >= cutoff)
-            ).all()
-        )
-    return shas or set()
+    pr_title_shas: set[str] = set()
+    for pr in session.exec(pr_stmt).all():
+        pr_title_shas.update(_pr_commit_shas(pr))
+
+    found = keyword_ranked(
+        session, parsed, conditions, want=want, pr_title_shas=pr_title_shas
+    )
+    return list(found.rows), found.fallback
 
 
 def _matches_predicates(path: str, predicates: list[tuple[str, str | None]]) -> bool:
@@ -1021,10 +1106,13 @@ def _find_changes_row(
     path: str,
     aliases: set[str],
     predicates: list[tuple[str, str | None]] | None = None,
+    match: str | None = None,
 ) -> dict:
     """One :func:`_find_changes_resource` result row — description first."""
     row = {
         "sha": commit.sha,
+        # How the row matched a query ("all" / "some"); absent without one.
+        **({"match": match} if match is not None else {}),
         # Never clipped: this is the payload, not a preview of it.
         "llm_description": commit.llm_description,
         "subject": _truncate(commit.subject),

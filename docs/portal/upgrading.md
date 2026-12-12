@@ -95,6 +95,9 @@ you come from:
   [Removing or changing agents](agents.md#removing-or-changing-agents).
 - **From 2.11.0**, `whygraph update`; no database changes. For a project set up for Cursor only, run
   **Update agent files** once to add the Cursor notes hooks. See [WhyGraph 2.11.1](../releases/2.11.1.md).
+- **From 2.11.1**, `whygraph update`; no manual steps. The databases migrate at the next start, so
+  take a `whygraph backup` first. Run **Update agent files** once in each project. See
+  [WhyGraph 2.12.0](../releases/2.12.0.md).
 - **Agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you
   have not edited update silently and edited ones are listed first (a project set up before the

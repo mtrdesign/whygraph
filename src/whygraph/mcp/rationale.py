@@ -85,6 +85,7 @@ from .rationale_cache import (
     lookup_card,
     lookup_exact,
     lookup_overlapping,
+    ring0_fingerprint,
     store_cached,
     update_deferred,
 )
@@ -109,6 +110,26 @@ _CompletionKey = tuple[Path, str, int, int, str, str | None, int | None]
 _completions_lock = threading.Lock()
 _completions_running: set[_CompletionKey] = set()
 _completion_attempts: dict[_CompletionKey, float] = {}
+
+GENERATIONS_MAX = 3
+"""Background card generations running at once, process-wide (plan 81 section 4.2)."""
+
+GENERATIONS_PENDING_MAX = 32
+"""Generation jobs registered at once (running or queued); above it a start is ``busy``."""
+
+GENERATIONS_PER_ORG_MAX = 8
+"""Generation jobs one org may have registered at once (the platform's ``owner_max``)."""
+
+_GENERATION_TICK_SEC = 0.5
+"""How often a queued job wakes up to see its project's stop event."""
+
+_GENERATION_FAILURE_CODE = "provider_error"
+"""The error code a failed background generation is remembered with."""
+
+_generations_lock = threading.Lock()
+_generations: dict[_CompletionKey, "_Generation"] = {}
+_generation_failures: dict[tuple[_CompletionKey, str], tuple[float, str]] = {}
+_generation_slots: threading.BoundedSemaphore | None = None
 
 
 def _symbol_context(target: Target) -> SymbolContext | None:
@@ -630,10 +651,20 @@ def _may_spend() -> bool:
 
 
 def _reset_completions() -> None:
-    """Forget every running completion and cooldown (the test seam, beside ``drain_describes``)."""
+    """Forget every running completion, generation job and cooldown (the test seam).
+
+    Called beside ``drain_describes``. The generation semaphore is built
+    again on next use, so a changed :data:`GENERATIONS_MAX` applies and a
+    stranded job keeps no permit into the next test.
+    """
+    global _generation_slots
     with _completions_lock:
         _completions_running.clear()
         _completion_attempts.clear()
+    with _generations_lock:
+        _generations.clear()
+        _generation_failures.clear()
+        _generation_slots = None
 
 
 def _thread_inputs(
@@ -805,7 +836,9 @@ def _complete_partial(
 
     Runs on its own daemon thread (:func:`_start_completion`). One
     describe worker and no wall: background work holds at most
-    :data:`COMPLETIONS_MAX` of the process's describe slots. The card is
+    :data:`GENERATIONS_MAX` + :data:`COMPLETIONS_MAX` (5) of the process's
+    8 describe slots, plus one per generation job whose describe ran past
+    its 20 s wall and finishes on its own thread. The card is
     generated again, and ``before_generate`` charged, only when a
     deferred commit gained a description and the row has not moved since
     it was read; a commit still waiting leaves the row partial with the
@@ -923,6 +956,517 @@ def _complete_partial(
             target.line_end,
             exc,
         )
+
+
+def _lifted_level(
+    level: str, seen: CachedCard | None, evidence: list[CommitEvidence]
+) -> str:
+    """``level``, or the level of a deeper ``seen`` row whose Ring 0 still matches.
+
+    A deeper row of the same lines (only its context went stale) is rebuilt
+    at its own depth, max(requested, row depth), so it is never replaced by
+    a shallower card (plan 62 section 13.5). No side effects.
+    """
+    if (
+        seen is not None
+        and seen.depth is not None
+        and seen.depth > depth_of(level)
+        and not seen.is_stale(evidence)
+    ):
+        return level_of(seen.depth)
+    return level
+
+
+REFUSED = "refused"
+"""A generation job's outcome: the starter's ``before_generate`` raised; nothing ran."""
+
+STOPPED = "stopped"
+"""A generation job's outcome: the project's stop event ended it; nothing was stored."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Generated:
+    """A generation job's outcome: it generated a card (plan 81 section 4.2).
+
+    No evidence item travels here: each waiter formats the card with its own
+    evidence, target and depth resolution.
+
+    Attributes
+    ----------
+    rationale : Rationale
+        The generated card.
+    level : str
+        The level it was built at (after the lift).
+    cached_at : str
+        The stored row's ``cached_at``, or now when a deeper card of the same
+        lines landed meanwhile and this one was not stored.
+    waiting : tuple[str, ...]
+        The sorted SHAs still without a description (the row's deferred
+        SHAs); empty for a final card.
+    completing : bool
+        Whether a background completion was started for it.
+    lifted : bool
+        Whether ``level`` is deeper than the level the starter asked for,
+        because a deeper row of the same lines was kept.
+    """
+
+    rationale: Rationale
+    level: str
+    cached_at: str
+    waiting: tuple[str, ...]
+    completing: bool
+    lifted: bool
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Hit:
+    """A generation job's outcome: its own lookup found a card, so no LLM was called.
+
+    Attributes
+    ----------
+    row : CachedCard
+        The hit, with ``context_stale`` set.
+    """
+
+    row: CachedCard
+
+
+@dataclasses.dataclass(eq=False)
+class _Generation:
+    """One background card generation: its key, state and outcome (plan 81 section 4.2).
+
+    ``outcome`` is set once, before ``done``: a :class:`Generated`, a
+    :class:`Hit`, :data:`REFUSED`, :data:`STOPPED` or an exception (read it
+    only through :func:`_waiter_error`). ``running`` (it holds a permit of
+    the generation semaphore) is read and written under the registry lock.
+    ``phase`` is 1 while queued or looking up, 2 while describing
+    ``describing`` commits, 3 while generating. ``fingerprint`` is the
+    Ring 0 fingerprint of the starter's evidence (the failure key).
+    """
+
+    key: _CompletionKey
+    fingerprint: str
+    stop: threading.Event
+    requested_depth: int
+    owner: int | None = None
+    done: threading.Event = dataclasses.field(default_factory=threading.Event)
+    running: bool = False
+    phase: int = 1
+    describing: int = 0
+    outcome: Any = None
+
+    def set_phase(self, phase: int, describing: int = 0) -> None:
+        """Enter ``phase`` (``describing`` is written first, so a waiter reads both)."""
+        self.describing = describing
+        self.phase = phase
+
+
+def _generation_key(
+    target: Target, provider: str, model: str | None, level: str
+) -> _CompletionKey:
+    """The registry and cooldown key of a card of ``target`` at ``level`` in the bound project."""
+    return (
+        _db_key(),
+        target.path,
+        target.line_start,
+        target.line_end,
+        provider,
+        model,
+        depth_of(level),
+    )
+
+
+def _covers(job_key: _CompletionKey, key: _CompletionKey) -> bool:
+    """Whether a job keyed ``job_key`` builds the card ``key`` asks for (same lines, depth >=)."""
+    return (
+        job_key[:6] == key[:6]
+        and job_key[6] is not None
+        and key[6] is not None
+        and job_key[6] >= key[6]
+    )
+
+
+def _running_generation(key: _CompletionKey) -> _Generation | None:
+    """A job of the same lines, provider and model, at least as deep, that is running.
+
+    What a blocking caller joins (plan 81 section 4.3 step 6); a job that is
+    still queued is never returned.
+
+    Parameters
+    ----------
+    key : _CompletionKey
+        :func:`_generation_key` of the caller's card.
+
+    Returns
+    -------
+    _Generation or None
+        The job, or ``None``.
+    """
+    with _generations_lock:
+        for job_key, job in _generations.items():
+            if job.running and _covers(job_key, key):
+                return job
+    return None
+
+
+def _prune_failures(now: float) -> None:
+    """Drop every failure entry older than :data:`CARD_RETRY_COOLDOWN_SEC` (under the lock)."""
+    for entry, (at, _code) in list(_generation_failures.items()):
+        if now - at >= CARD_RETRY_COOLDOWN_SEC:
+            del _generation_failures[entry]
+
+
+def _recent_failure(key: _CompletionKey, fingerprint: str) -> str | None:
+    """The error code of a background generation that failed inside the cooldown.
+
+    Parameters
+    ----------
+    key : _CompletionKey
+        :func:`_generation_key` of the card.
+    fingerprint : str
+        :func:`~whygraph.mcp.rationale_cache.ring0_fingerprint` of the
+        caller's evidence: a failure of other lines' commits does not count.
+
+    Returns
+    -------
+    str or None
+        The code (``provider_error``), or ``None`` when no failure of
+        ``(key, fingerprint)`` is younger than
+        :data:`CARD_RETRY_COOLDOWN_SEC`. Older entries are pruned.
+    """
+    with _generations_lock:
+        _prune_failures(time.monotonic())
+        entry = _generation_failures.get((key, fingerprint))
+    return None if entry is None else entry[1]
+
+
+def _waiter_error(exc: BaseException) -> WhyGraphError:
+    """A new exception for a waiter to raise from a job's exception outcome.
+
+    The stored object is never raised again (one exception object in
+    several threads, plan 81 section 4.2).
+
+    Parameters
+    ----------
+    exc : BaseException
+        The job's outcome.
+
+    Returns
+    -------
+    WhyGraphError
+        A new :class:`GenerationNotPermitted` with the same reason and scope
+        for a stored one; otherwise a new :class:`RationaleGenerationError`
+        chained from ``exc``, as the inline path builds it (code
+        ``provider_error`` for an ``AnalyzeError`` / ``LlmError``, else the
+        stored error's code, if any).
+    """
+    if isinstance(exc, GenerationNotPermitted):
+        return GenerationNotPermitted(str(exc), reason=exc.reason, scope=exc.scope)
+    code = (
+        _GENERATION_FAILURE_CODE
+        if isinstance(exc, (AnalyzeError, LlmError))
+        else getattr(exc, "code", None)
+    )
+    return RationaleGenerationError.wrap("rationale generation failed", exc, code=code)
+
+
+def _drop_generation(job: _Generation) -> None:
+    """Remove ``job`` from the registry if its key still holds this job."""
+    with _generations_lock:
+        if _generations.get(job.key) is job:
+            del _generations[job.key]
+
+
+def _generation_permits() -> threading.BoundedSemaphore:
+    """The semaphore of :data:`GENERATIONS_MAX`, built on first use after a reset."""
+    global _generation_slots
+    with _generations_lock:
+        if _generation_slots is None:
+            _generation_slots = threading.BoundedSemaphore(GENERATIONS_MAX)
+        return _generation_slots
+
+
+def _start_generation(
+    target: Target,
+    evidence: list[CommitEvidence],
+    provider: str,
+    model: str | None,
+    level: str,
+    seen: CachedCard | None,
+    *,
+    before_generate: Callable[[], None] | None,
+    min_depth: str,
+    allow_description: Callable[[], bool] | None,
+    review_scope: ReviewScope | None,
+    target_range: tuple[int, int] | None,
+    owner: int | None = None,
+    owner_max: int | None = None,
+) -> tuple[_Generation, bool] | None:
+    """Start a background generation of ``target``'s card, or join one (plan 81 section 4.2).
+
+    Runs on the caller's thread. The job itself runs on a tracked daemon
+    thread under a copy of the caller's context (its project, usage sink and
+    budget), so it may outlive the request, as a completion does.
+
+    Parameters
+    ----------
+    target : Target
+        The card's target (its path and range key the cache).
+    evidence : list[CommitEvidence]
+        The request's evidence; the job works on fresh copies of its rows.
+    provider : str
+        The cache's provider tag.
+    model : str or None
+        The cache's pinned model.
+    level : str
+        The level the caller wants the card at.
+    seen : CachedCard or None
+        The row the caller's lookup rejected; a deeper one whose Ring 0
+        still matches lifts the level (:func:`_lifted_level`).
+    before_generate : callable or None
+        The card budget: called once, by a starter only, after admission.
+    min_depth : str
+        The shallowest level the caller accepts, for the job's own lookup.
+    allow_description : callable or None
+        The description budget, passed to the backfill.
+    review_scope : ReviewScope or None
+        The request's review-thread scope.
+    target_range : tuple[int, int] or None
+        The target's line range in ``review_scope.current_lines``.
+    owner : int, optional
+        Who the job counts against (the platform's org id).
+    owner_max : int, optional
+        How many registered jobs ``owner`` may have; ``None`` is no limit.
+
+    Returns
+    -------
+    tuple[_Generation, bool] or None
+        The job and whether this call started it (``False``: it joined a
+        job of the same lines, provider and model at least as deep;
+        ``before_generate`` is not called then). ``None`` (``busy``) when
+        :data:`GENERATIONS_PENDING_MAX` jobs are registered or ``owner``
+        has ``owner_max``.
+
+    Raises
+    ------
+    Exception
+        Whatever ``before_generate`` raised (joiners then see
+        :data:`REFUSED`), or a failure to start the thread. Either way the
+        job is out of the registry and ``done`` is set.
+    """
+    requested_depth = depth_of(level)
+    level = _lifted_level(level, seen, evidence)
+    key = _generation_key(target, provider, model, level)
+    fingerprint = ring0_fingerprint(evidence)
+    # Taken now: once the project is removed its event is replaced, and the
+    # job must see the one that was set.
+    stop = _stop_event(key[0])
+    with _generations_lock:
+        for job_key, job in _generations.items():
+            if _covers(job_key, key):
+                return job, False
+        if len(_generations) >= GENERATIONS_PENDING_MAX:
+            return None
+        if owner is not None and owner_max is not None:
+            if sum(1 for j in _generations.values() if j.owner == owner) >= owner_max:
+                return None
+        job = _Generation(
+            key=key,
+            fingerprint=fingerprint,
+            stop=stop,
+            requested_depth=requested_depth,
+            owner=owner,
+        )
+        _generations[key] = job
+    if before_generate is not None:
+        try:
+            before_generate()
+        except BaseException:
+            _drop_generation(job)
+            job.outcome = REFUSED
+            job.done.set()
+            raise
+    run = functools.partial(
+        _run_generation,
+        job,
+        target,
+        evidence,
+        provider,
+        model,
+        level,
+        before_generate=before_generate,
+        min_depth=min_depth,
+        allow_description=allow_description,
+        review_scope=review_scope,
+        target_range=target_range,
+    )
+    try:
+        _spawn(run)
+    except BaseException as exc:
+        _drop_generation(job)
+        job.outcome = exc
+        job.done.set()
+        raise
+    return job, True
+
+
+def _run_generation(
+    job: _Generation,
+    target: Target,
+    evidence: list[CommitEvidence],
+    provider: str,
+    model: str | None,
+    level: str,
+    *,
+    before_generate: Callable[[], None] | None,
+    min_depth: str,
+    allow_description: Callable[[], bool] | None,
+    review_scope: ReviewScope | None,
+    target_range: tuple[int, int] | None,
+) -> None:
+    """The body of a generation job (plan 81 section 4.2, steps 1-8).
+
+    Waits for a permit of :data:`GENERATIONS_MAX`, looks the card up again
+    (a hit ends the job without an LLM call), lifts the level once more
+    with the row that lookup saw, describes the bundle's commits (one
+    worker, the usual wall), generates and stores the card as the inline
+    miss path does, and starts a completion for a partial card. An
+    ``AnalyzeError`` / ``LlmError`` is remembered for
+    :data:`CARD_RETRY_COOLDOWN_SEC` under ``(key, ring0 fingerprint)``.
+    Nothing is stored once the project's stop event is set. Every path
+    ends with an outcome, the job out of the registry and ``done`` set.
+    """
+    stop = job.stop
+    permits = _generation_permits()
+    try:
+        while not permits.acquire(timeout=_GENERATION_TICK_SEC):
+            if stop.is_set():
+                return
+        with _generations_lock:
+            job.running = True
+        if stop.is_set():
+            return
+        found = lookup_card(target, evidence, provider, model, min_depth=min_depth)
+        if found.card is not None:
+            job.outcome = Hit(found.card)
+            return
+        seen = found.seen
+        level = _lifted_level(level, seen, evidence)
+        fresh = _fresh_evidence(evidence)
+        if stop.is_set():
+            return
+        config = get_config()
+        bundle = card_bundle_for(fresh, config.rationale, level)
+        items = list(bundle.items)
+        outcome = backfill_evidence_descriptions(
+            items,
+            target_path=target.path,
+            allow=allow_description,
+            max_commits=len(items),
+            workers=1,
+            on_start=lambda k: job.set_phase(2, k),
+        )
+        blocked = usage_blocked()
+        if blocked is not None:
+            job.outcome = GenerationNotPermitted(reason=BUDGET_EXCEEDED, scope=blocked)
+            return
+        if stop.is_set():
+            return
+        job.set_phase(3)
+        rationale = RationaleGenerator.from_config(config).generate(
+            fresh,
+            symbol_context=_symbol_context(target),
+            subject=target.qualified_name or target.path,
+            bundle=bundle,
+            missing_descriptions=_missing_reasons(outcome),
+            target_path=target.path,
+            **_thread_inputs(review_scope, target_range),
+        )
+        if stop.is_set():
+            return
+        # A context commit the prompt left out is not waited for (plan 62
+        # section 13.4). The fingerprint is over SHAs only: the request's
+        # evidence is the row's.
+        coverage = getattr(rationale, "coverage", None)
+        omitted = coverage.omitted_shas if coverage is not None else frozenset()
+        waiting = sorted(outcome.waiting - omitted)
+        cached_at = store_cached(
+            target,
+            evidence,
+            rationale,
+            provider,
+            model,
+            deferred_shas=" ".join(waiting),
+            seen=seen,
+            depth=depth_of(level),
+            context_shas=_rendered_context(bundle, rationale),
+        )
+        with _generations_lock:
+            _generation_failures.pop((job.key, job.fingerprint), None)
+        _drop_generation(job)
+        if cached_at is None:
+            # A deeper card of the same lines landed meanwhile: it stays.
+            cached_at = _now_iso()
+            completing = False
+        else:
+            completing = (
+                bool(waiting)
+                and _may_spend()
+                and _start_completion(
+                    target,
+                    evidence,
+                    provider,
+                    model,
+                    allow_description,
+                    before_generate,
+                    depth=depth_of(level),
+                    review_scope=review_scope,
+                    target_range=target_range,
+                )
+            )
+        job.outcome = Generated(
+            rationale=rationale,
+            level=level,
+            cached_at=cached_at,
+            waiting=tuple(waiting),
+            completing=completing,
+            lifted=depth_of(level) > job.requested_depth,
+        )
+    except (AnalyzeError, LlmError) as exc:
+        _log.warning(
+            "generating the rationale card of %s:%d-%d failed: %s",
+            target.path,
+            target.line_start,
+            target.line_end,
+            exc,
+        )
+        now = time.monotonic()
+        with _generations_lock:
+            _prune_failures(now)
+            _generation_failures[(job.key, job.fingerprint)] = (
+                now,
+                _GENERATION_FAILURE_CODE,
+            )
+        job.outcome = exc
+    except Exception as exc:  # noqa: BLE001 - the waiter raises it as its own error
+        _log.warning(
+            "generating the rationale card of %s:%d-%d failed: %s",
+            target.path,
+            target.line_start,
+            target.line_end,
+            exc,
+        )
+        job.outcome = exc
+    finally:
+        _drop_generation(job)
+        with _generations_lock:
+            held = job.running
+            job.running = False
+        if held:
+            permits.release()
+        if job.outcome is None:
+            job.outcome = STOPPED
+        job.done.set()
 
 
 def _cached_only_card(
@@ -1213,16 +1757,7 @@ def rationale_card(
         raise GenerationNotPermitted(reason=BUDGET_EXCEEDED, scope=blocked)
     if before_generate is not None:
         before_generate()
-    # A deeper row of the same lines (its context went stale) is rebuilt at
-    # its own depth: max(requested, row depth), so it is never replaced by a
-    # shallower card (plan 62 section 13.5).
-    if (
-        seen is not None
-        and seen.depth is not None
-        and seen.depth > depth_of(level)
-        and not seen.is_stale(evidence)
-    ):
-        level = level_of(seen.depth)
+    level = _lifted_level(level, seen, evidence)
     # What the card includes (plan 62 section 13.4), chosen before anything
     # is described: only these commits are described, rendered and counted.
     bundle = card_bundle_for(evidence, config.rationale, level)

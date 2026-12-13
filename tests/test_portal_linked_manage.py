@@ -134,6 +134,12 @@ REFUSED: list[tuple[str, str, dict | None]] = [
         f"/api/projects/{SLUG}/config",
         {"config": {"scan": {"forge": "github", "hooks": True}}},
     ),
+    # force_full_cards is the platform project's setting (plan 81).
+    (
+        "PUT",
+        f"/api/projects/{SLUG}/config",
+        {"config": {"rationale": {"force_full_cards": True}}},
+    ),
     (
         "PUT",
         f"/api/projects/{SLUG}/config",

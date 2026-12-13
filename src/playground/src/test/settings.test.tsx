@@ -393,6 +393,59 @@ describe("SectionForm", () => {
     expect(await within(section).findByRole("alert")).toHaveTextContent("Above your organization's ceiling (Low).");
   });
 
+  it("Force full rationale cards: local shows the checkbox without the production line; Save stores true, unchecking drops it", async () => {
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const section = region("Rationale depth");
+    const box = within(section).getByRole("checkbox", { name: "Force full rationale cards" });
+    expect(box).not.toBeChecked();
+    expect(within(section).getByText(/Agents always wait for the full card\./)).toBeInTheDocument();
+    expect(within(section).queryByText("Also applies to the agents of machines connected to this project.")).toBeNull();
+    await user.click(box);
+    await user.click(within(section).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({
+      config: { rationale: { force_full_cards: true } },
+    });
+  });
+
+  it("Force full rationale cards: a stored true shows checked, and unchecking removes the key", async () => {
+    handlers["GET /api/projects/alpha/config"] = () => ({
+      config: { rationale: { force_full_cards: true, depth: "low" } },
+      secrets: secrets(),
+      import: IMPORT,
+      read_only: false,
+    });
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const section = region("Rationale depth");
+    const box = within(section).getByRole("checkbox", { name: "Force full rationale cards" });
+    expect(box).toBeChecked();
+    await user.click(box);
+    await user.click(within(section).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    expect(calls("PUT", "/api/projects/alpha/config")[0].body).toEqual({
+      config: { rationale: { depth: "low" } },
+    });
+  });
+
+  it("Force full rationale cards: production adds the connected-machines line", async () => {
+    handlers["GET /api/portal/state"] = () => prodState("owner");
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const section = region("Rationale depth");
+    expect(within(section).getByRole("checkbox", { name: "Force full rationale cards" })).toBeInTheDocument();
+    expect(within(section).getByText("Also applies to the agents of machines connected to this project.")).toBeInTheDocument();
+  });
+
+  it("Force full rationale cards: absent on the Defaults page", async () => {
+    mount("/settings");
+    await screen.findByTestId("config-form");
+    expect(screen.queryByRole("checkbox", { name: "Force full rationale cards" })).toBeNull();
+  });
+
   it("Areas: an untouched table round-trips exactly, another section never rewrites it", async () => {
     const stored = {
       areas: {

@@ -1970,6 +1970,36 @@ def test_org_max_depth_set_on_defaults_not_per_project(v1: V1World) -> None:
     assert response.status_code == 422, response.text
 
 
+def test_force_full_cards_is_project_only(tmp_path: Path, v1: V1World) -> None:
+    """Not importable, in the PUT allowlists, not a defaults key (plan 81)."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "whygraph.toml").write_text("[rationale]\nforce_full_cards = true\n")
+    preview = policy.preview_import(root)
+    assert "force_full_cards" not in preview.layer.get("rationale", {})
+    assert "rationale.force_full_cards" in {e["key"] for e in preview.dropped}
+    assert "force_full_cards" not in policy.IMPORT_ALLOWLIST["rationale"]
+    for name in ("PUT_ALLOWLIST", "PRODUCTION_PUT_ALLOWLIST"):
+        assert getattr(policy, name)["rationale"]["force_full_cards"] is True, name
+    assert "force_full_cards" not in policy.DEFAULTS_ALLOWLIST["rationale"]
+    assert "force_full_cards" not in policy.ORG_ONLY_KEYS["rationale"]
+    assert "force_full_cards" not in policy.LINKED_PUT_ALLOWLIST.get("rationale", {})
+    # A defaults PUT that sets it gets the dropped-keys 422.
+    refused = set_defaults(v1, {"rationale": {"force_full_cards": True}})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["keys"] == ["rationale.force_full_cards"]
+    # A project PUT stores it, and the merged config reads it.
+    signed_in(v1.client, v1.ids["ben"])
+    url = f"{at(ORG)}/api/projects/{SLUG}/config"
+    ok = v1.client.put(url, json={"config": {"rationale": {"force_full_cards": True}}})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["config"]["rationale"] == {"force_full_cards": True}
+    bad = v1.client.put(
+        url, json={"config": {"rationale": {"force_full_cards": "false"}}}
+    )
+    assert bad.status_code == 422, bad.text
+
+
 def test_org_search_defaults_owner_only_and_production_put(v1: V1World) -> None:
     config = {"search": {"mode": "semantic", "provider": "openrouter"}}
     assert set_defaults(v1, config).status_code == 200

@@ -510,6 +510,10 @@ class RationaleConfig:
         of :data:`DEPTH_LEVELS`. Read from the org layer, never
         from a project's. The effective ceiling is the lower of this and
         :attr:`max_depth`. Default ``"medium"``.
+    force_full_cards : bool
+        When true, every card read waits for the full card whatever the
+        intent (plan 81). Project setting; not importable from a repo's
+        ``whygraph.toml`` and not an org default. Default ``False``.
     """
 
     provider: str | None = None
@@ -525,6 +529,7 @@ class RationaleConfig:
     depth: str = "auto"
     max_depth: str = "medium"
     org_max_depth: str = "medium"
+    force_full_cards: bool = False
 
 
 AREA_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -1631,6 +1636,8 @@ class Config:
                 raise ConfigError(
                     f"{name} must be one of {', '.join(allowed)}, got {value!r}"
                 )
+        if not isinstance(self.rationale.force_full_cards, bool):
+            raise ConfigError("rationale.force_full_cards must be true or false")
         for name, value in (
             (
                 "analyze.agent_descriptions_per_hour",

@@ -258,3 +258,16 @@ def test_rationale_depth_refuses_unoffered_levels(
 def test_rationale_ceilings_refuse_auto(tmp_path: Path, key: str) -> None:
     with pytest.raises(ConfigError, match=f"rationale.{key}"):
         Config.from_dict({"rationale": {key: "auto"}}, tmp_path)
+
+
+def test_force_full_cards_defaults_to_false(tmp_path: Path) -> None:
+    assert Config.from_dict({}, tmp_path).rationale.force_full_cards is False
+    on = Config.from_dict({"rationale": {"force_full_cards": True}}, tmp_path)
+    assert on.rationale.force_full_cards is True
+
+
+@pytest.mark.parametrize("value", ["false", "true", 1, 0, "yes"])
+def test_force_full_cards_refuses_a_non_bool(tmp_path: Path, value: object) -> None:
+    """The string ``"false"`` must never read as true (plan 81)."""
+    with pytest.raises(ConfigError, match="rationale.force_full_cards"):
+        Config.from_dict({"rationale": {"force_full_cards": value}}, tmp_path)

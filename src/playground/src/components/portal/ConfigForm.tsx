@@ -102,7 +102,7 @@ type SectionId = "models" | "search" | "depth" | "github" | "hooks" | "scanning"
 const SECTION_FIELDS: Record<SectionId, (keyof ConfigFormValues)[]> = {
   models: ["defaultModel", "analyze", "rationale", "chat", "openaiBaseUrl", "ollamaHost"],
   search: ["searchMode", "searchProvider", "searchModel"],
-  depth: ["depth", "maxDepth", "orgMaxDepth"],
+  depth: ["depth", "maxDepth", "forceFullCards", "orgMaxDepth"],
   github: ["forge"],
   hooks: ["hooks"],
   scanning: ["serveCodegraph"],
@@ -873,6 +873,25 @@ export function ConfigForm({
               inheritedDepth={inheritedDepth}
               inheritedMax={inheritedMax}
               orgCeiling={orgCeiling}
+            />
+            <Controller
+              control={control}
+              name="forceFullCards"
+              render={({ field }) => (
+                <div className="space-y-1">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <Checkbox checked={field.value} onCheckedChange={field.onChange} disabled={readOnly} />
+                    <span>Force full rationale cards</span>
+                  </label>
+                  <p className="text-[13px] text-muted-foreground">
+                    Agents always wait for the full card. When off, a card read before an edit returns after about 10
+                    seconds with the commits, and the card is finished in the background.
+                  </p>
+                  {production && (
+                    <p className="text-[13px] text-muted-foreground">Also applies to the agents of machines connected to this project.</p>
+                  )}
+                </div>
+              )}
             />
           </SectionForm>
         </SettingsSection>

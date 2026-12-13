@@ -1,4 +1,4 @@
-"""add ring0_shas to rationale_cache
+"""add ring0_shas and built_head to rationale_cache
 
 Revision ID: b7e2a94c1d58
 Revises: d8b4f17a2c63
@@ -6,11 +6,13 @@ Create Date: 2026-12-14 09:00:00.000000
 
 Plan 81 (section 4.4): ``rationale_cache`` gains ``ring0_shas``, the
 space-joined sorted SHAs of the card's line-level (Ring 0) commits, the list
-that ``evidence_fingerprint`` hashes. ``NOT NULL DEFAULT ''``, like
-``context_shas``.
+that ``evidence_fingerprint`` hashes, and ``built_head``, the ``HEAD``
+commit the card's evidence was taken at (section 4.5, condition 6 of the
+subset rule). Both ``NOT NULL DEFAULT ''``, like ``context_shas``.
 
-A plain ``add_column``: SQLite adds the column in place. Nothing is populated
-here: every existing row keeps ``''`` and is served exactly as before.
+Two plain ``add_column`` calls: SQLite adds the columns in place. Nothing is
+populated here: every existing row keeps ``''`` and is served exactly as
+before.
 """
 
 from typing import Sequence, Union
@@ -27,18 +29,20 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    """Upgrade schema (a plain ``add_column``)."""
-    op.add_column(
-        "rationale_cache",
-        sa.Column(
-            "ring0_shas",
-            sa.Text(),
-            nullable=False,
-            server_default=sa.text("''"),
-        ),
-    )
+    """Upgrade schema (two plain ``add_column`` calls)."""
+    for name in ("ring0_shas", "built_head"):
+        op.add_column(
+            "rationale_cache",
+            sa.Column(
+                name,
+                sa.Text(),
+                nullable=False,
+                server_default=sa.text("''"),
+            ),
+        )
 
 
 def downgrade() -> None:
-    """Downgrade schema (drop the column)."""
+    """Downgrade schema (drop both columns)."""
+    op.drop_column("rationale_cache", "built_head")
     op.drop_column("rationale_cache", "ring0_shas")

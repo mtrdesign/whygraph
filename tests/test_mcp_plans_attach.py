@@ -9,6 +9,7 @@ import pytest
 
 from whygraph.chat import tools as chat_tools
 from whygraph.mcp import area_history, rationale
+from whygraph.mcp.evidence import EvidenceResult
 from whygraph.mcp.targets import Target
 
 REF = {"stem": "p", "title": "P", "status": "shipped", "link": "commit", "uri": "u"}
@@ -30,8 +31,8 @@ def tool_env(monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setattr(rationale, "notes_for_target", lambda t: [])
     monkeypatch.setattr(
         rationale,
-        "collect_evidence",
-        lambda t, limit=20: [_evidence("s1"), _evidence("s2", "area")],
+        "collect_evidence_result",
+        lambda t, limit=20: EvidenceResult([_evidence("s1"), _evidence("s2", "area")]),
     )
 
     def fake(shas, paths, **kwargs):

@@ -13,15 +13,17 @@ import dataclasses
 import functools
 import json
 import logging
+import re
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 
 import anyio.from_thread
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
+from sqlmodel import col, select
 
 from whygraph.analyze import AnalyzeError, RationaleGenerator, card_bundle_for
 from whygraph.analyze.card_bundle import (
@@ -35,9 +37,9 @@ from whygraph.core.context import current_project
 from whygraph.core.remote import RemoteError, RemoteProject, platform_block
 from whygraph.core.usage import BUDGET_EXCEEDED, budget_message, usage_blocked
 from whygraph.db import get_session
-from whygraph.db.models import Commit, PullRequest
+from whygraph.db.models import Commit, CommitFileChange, PullRequest
 from whygraph.services.codegraph import CodeGraph, CodeGraphError, SymbolContext
-from whygraph.services.git import Repository
+from whygraph.services.git import GitError, Repository
 from whygraph.services.llm import LlmError
 
 from whygraph.analyze import CommitEvidence, Rationale
@@ -53,6 +55,7 @@ from .errors import WhyGraphError, log_tool_errors
 from .targets import Target, repo_root, resolve_target, target_dict
 from .evidence import (
     DescribeOutcome,
+    EvidenceResult,
     ReviewScope,
     _clip,
     _db_key,
@@ -63,12 +66,14 @@ from .evidence import (
     backfill_evidence_descriptions,
     blame_target,
     collect_evidence,
+    collect_evidence_result,
     evidence_dicts,
     pushed_target,
     review_scope,
     shape_evidence_item,
     split_by_push_status,
 )
+from .path_history import current_branch_scope, resolve_path_aliases
 from .history_search import (
     SEARCH_BODY_CHARS,
     SEARCH_DESCRIPTION_CHARS,
@@ -88,8 +93,10 @@ from .rationale_depth import (
     resolve_for_target,
 )
 from .rationale_cache import (
+    AcceptSubset,
     CachedCard,
     _now_iso,
+    _when,
     depth_of,
     level_of,
     lookup_card,
@@ -689,6 +696,278 @@ def _may_spend() -> bool:
     return usage_blocked() is None
 
 
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+"""A full lower-case commit SHA."""
+
+
+def _head_sha() -> str:
+    """The bound checkout's ``HEAD`` commit SHA, or ``""`` when it cannot be read."""
+    try:
+        head = Repository(repo_root()).head_commit()
+    except Exception:  # noqa: BLE001 - fail closed: no built_head, no subset rule
+        return ""
+    return head if head and _FULL_SHA.fullmatch(head) else ""
+
+
+def _built_head(evidence_head: str) -> str:
+    """``evidence_head`` when ``HEAD`` is still that commit at store time, else ``""``.
+
+    A card stores the commit its evidence was taken at (plan 81 section 4.5,
+    condition 6). When ``HEAD`` moved between the evidence and the store
+    (a job queued for a while, a long completion), the row's Ring 0 may not
+    match any one commit, so it stores ``""`` and the subset rule never
+    applies to it.
+    """
+    if not evidence_head:
+        return ""
+    return evidence_head if _head_sha() == evidence_head else ""
+
+
+SUBSET_REMOVED_MAX = 20
+"""The most Ring 0 SHAs a row may have lost and still be a subset hit (plan 81, 4.5)."""
+
+
+def subset_same_symbol(target: Target, card: CachedCard) -> bool:
+    """Condition 1 of the subset rule: ``target`` names the row's symbol.
+
+    A ``path:lines`` target never qualifies: an uncommitted insert above
+    the range shifts other code into it (plan 81 section 4.5).
+
+    Parameters
+    ----------
+    target : Target
+        The request's target.
+    card : CachedCard
+        The cache row.
+
+    Returns
+    -------
+    bool
+        ``True`` when ``target`` has a ``qualified_name`` equal to the row's.
+    """
+    return (
+        target.qualified_name is not None
+        and card.qualified_name == target.qualified_name
+    )
+
+
+def subset_removed_reachable(
+    removed: Collection[str], repo: Repository | None = None
+) -> bool:
+    """Condition 5 of the subset rule: every removed Ring 0 SHA is in ``HEAD``'s history.
+
+    A removed SHA whose ``commit`` row is off the default branch
+    (``on_default_branch == 0``) and that pull requests contain (a squash
+    unit's feature-branch commit, a ``pr-origin`` item) stands for the
+    ``merge_commit_sha`` of each such pull request that has one; none
+    fails. Then one ``git rev-list --max-count=1 <shas...> --not HEAD``
+    (:meth:`~whygraph.services.git.Repository.reachable_from_head`) must
+    print nothing. Every doubt fails: more than :data:`SUBSET_REMOVED_MAX`
+    SHAs, a SHA with no ``commit`` row, and any git error.
+
+    Parameters
+    ----------
+    removed : Collection[str]
+        The stored Ring 0 SHAs the current evidence no longer has
+        (:meth:`~whygraph.mcp.rationale_cache.CachedCard.ring0_delta`).
+    repo : Repository, optional
+        The checkout; default the bound project's (:func:`repo_root`).
+
+    Returns
+    -------
+    bool
+        ``True`` when every SHA (or its merge commit) is ``HEAD`` or an
+        ancestor of it; ``True`` for an empty ``removed``.
+    """
+    if len(removed) > SUBSET_REMOVED_MAX:
+        return False
+    if not removed:
+        return True
+    tested: set[str] = set()
+    with get_session() as session:
+        for sha in removed:
+            commit = session.get(Commit, sha)
+            if commit is None:
+                return False
+            if commit.on_default_branch == 0:
+                prs = _linked_prs(session, sha)
+                if prs:
+                    merges = {pr.merge_commit_sha for pr in prs if pr.merge_commit_sha}
+                    if not merges:
+                        return False
+                    tested.update(merges)
+                    continue
+            tested.add(sha)
+    try:
+        return (repo or Repository(repo_root())).reachable_from_head(sorted(tested))
+    except GitError:
+        return False
+
+
+def _path_aliases(target: Target) -> set[str]:
+    """The target file's rename aliases, current-branch scope (conditions 3 and 6)."""
+    with get_session() as session:
+        return resolve_path_aliases(
+            session, target.path, current_branch=current_branch_scope()
+        )
+
+
+def _no_newer_path_commits(card: CachedCard, aliases: set[str]) -> bool:
+    """Condition 3's second half: no commit of the target's file was scanned after the card.
+
+    The file's rename ``aliases`` select the ``commit_file_change`` rows;
+    any joined ``commit`` whose ``scanned_at`` is later than the row's
+    ``cached_at`` fails, as does a time that does not parse (on either
+    side).
+    """
+    built = _when(card.cached_at)
+    if built is None:
+        return False
+    with get_session() as session:
+        scanned = session.exec(
+            select(Commit.scanned_at)
+            .join(CommitFileChange, col(CommitFileChange.commit_sha) == col(Commit.sha))
+            .where(col(CommitFileChange.path).in_(aliases))
+            .distinct()
+        ).all()
+    for value in scanned:
+        at = _when(value)
+        if at is None or at > built:
+            return False
+    return True
+
+
+def _file_unchanged_since_built(
+    card: CachedCard, head: str, aliases: set[str], repo: Repository
+) -> bool:
+    """Condition 6: the file is the same in the row's ``built_head`` and ``HEAD``.
+
+    So every Ring 0 difference comes from the working tree. A row without a
+    full ``built_head`` (old, imported, or ``HEAD`` moved before its store),
+    a commit git does not know and any other git error fail.
+    """
+    if not _FULL_SHA.fullmatch(card.built_head) or not aliases:
+        return False
+    try:
+        return repo.unchanged_between(card.built_head, head, sorted(aliases))
+    except GitError:
+        return False
+
+
+def _subset_holds(
+    target: Target,
+    evidence: Sequence[CommitEvidence],
+    card: CachedCard,
+    repo: Repository,
+    head: str,
+) -> bool:
+    """The row-dependent conditions (1, 3's second half, 5, 6) and the subset itself."""
+    if not subset_same_symbol(target, card):
+        return False
+    if not _FULL_SHA.fullmatch(card.built_head):
+        return False
+    delta = card.ring0_delta(evidence)
+    if delta is None:
+        return False
+    added, removed = delta
+    if added or not removed or len(removed) > SUBSET_REMOVED_MAX:
+        return False
+    aliases = _path_aliases(target)
+    if not _no_newer_path_commits(card, aliases):
+        return False
+    if not _file_unchanged_since_built(card, head, aliases, repo):
+        return False
+    return subset_removed_reachable(removed, repo)
+
+
+def subset_acceptor(target: Target, result: EvidenceResult) -> AcceptSubset | None:
+    """The subset rule (plan 81 section 4.5, D3) for one read of ``target``.
+
+    A row whose stored Ring 0 is a strict superset of the current one
+    (``added`` empty, ``removed`` not empty,
+    :meth:`~whygraph.mcp.rationale_cache.CachedCard.ring0_delta`) is a
+    hit only when all of these hold; any doubt is a miss, as before:
+
+    1. ``target`` names a symbol equal to the row's
+       (:func:`subset_same_symbol`);
+    2. the blame has an uncommitted hunk and no unscanned commit
+       (``result.uncommitted`` and an empty ``result.unknown``);
+    3. ``HEAD`` is the bound project's last scanned head, and no commit of
+       the target's file (rename aliases included) was scanned after the
+       row's ``cached_at``;
+    4. the current Ring 0 is not empty;
+    5. every removed SHA is in ``HEAD``'s history
+       (:func:`subset_removed_reachable`), at most
+       :data:`SUBSET_REMOVED_MAX` of them;
+    6. the row has a ``built_head`` (the commit its evidence was taken at)
+       and the file, under the same rename aliases, is identical in that
+       commit and ``HEAD``, so every Ring 0 difference comes from the
+       working tree.
+
+    Conditions 2 to 4 and the head check are read here, once; the rest is
+    tested per row by the returned callable, which remembers its verdict
+    per row for the read.
+
+    Parameters
+    ----------
+    target : Target
+        The request's target.
+    result : EvidenceResult
+        :func:`~whygraph.mcp.evidence.collect_evidence_result` of ``target``.
+
+    Returns
+    -------
+    callable or None
+        The ``accept_subset`` of
+        :func:`~whygraph.mcp.rationale_cache.lookup_card`, or ``None`` when
+        the rule cannot apply to this read (no symbol, nothing uncommitted,
+        an unscanned commit, an empty Ring 0, no bound project or scanned
+        head, a linked project, or ``HEAD`` past the last scan).
+    """
+    if target.qualified_name is None:
+        return None
+    if not result.uncommitted or result.unknown:
+        return None
+    evidence = list(result.evidence)
+    if not any(i.source in LINE_LEVEL_SOURCES for i in evidence):
+        return None
+    ctx = current_project()
+    if ctx is None or ctx.remote is not None or ctx.scanned_head is None:
+        return None
+    try:
+        scanned = ctx.scanned_head()
+    except Exception:  # noqa: BLE001 - fail closed: the read goes on without the rule
+        _log.debug("scanned head unreadable; no subset rule", exc_info=True)
+        return None
+    repo = Repository(repo_root())
+    if not scanned or not _FULL_SHA.fullmatch(scanned):
+        return None
+    if repo.head_commit() != scanned:
+        return None
+    verdicts: dict[tuple[str | None, str, str, str, str], bool] = {}
+
+    def accept(card: CachedCard) -> bool:
+        key = (
+            card.qualified_name,
+            card.cached_at,
+            card.evidence_fingerprint,
+            card.ring0_shas,
+            card.built_head,
+        )
+        if key not in verdicts:
+            verdicts[key] = _subset_holds(target, evidence, card, repo, scanned)
+        return verdicts[key]
+
+    return accept
+
+
+def _subset_hit(card: CachedCard, evidence: Sequence[CommitEvidence]) -> bool:
+    """Whether a lookup hit was served by the subset rule (its Ring 0 differs)."""
+    return card.depth is not None and card.evidence_fingerprint != ring0_fingerprint(
+        evidence
+    )
+
+
 def _reset_completions() -> None:
     """Forget every running completion, generation job and cooldown (the test seam).
 
@@ -736,6 +1015,7 @@ def _start_completion(
     depth: int | None,
     review_scope: ReviewScope | None = None,
     target_range: tuple[int, int] | None = None,
+    evidence_head: str = "",
 ) -> bool:
     """Start completing a partial card in the background, unless one may not start.
 
@@ -767,6 +1047,10 @@ def _start_completion(
         :func:`rationale_card`); ``None`` keeps threads out of the card.
     target_range : tuple[int, int] or None, optional
         The target's line range in ``review_scope.current_lines``.
+    evidence_head : str, optional
+        The ``HEAD`` commit ``evidence`` was taken at (:func:`_head_sha`);
+        stored as the row's ``built_head`` only if ``HEAD`` has not moved
+        by the store (:func:`_built_head`).
 
     Returns
     -------
@@ -817,6 +1101,7 @@ def _start_completion(
                 depth=depth,
                 review_scope=review_scope,
                 target_range=target_range,
+                evidence_head=evidence_head,
             )
         finally:
             with _completions_lock:
@@ -870,6 +1155,7 @@ def _complete_partial(
     depth: int | None = None,
     review_scope: ReviewScope | None = None,
     target_range: tuple[int, int] | None = None,
+    evidence_head: str = "",
 ) -> None:
     """Describe a partial card's deferred commits, then regenerate it once (plan 49 section 4.3).
 
@@ -906,6 +1192,8 @@ def _complete_partial(
         changed since is left alone.
     review_scope, target_range : optional
         As for :func:`_start_completion`: computed once at request time.
+    evidence_head : str, optional
+        As for :func:`_start_completion`.
     """
     try:
         if stop.is_set():
@@ -986,6 +1274,7 @@ def _complete_partial(
             seen=seen,
             depth=depth_of(level),
             context_shas=_rendered_context(bundle, rationale),
+            built_head=_built_head(evidence_head),
         )
     except Exception as exc:  # noqa: BLE001 - the row stays partial
         _log.warning(
@@ -1241,6 +1530,7 @@ def _start_generation(
     target_range: tuple[int, int] | None,
     owner: int | None = None,
     owner_max: int | None = None,
+    evidence_head: str = "",
 ) -> tuple[_Generation, bool] | None:
     """Start a background generation of ``target``'s card, or join one (plan 81 section 4.2).
 
@@ -1339,6 +1629,7 @@ def _start_generation(
         allow_description=allow_description,
         review_scope=review_scope,
         target_range=target_range,
+        evidence_head=evidence_head,
     )
     try:
         _spawn(run)
@@ -1363,6 +1654,7 @@ def _run_generation(
     allow_description: Callable[[], bool] | None,
     review_scope: ReviewScope | None,
     target_range: tuple[int, int] | None,
+    evidence_head: str = "",
 ) -> None:
     """The body of a generation job (plan 81 section 4.2, steps 1-8).
 
@@ -1440,6 +1732,7 @@ def _run_generation(
             seen=seen,
             depth=depth_of(level),
             context_shas=_rendered_context(bundle, rationale),
+            built_head=_built_head(evidence_head),
         )
         with _generations_lock:
             _generation_failures.pop((job.key, job.fingerprint), None)
@@ -1462,6 +1755,7 @@ def _run_generation(
                     depth=depth_of(level),
                     review_scope=review_scope,
                     target_range=target_range,
+                    evidence_head=evidence_head,
                 )
             )
         job.outcome = Generated(
@@ -1821,6 +2115,7 @@ def _waited_card(
     progress: Callable[[int, str], None] | None,
     mark_generated: bool,
     resolution: DepthResolution | None,
+    evidence_head: str = "",
 ) -> dict:
     """Step 7 of plan 81 section 4.3: the bounded wait of a fast-intent miss.
 
@@ -1864,6 +2159,7 @@ def _waited_card(
             target_range=target_range,
             owner=owner,
             owner_max=owner_max,
+            evidence_head=evidence_head,
         )
         if begun is None:
             return _fallback_answer(
@@ -1963,6 +2259,7 @@ def rationale_card(
     wait_sec: float | None = None,
     owner: int | None = None,
     owner_max: int | None = None,
+    accept_subset: AcceptSubset | None = None,
 ) -> dict:
     """The rationale card of ``target`` from ``evidence``: cached, or generated and cached.
 
@@ -2037,6 +2334,13 @@ def rationale_card(
     owner, owner_max : optional
         Passed to :func:`_start_generation`: who the job counts against and
         how many jobs that owner may have.
+    accept_subset : callable, optional
+        The subset rule of this read (:func:`subset_acceptor`), passed to
+        the lookup. A hit it accepts is served with ``stale: false`` and
+        starts no completion, so nothing rewrites the row with the smaller
+        Ring 0; the ``card read`` log line says ``hit_subset``. ``None``
+        (default; ``/api/v1`` and background jobs) leaves the lookup as
+        before.
 
     Returns
     -------
@@ -2100,7 +2404,12 @@ def rationale_card(
         seen = lookup_exact(target, provider, pinned_model)
     else:
         found = lookup_card(
-            target, evidence, provider, pinned_model, min_depth=min_depth
+            target,
+            evidence,
+            provider,
+            pinned_model,
+            min_depth=min_depth,
+            accept_subset=accept_subset,
         )
         cached, seen = found.card, found.seen
     if cached is not None:
@@ -2108,7 +2417,11 @@ def rationale_card(
             note("rationale cache hit")
         fields = _partial_fields(cached)
         completing = False
-        if fields["partial"] and not cached_only and _may_spend():
+        if _subset_hit(cached, evidence):
+            # Plan 81 section 4.5: a completion would store the smaller
+            # Ring 0, so the row stays partial until the edits land.
+            _card_read_detail.set("hit_subset")
+        elif fields["partial"] and not cached_only and _may_spend():
             # Served at once: a partial-card hit never waits for an LLM call.
             completing = _start_completion(
                 target,
@@ -2120,6 +2433,7 @@ def rationale_card(
                 depth=cached.depth,
                 review_scope=review_scope,
                 target_range=target_range,
+                evidence_head=_head_sha(),
             )
         card = _format_response(
             target,
@@ -2162,6 +2476,9 @@ def rationale_card(
     blocked = usage_blocked()
     if blocked is not None:
         raise GenerationNotPermitted(reason=BUDGET_EXCEEDED, scope=blocked)
+    # The HEAD the caller's evidence was just taken at (plan 81 section 4.5,
+    # condition 6): stored only if it is still HEAD when the card is stored.
+    evidence_head = _head_sha()
     if wait_sec is not None and not force_refresh:
         return _waited_card(
             target,
@@ -2181,6 +2498,7 @@ def rationale_card(
             progress=progress,
             mark_generated=mark_generated,
             resolution=resolution,
+            evidence_head=evidence_head,
         )
     level = _lifted_level(level, seen, evidence)
     if not force_refresh:
@@ -2259,6 +2577,7 @@ def rationale_card(
         seen=seen,
         depth=depth_of(level),
         context_shas=_rendered_context(bundle, rationale),
+        built_head=_built_head(evidence_head),
     )
     if cached_at is None:
         # A deeper card of the same lines landed meanwhile: it stays, this
@@ -2279,6 +2598,7 @@ def rationale_card(
                 depth=depth_of(level),
                 review_scope=review_scope,
                 target_range=target_range,
+                evidence_head=evidence_head,
             )
         )
     card = _format_response(
@@ -2458,6 +2778,7 @@ def _brief(
     intent: str | None = None,
     depth: str | None = None,
     wait_sec: float | None = None,
+    accept_subset: AcceptSubset | None = None,
 ) -> RationaleCard:
     """The non-linked half of :func:`whygraph_rationale_brief`.
 
@@ -2474,13 +2795,17 @@ def _brief(
     evidence : list of CommitEvidence or None
         ``collect_evidence(target, limit=20)`` when the caller already
         has it (so plans and the card share one list); collected here
-        otherwise.
+        otherwise (:func:`collect_evidence_result`, which also builds
+        ``accept_subset``).
     intent, depth : str or None, optional
         As for :func:`whygraph_rationale_brief`; resolved here, after the
         evidence and before the cache lookup.
     wait_sec : float or None, optional
         Passed to :func:`rationale_card`; only the registered tool sets it
         (:func:`card_wait_for`).
+    accept_subset : callable or None, optional
+        Passed to :func:`rationale_card` (:func:`subset_acceptor` of the
+        caller's evidence); built here when ``evidence`` is collected here.
 
     Returns
     -------
@@ -2493,7 +2818,9 @@ def _brief(
         The target has no commits.
     """
     if evidence is None:
-        evidence = collect_evidence(target, limit=20)
+        result = collect_evidence_result(target, limit=20)
+        evidence = result.evidence
+        accept_subset = subset_acceptor(target, result)
     if progress is not None:
         progress(1, f"evidence collected ({len(evidence)} commits)")
     # No evidence raises in rationale_card before anything is resolved.
@@ -2517,6 +2844,7 @@ def _brief(
         review_scope=_local_review_scope(target),
         target_range=(target.line_start, target.line_end),
         wait_sec=wait_sec,
+        accept_subset=accept_subset,
     )
 
 
@@ -2686,7 +3014,8 @@ def _rationale_brief_read(
             )
         return linked_card  # type: ignore[return-value]
     notes = notes_for_target(target)
-    evidence = collect_evidence(target, limit=20)
+    result = collect_evidence_result(target, limit=20)
+    evidence = result.evidence
     plans = guarded_plans_for(
         card_plan_shas(evidence), [target.path], target=target, scope="symbol"
     )
@@ -2701,6 +3030,7 @@ def _rationale_brief_read(
             note=note,
             evidence=evidence,
             wait_sec=card_wait_for(intent),
+            accept_subset=subset_acceptor(target, result),
         )
     except NoEvidenceError:
         if not notes and not plans:

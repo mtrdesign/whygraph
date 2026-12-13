@@ -95,3 +95,13 @@ class RationaleCache(WhygraphTable, table=True):
     The list that ``evidence_fingerprint`` hashes; empty on a legacy row and
     on a row written before this column existed.
     """
+    built_head: str = Field(
+        default="",
+        sa_type=Text,
+        sa_column_kwargs={"server_default": text("''")},
+    )
+    """The ``HEAD`` commit SHA the card's evidence was taken at, checked at store time.
+
+    Empty when unknown (an old or imported row, or ``HEAD`` moved before the
+    store); the subset rule never applies to such a row (plan 81, 4.5).
+    """

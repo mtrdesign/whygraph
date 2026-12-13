@@ -43,6 +43,7 @@ from whygraph.db.models import (
 )
 from whygraph.mcp import notes, targets
 from whygraph.mcp.errors import WhyGraphError
+from whygraph.mcp.evidence import EvidenceResult
 from whygraph.mcp.targets import Target
 from whygraph.services.codegraph import CodeGraph
 
@@ -1441,7 +1442,9 @@ def _fake_brief(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> None:
         return dict(outcome)
 
     monkeypatch.setattr(rationale, "_brief", _brief)
-    monkeypatch.setattr(rationale, "collect_evidence", lambda t, limit=20: [])
+    monkeypatch.setattr(
+        rationale, "collect_evidence_result", lambda t, limit=20: EvidenceResult([])
+    )
     monkeypatch.setattr(rationale, "guarded_plans_for", lambda *a, **k: [])
 
 
@@ -1507,7 +1510,9 @@ def test_public_brief_never_carries_notes(
     from whygraph.mcp import rationale
 
     _confirmed({"kind": "path", "path": "src/chat"})
-    monkeypatch.setattr(rationale, "collect_evidence", lambda t, limit=20: [])
+    monkeypatch.setattr(
+        rationale, "collect_evidence_result", lambda t, limit=20: EvidenceResult([])
+    )
     monkeypatch.setattr(
         rationale, "rationale_card", lambda *a, **k: {"purpose": "p", "target": {}}
     )

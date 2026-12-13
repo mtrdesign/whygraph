@@ -178,10 +178,14 @@ class EvidenceResult:
         WhyGraph DB, once per SHA, in input order. Uncommitted hunks are
         never listed; walked, predecessor and PR-origin SHAs missing from
         the DB are dropped silently.
+    uncommitted : bool
+        Whether any of the given hunks is uncommitted (working-tree lines
+        no commit owns yet). The subset rule of plan 81 section 4.5 needs it.
     """
 
     evidence: list[CommitEvidence] = field(default_factory=list)
     unknown: list[BlameHunk] = field(default_factory=list)
+    uncommitted: bool = False
 
 
 class _Blamer:
@@ -277,6 +281,9 @@ def _linked_issues(session: Session, prs: list[PullRequest]) -> list[Issue]:
 def collect_evidence(target: Target, *, limit: int = 20) -> list[CommitEvidence]:
     """Gather the historical evidence bundle for a code chunk.
 
+    The ``evidence`` of :func:`collect_evidence_result`, for the callers
+    that need only the list.
+
     The collector combines four signals, each tagged with the
     :attr:`CommitEvidence.source` label that describes how it was
     discovered:
@@ -323,13 +330,42 @@ def collect_evidence(target: Target, *, limit: int = 20) -> list[CommitEvidence]
     WhyGraphError
         If ``git blame`` fails, or the WhyGraph DB is missing/unscanned.
     """
+    return collect_evidence_result(target, limit=limit).evidence
+
+
+def collect_evidence_result(target: Target, *, limit: int = 20) -> EvidenceResult:
+    """The evidence bundle of a code chunk, with what its blame left out.
+
+    :func:`collect_evidence`'s run, returning the whole
+    :class:`EvidenceResult`: the evidence, the blamed SHAs the WhyGraph DB
+    does not know (``unknown``) and whether the working tree has
+    uncommitted lines in the range (``uncommitted``). The rationale
+    cache's subset rule (plan 81 section 4.5) reads the last two.
+
+    Parameters
+    ----------
+    target : Target
+        The resolved code chunk.
+    limit : int, optional
+        Cap on the number of commits, newest first (default 20).
+
+    Returns
+    -------
+    EvidenceResult
+        As :func:`evidence_from_hunks` returns it for the working-tree blame.
+
+    Raises
+    ------
+    WhyGraphError
+        If ``git blame`` fails, or the WhyGraph DB is missing/unscanned.
+    """
     repo = Repository(repo_root())
     try:
         try:
             initial = repo.blame(target.path, target.line_start, target.line_end)
         except GitError as exc:
             raise WhyGraphError.wrap("git blame failed", exc, code="blame_failed")
-        return evidence_from_hunks(repo, target, initial, limit=limit).evidence
+        return evidence_from_hunks(repo, target, initial, limit=limit)
     except OperationalError as exc:
         raise WhyGraphError(
             "WhyGraph DB is missing or unscanned — scan from the WhyGraph portal first"
@@ -377,7 +413,8 @@ def evidence_from_hunks(
     Returns
     -------
     EvidenceResult
-        The evidence, plus the given hunks whose SHA the DB does not know.
+        The evidence, plus the given hunks whose SHA the DB does not know
+        and whether any given hunk is uncommitted.
 
     Raises
     ------
@@ -454,7 +491,11 @@ def evidence_from_hunks(
         is_dated=lambda item: bool(item.commit.committed_at),
         line_level=_LINE_LEVEL_SOURCES,
     )
-    return EvidenceResult(evidence=kept, unknown=list(unknown.values()))
+    return EvidenceResult(
+        evidence=kept,
+        unknown=list(unknown.values()),
+        uncommitted=any(h.is_uncommitted for h in initial),
+    )
 
 
 def _keep_origin(

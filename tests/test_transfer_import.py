@@ -156,6 +156,14 @@ def test_rationale_ring0_shas_kept_only_when_they_hash_to_the_fingerprint(projec
     assert got == [f"{'a' * 40} {'b' * 40}", "", "", ""]
 
 
+def test_rationale_built_head_is_never_imported(project):
+    """Plan 81 section 4.5: an imported row has no ``built_head``."""
+    assert _rows([_card(depth=1, built_head="a" * 40)]).inserted == 1
+    with get_session() as session:
+        row = session.get(RationaleCache, ("src/a.py", 1, 10, "openai", "default"))
+        assert row.built_head == ""
+
+
 @pytest.mark.parametrize(
     "bad",
     [

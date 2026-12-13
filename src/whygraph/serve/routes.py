@@ -26,11 +26,16 @@ from fastapi import APIRouter, Query
 
 from whygraph.core import get_config
 from whygraph.mcp.area_history import area_history_payload
-from whygraph.mcp.evidence import collect_evidence, evidence_payload
+from whygraph.mcp.evidence import (
+    collect_evidence,
+    collect_evidence_result,
+    evidence_payload,
+)
 from whygraph.mcp.rationale import (
     _card_items,
     _format_response,
     _partial_fields,
+    subset_acceptor,
     whygraph_rationale_brief,
 )
 from whygraph.mcp.plans import card_plan_shas, guarded_plans_for
@@ -209,17 +214,27 @@ def rationale_read(qualified_name: str = Query(...)) -> dict:
     depth (``min_depth="low"``, plan 62 section 13.5); its counts are over
     the bundle at the card's own level. A hit also carries ``depth`` (the
     row's level, no ``reason``: it is not stored) and ``deeper`` (what the
-    next level would add within the ceiling, ``None`` at it).
+    next level would add within the ceiling, ``None`` at it). A card whose
+    lines lost commits only to uncommitted edits is a hit too
+    (:func:`~whygraph.mcp.rationale.subset_acceptor`, plan 81 section 4.5).
     """
     target = resolve_target(
         path=None, line_start=None, line_end=None, qualified_name=qualified_name
     )
-    evidence = collect_evidence(target, limit=20)
+    result = collect_evidence_result(target, limit=20)
+    evidence = result.evidence
     plans = _plans_field(target, evidence)
     if not evidence:
         return {"status": "no_evidence", "target": target_dict(target), **plans}
     provider, pinned_model = get_config().cache_identity("rationale")
-    cached = lookup_cached(target, evidence, provider, pinned_model, min_depth="low")
+    cached = lookup_cached(
+        target,
+        evidence,
+        provider,
+        pinned_model,
+        min_depth="low",
+        accept_subset=subset_acceptor(target, result),
+    )
     if cached is None:
         return {"status": "not_generated", "target": target_dict(target), **plans}
     rationale = get_config().rationale

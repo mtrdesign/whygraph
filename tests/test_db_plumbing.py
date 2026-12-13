@@ -907,7 +907,7 @@ def test_a_row_with_the_removed_checks_still_loads(
 def test_rationale_ring0_shas_column_keeps_old_rows(
     _isolate_config_and_engine: Path,
 ) -> None:
-    """Plan 81 section 4.4: a row cached before ``ring0_shas`` gets ``''``."""
+    """Plan 81 sections 4.4 and 4.5: an old row gets ``''`` in both new columns."""
     from alembic.script import ScriptDirectory
 
     db_path = _isolate_config_and_engine
@@ -918,6 +918,7 @@ def test_rationale_ring0_shas_column_keeps_old_rows(
 
     command.upgrade(alembic_config(), "d8b4f17a2c63")
     assert "ring0_shas" not in _column_names(db_path, "rationale_cache")
+    assert "built_head" not in _column_names(db_path, "rationale_cache")
     conn = sqlite3.connect(db_path)
     try:
         conn.execute(
@@ -933,14 +934,16 @@ def test_rationale_ring0_shas_column_keeps_old_rows(
     db_engine._reset_engine()
     command.upgrade(alembic_config(), "head")
     assert "ring0_shas" in _column_names(db_path, "rationale_cache")
+    assert "built_head" in _column_names(db_path, "rationale_cache")
     conn = sqlite3.connect(db_path)
     try:
         assert conn.execute(
-            "SELECT purpose, deferred_shas, ring0_shas FROM rationale_cache"
-        ).fetchone() == ("p", "abc1234", "")
+            "SELECT purpose, deferred_shas, ring0_shas, built_head FROM rationale_cache"
+        ).fetchone() == ("p", "abc1234", "", "")
     finally:
         conn.close()
 
     db_engine._reset_engine()
     command.downgrade(alembic_config(), "d8b4f17a2c63")
     assert "ring0_shas" not in _column_names(db_path, "rationale_cache")
+    assert "built_head" not in _column_names(db_path, "rationale_cache")

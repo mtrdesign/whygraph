@@ -899,6 +899,7 @@ def test_mcp_linked_never_creates_whygraph_db(
     monkeypatch.setattr("whygraph.mcp.rationale.lookup_card", forbidden)
     monkeypatch.setattr("whygraph.mcp.rationale.store_cached", forbidden)
     monkeypatch.setattr("whygraph.mcp.rationale.collect_evidence", forbidden)
+    monkeypatch.setattr("whygraph.mcp.rationale.collect_evidence_result", forbidden)
     monkeypatch.setattr("whygraph.mcp.path_history.area_history_commits", forbidden)
 
     answer_evidence(fake, [platform_item(repo.c1, committed_at=C1_DATE)], [repo.c2])

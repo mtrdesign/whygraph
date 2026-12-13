@@ -438,6 +438,40 @@ class GitLogPathsBetweenCmd:
         return names
 
 
+class GitRevListFirstNotCmd(ShellCommand[str]):
+    """``git rev-list --max-count=1 <include>... --not <exclude>... --``.
+
+    The first commit reachable from ``include`` but from none of
+    ``exclude``; empty output means every ``include`` commit is in the
+    history of ``exclude``.
+
+    Parameters
+    ----------
+    include : Sequence[str]
+        Commit-ish to test. Callers pass validated full SHAs only.
+    exclude : Sequence[str]
+        Commit-ish whose reachable commits are left out.
+    """
+
+    def __init__(self, include: Sequence[str], exclude: Sequence[str]) -> None:
+        self.include = tuple(include)
+        self.exclude = tuple(exclude)
+
+    def argv(self) -> list[str]:
+        return [
+            "git",
+            "rev-list",
+            "--max-count=1",
+            *self.include,
+            "--not",
+            *self.exclude,
+            "--",
+        ]
+
+    def parse(self, result: CompletedProcess[str]) -> str:
+        return result.stdout.strip()
+
+
 class GitRevListShasCmd(ShellCommand[frozenset[str]]):
     """``git rev-list --end-of-options <ref>...`` — every SHA reachable from the given refs.
 
@@ -1088,6 +1122,45 @@ class GitDiffQuietCmd(ShellCommand[bool | None]):
             self.ref,
             "--",
             self.path,
+        ]
+
+    def parse(self, result: CompletedProcess[str]) -> bool | None:
+        return {0: True, 1: False}.get(result.returncode)
+
+
+class GitDiffQuietBetweenCmd(ShellCommand[bool | None]):
+    """``git --literal-pathspecs diff --no-ext-diff --no-textconv --quiet <a> <b> -- <paths>``.
+
+    Do ``paths`` hold the same content in commits ``a`` and ``b``? Must be
+    run with ``check=False``: exit ``0`` is ``True`` (identical), ``1`` is
+    ``False`` (differs), anything else (an unknown commit, a git failure) is
+    ``None``. A path that neither commit tracks counts as identical.
+
+    Parameters
+    ----------
+    a, b : str
+        The two commits (the caller passes validated full SHAs).
+    paths : Sequence[str]
+        Repository-relative paths (after ``--``, so never an option).
+    """
+
+    def __init__(self, a: str, b: str, paths: Sequence[str]) -> None:
+        self.a = a
+        self.b = b
+        self.paths = tuple(paths)
+
+    def argv(self) -> list[str]:
+        return [
+            "git",
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--quiet",
+            self.a,
+            self.b,
+            "--",
+            *self.paths,
         ]
 
     def parse(self, result: CompletedProcess[str]) -> bool | None:

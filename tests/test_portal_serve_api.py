@@ -34,6 +34,7 @@ from test_portal_app import (  # noqa: F401 -- `env` is a fixture
 from whygraph.core.config import Config
 from whygraph.core.context import ProjectContext
 from whygraph.db import engine as db_engine
+from whygraph.mcp.evidence import EvidenceResult
 from whygraph.serve import routes
 
 SLUG = "demo"
@@ -367,7 +368,9 @@ def _fake_evidence() -> SimpleNamespace:
 
 
 def test_rationale_get_no_evidence_makes_no_llm_call(serve_client, monkeypatch) -> None:
-    monkeypatch.setattr(routes, "collect_evidence", lambda target, limit=20: [])
+    monkeypatch.setattr(
+        routes, "collect_evidence_result", lambda target, limit=20: EvidenceResult([])
+    )
     gen = mock.Mock()
     monkeypatch.setattr(routes, "whygraph_rationale_brief", gen)
 
@@ -381,7 +384,9 @@ def test_rationale_get_not_generated_makes_no_llm_call(
     serve_client, monkeypatch
 ) -> None:
     monkeypatch.setattr(
-        routes, "collect_evidence", lambda t, limit=20: [_fake_evidence()]
+        routes,
+        "collect_evidence_result",
+        lambda t, limit=20: EvidenceResult([_fake_evidence()]),
     )
     monkeypatch.setattr(routes, "lookup_cached", lambda *a, **k: None)
     gen = mock.Mock()
@@ -408,7 +413,9 @@ def test_rationale_get_returns_cached_card(serve_client, monkeypatch) -> None:
         output_tokens=2,
     )
     monkeypatch.setattr(
-        routes, "collect_evidence", lambda t, limit=20: [_fake_evidence()]
+        routes,
+        "collect_evidence_result",
+        lambda t, limit=20: EvidenceResult([_fake_evidence()]),
     )
     monkeypatch.setattr(
         routes,
@@ -509,11 +516,15 @@ def test_rationale_routes_return_plans_in_every_answer(
     monkeypatch.setattr(routes, "guarded_plans_for", lambda *a, **k: [_PLAN_REF])
     url = "/api/node/rationale?qualified_name=pkg.a.A.m"
 
-    monkeypatch.setattr(routes, "collect_evidence", lambda t, limit=20: [])
+    monkeypatch.setattr(
+        routes, "collect_evidence_result", lambda t, limit=20: EvidenceResult([])
+    )
     assert serve_client.get(url).json()["plans"] == [_PLAN_REF]
 
     monkeypatch.setattr(
-        routes, "collect_evidence", lambda t, limit=20: [_fake_evidence()]
+        routes,
+        "collect_evidence_result",
+        lambda t, limit=20: EvidenceResult([_fake_evidence()]),
     )
     monkeypatch.setattr(routes, "lookup_cached", lambda *a, **k: None)
     body = serve_client.get(url).json()
@@ -524,13 +535,18 @@ def test_rationale_routes_return_plans_in_every_answer(
         "whygraph_rationale_brief",
         lambda **k: {"target": {"path": "x"}, "purpose": "p"},
     )
+    monkeypatch.setattr(
+        routes, "collect_evidence", lambda t, limit=20: [_fake_evidence()]
+    )
     assert serve_client.post(url).json()["plans"] == [_PLAN_REF]
 
 
 def test_rationale_routes_omit_plans_on_failure_and_when_empty(
     serve_client, monkeypatch
 ) -> None:
-    monkeypatch.setattr(routes, "collect_evidence", lambda t, limit=20: [])
+    monkeypatch.setattr(
+        routes, "collect_evidence_result", lambda t, limit=20: EvidenceResult([])
+    )
     monkeypatch.setattr(
         "whygraph.mcp.plans.plans_for", mock.Mock(side_effect=RuntimeError("boom"))
     )

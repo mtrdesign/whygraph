@@ -88,7 +88,7 @@ you come from:
   file you edited is kept until you confirm it. **VS Code and Codex are no longer supported**: the same
   update removes the wiring WhyGraph wrote for them, the MCP entries, the installed files and the block
   in `AGENTS.md` or `.github/copilot-instructions.md`, and keeps your own text and any entry you wrote
-  by hand. Stay on 2.10.0 if you need that wiring. In a **shared repository** those files are often
+  by hand. In a **shared repository** those files are often
   tracked by git: the update asks before it removes one, and once you commit the removal, it removes
   the file for every teammate. Old drafts in `.whygraph/plans/` stay in place and are not used any
   more. See the [release notes](../releases/2.11.0.md) and

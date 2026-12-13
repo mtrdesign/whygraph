@@ -19,13 +19,7 @@ the repo, so you can commit it and every teammate's editor picks it up.
 You can select both agents for one project, and change the set later in the project's **Settings**.
 
 !!! note "VS Code / Copilot and Codex"
-    Versions before 2.11 also wired VS Code (GitHub Copilot) and OpenAI Codex. That support is
-    withdrawn, and it returns in a later release. A project that still has the wiring WhyGraph wrote
-    for them gets it **removed** the next time you set it up or run **Update agent files**: the MCP
-    entries, the installed files and the block in `AGENTS.md` or `.github/copilot-instructions.md`. A
-    file that you edited, or that git tracks, asks first, and text of yours outside WhyGraph's markers
-    stays. An entry that you wrote by hand is kept. To keep the old wiring, stay on 2.10.0. See
-    [Upgrading](../portal/upgrading.md).
+    VS Code and Codex are not supported; see [Agents that are no longer supported](../portal/agents.md#retired-agents).
 
 ## What to know
 

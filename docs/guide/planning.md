@@ -12,7 +12,7 @@ sources.
 
 !!! note "A pipeline that was removed"
     Versions before 2.11 installed a pipeline of slash commands that planned and implemented a task.
-    It is gone. [Removed in 2.11](#removed-in-211) says what replaced each part. `/wg-plan` is not the
+    It is gone. [Removed features](#removed-in-211) says what replaced each part. `/wg-plan` is not the
     old pipeline: it runs only when you type it, and it writes one plan for the task, of about 15 steps at most.
 
 ## Working with an agent { #working-with-an-agent }
@@ -428,94 +428,25 @@ Commit a plan file to the repository's plans folder and WhyGraph indexes it from
 
 <a id="publishing"></a><a id="plan-links"></a><a id="pushing-plans"></a><a id="the-plans-page"></a>
 
-## Removed in 2.11 { #removed-in-211 }
+## Removed features { #removed-in-211 }
 
-WhyGraph 2.11 removed the planning and implementing pipeline and its commands: `/whygraph-plan`,
-`/whygraph-implement`, `/whygraph-review` (with its reviewer agent), `/whygraph-claude-md`,
-`/whygraph-note`, `/rationale` and `/whygraph-ui-check`, the planner, researcher, implementor and
-evaluator agents, and the plan tool. **Update agent files** removes the installed copies; it asks
-first about a file that you edited. The sections below keep their old addresses, so that a link to
-one still lands here. Your agent now plans in its own way. To bring the recorded reasons into a plan,
-ask it to run [`wg-why`](#wg-why) first, and to put what it found into the plan.
+WhyGraph 2.11 replaced the planning and implementing pipeline with the block, two skills and, for Claude Code, [`/wg-plan`](#wg-plan) and [`/wg-plan-deep`](#wg-plan-deep). **Update agent files** removes the installed copies of the old files and asks first about one that you edited. Plans that the old tool wrote into `.whygraph/plans/` stay where they are and nothing reads that folder; move a plan you still want into [`[plans].dir`](plans.md#sharing-plans) and commit it. Each row keeps the address of its old section.
 
-Plans that the old tool wrote into `.whygraph/plans/` stay where they are. Nothing reads that folder
-any more, so move a plan you still want into [`[plans].dir`](plans.md#sharing-plans) and commit it.
-
-### The pipeline { #the-pipeline }
-
-`/whygraph-plan` and `/whygraph-implement` are gone. Use your agent's own planning mode, with
-[`wg-why`](#wg-why) for the recorded reasons, and the [hand-off report](#the-hand-off-report) to see
-what was and was not checked.
-
-### Plan review { #plan-review }
-
-There is no plan reviewer. Ask your agent to run `wg-why` on the code the plan changes, and compare
-the constraints it finds with the plan.
-
-### The plan check { #the-plan-check }
-
-There is no plan check. The hand-off report lists what the agent verified, and what it did not.
-
-### The dry run { #the-dry-run }
-
-There is no dry run of a plan. The hand-off report names the command that the agent ran and its result.
-
-### Verify evidence { #verify-evidence }
-
-There is no verify-evidence record. The `Verified` line of the hand-off report holds the command and
-its result.
-
-### The red run of a Test first step { #the-red-run-of-a-test-first-step }
-
-WhyGraph no longer plans test-first steps. Ask your agent for that order in the task.
-
-### Running unattended { #running-unattended }
-
-WhyGraph has no unattended run. The block stops an agent after two failed attempts at the same
-problem, so that it asks you instead of looping.
-
-### Consent { #consent }
-
-The consent rules belonged to the planner's research sources. The sources are gone, and so are the
-consent rules.
-
-### Sources that reach an outside service { #sources-that-reach-an-outside-service }
-
-Research sources are gone, so no WhyGraph file tells an agent to search an outside service. The tools
-an agent calls are the ones in the [MCP reference](../reference/mcp.md).
-
-### Best practices from the web { #best-practices-from-the-web }
-
-The web source is gone. WhyGraph no longer starts a web search for an agent.
-
-### Evaluation { #evaluation }
-
-There is no evaluator agent. The hand-off report replaces its verdict with the agent's own account of
-what it verified.
-
-### The polish run { #the-polish-run }
-
-There is no polish run.
-
-### UI evidence { #ui-evidence }
-
-WhyGraph no longer captures screens. For UI files, `wg-why` asks the agent to reuse a shared component
-it finds in the code, and the hand-off report has three UI lines.
-
-### Capturing behind a login { #capturing-behind-a-login }
-
-Screen capture is gone, and so is its login support. See [UI evidence](#ui-evidence).
-
-### End-to-end tests { #end-to-end-tests }
-
-WhyGraph no longer runs or writes end-to-end tests for a plan.
-
-### Differences between editors { #differences-between-editors }
-
-Claude Code and Cursor get the same block and the same two skills. Claude Code also gets
-[`/wg-plan`](#wg-plan) and [`/wg-plan-deep`](#wg-plan-deep), their four agents and hooks, and the block's
-defect and plan lines, and [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md). In a project with
-both agents, Cursor also lists the two plan skills and `wg-claude-md`, because it reads
-`.claude/skills/`, but these are written for Claude Code, and the agents and the hooks work in Claude
-Code only. VS Code and Codex are no longer supported; see
-[Wiring your editor](editors.md).
+| What | Removed in | Use instead |
+|---|---|---|
+| <a id="the-pipeline"></a>The commands `/whygraph-plan`, `/whygraph-implement`, `/whygraph-review`, `/whygraph-claude-md`, `/whygraph-note`, `/rationale` and `/whygraph-ui-check`, the planner, researcher, implementor and evaluator agents, and the plan tool | 2.11 | [`/wg-plan`](#wg-plan) for a plan, [`wg-why`](#wg-why) for the recorded reasons, [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md) for `CLAUDE.md`, and the [hand-off report](#the-hand-off-report) for what was and was not checked |
+| <a id="plan-review"></a>The plan reviewer | 2.11 | The read-only `wg-auditor` agent of [`/wg-plan-deep`](#wg-plan-deep-planning) audits a deep plan before you approve it, and one `wg-reviewer` reads the diff of a `/wg-plan` run ([What happens](#wg-plan-flow)) |
+| <a id="the-plan-check"></a>The plan check | 2.11 | `/wg-plan` runs `plan_check.py`, which checks the plan's form ([What happens](#wg-plan-flow)) |
+| <a id="the-dry-run"></a>The dry run of a plan | 2.11 | Nothing; the hand-off report names the command that the agent ran and its result |
+| <a id="verify-evidence"></a>The verify-evidence record | 2.11 | Nothing; the `Verified` line of the hand-off report holds the command and its result, and each `/wg-plan` step has a `Verify` command ([What happens](#wg-plan-flow)) |
+| <a id="the-red-run-of-a-test-first-step"></a>The red run of a Test first step | 2.11 | `/wg-plan` step 1 writes the failing tests before any code ([What happens](#wg-plan-flow)) |
+| <a id="running-unattended"></a>The unattended run | 2.11 | [`/wg-plan-deep`](#wg-plan-deep) plans with you first and then does the steps without a question |
+| <a id="consent"></a>The consent rules of the planner's research sources | 2.11 | Nothing; the sources are gone, and so are the consent rules |
+| <a id="sources-that-reach-an-outside-service"></a>Research sources that reach an outside service | 2.11 | Nothing; no WhyGraph file tells an agent to search an outside service, and the tools an agent calls are the ones in the [MCP reference](../reference/mcp.md) |
+| <a id="best-practices-from-the-web"></a>Best practices from the web | 2.11 | Nothing; WhyGraph does not start a web search for an agent |
+| <a id="evaluation"></a>The evaluator agent | 2.11 | The hand-off report holds the agent's own account of what it verified, and the `wg-reviewer` agent reads the diff of a `/wg-plan` run |
+| <a id="the-polish-run"></a>The polish run | 2.11 | Nothing |
+| <a id="ui-evidence"></a>UI evidence (screen capture) | 2.11 | Nothing captures screens. For UI files, `wg-why` asks the agent to reuse a shared component it finds in the code, the hand-off report has three UI lines, and the [UI lens](#wg-plan-ui-lens) of `/wg-plan` checks the diff |
+| <a id="capturing-behind-a-login"></a>Screen capture behind a login | 2.11 | Nothing; screen capture is gone, and so is its login support |
+| <a id="end-to-end-tests"></a>End-to-end tests for a plan | 2.11 | Nothing; WhyGraph does not run or write end-to-end tests for a plan, but the `Verify` command of a `/wg-plan` step can run yours |
+| <a id="differences-between-editors"></a>Differences between editors, and VS Code and Codex | 2.11 | Claude Code and Cursor get the same block and the same two skills. Claude Code also gets `/wg-plan`, `/wg-plan-deep`, their four agents and hooks, the block's defect and plan lines, and [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md). In a project with both agents, Cursor also lists the two plan skills and `wg-claude-md` because it reads `.claude/skills/`, but the agents and the hooks work in Claude Code only. VS Code and Codex are not supported; see [Wiring your editor](editors.md) |

@@ -32,7 +32,6 @@ pair.
 !!! note "VS Code / Copilot and Codex are no longer supported"
     Initialize offers Claude Code and Cursor only. A project that already has wiring that WhyGraph
     wrote for VS Code or Codex gets it removed; see [Removing or changing agents](#removing-or-changing-agents).
-    Stay on 2.10.0 to keep it. The support returns in a later release.
 
 Each agent also gets its bundled assets, small texts that teach it when to call WhyGraph:
 
@@ -55,14 +54,6 @@ Cursor also reads `.claude/skills/`, so **with both agents selected, Cursor gets
 its copy would show every skill twice. Cursor keeps its own copy when Claude Code is not selected. Your
 own text in `.claude/CLAUDE.md` is kept: the block is added below it, and replaced in place on the next
 update.
-
-### The UI inventory { #ui-inventory }
-
-WhyGraph 2.11.0 and 2.11.1 wrote `.whygraph/ui-inventory.md`, a list of shared UI components from the
-code index, and `wg-why` read it before a UI change. It is removed: its detection fit only a few
-project layouts. The next scan deletes the old file, unless git tracks it. For UI files, `wg-why` now
-tells the agent to search the code for a shared component before it writes a new one, and to ask you
-before it adds a new shared component. Run **Update agent files** to get the new skill text.
 
 ### Keeping the agent files up to date { #agent-files-upgrade }
 
@@ -498,26 +489,18 @@ for one decision; it proposes only the ones you select. A rule that moved to a p
 Claude Code only: other agents that read `CLAUDE.md` do not load `.claude/rules/`, and the approval
 question says so.
 
-## Removed in 2.11 { #removed-in-211 }
+## Removed features { #removed-in-211 }
 
 WhyGraph 2.11 replaced the earlier commands and subagents with the block and two skills.
 **Update agent files** deletes the installed copies of the old files, and asks first about one that
-you edited. The sections below keep their old addresses so that a link to one still lands here.
+you edited. Each row keeps the address of its old section.
 
-### Planning a change { #planning }
-
-`/whygraph-plan` and `/whygraph-implement` are gone. See
-[Planning a change](../guide/planning.md#removed-in-211).
-
-### Reviewing a diff { #whygraph-review }
-
-`/whygraph-review` and the `whygraph-reviewer` subagent are gone. To check a change against recorded
-reasons, ask your agent to run `wg-why` on the code that it changed.
-
-### Evaluating an implementation { #whygraph-evaluator }
-
-The `whygraph-evaluator` subagent is gone. The agent's hand-off report says what it verified and what
-it did not.
+| What | Removed in | Use instead |
+|---|---|---|
+| <a id="planning"></a>`/whygraph-plan` and `/whygraph-implement` | 2.11 | [`/wg-plan`](../guide/planning.md#wg-plan) and [`/wg-plan-deep`](../guide/planning.md#wg-plan-deep); see [Planning a change](../guide/planning.md#removed-in-211) for the rest of the old pipeline |
+| <a id="whygraph-review"></a>`/whygraph-review` and the `whygraph-reviewer` subagent | 2.11 | The `wg-reviewer` agent of [`/wg-plan`](../guide/planning.md#wg-plan-flow) reads the diff of a plan run. Outside a plan, ask your agent to run `wg-why` on the code that it changed |
+| <a id="whygraph-evaluator"></a>The `whygraph-evaluator` subagent | 2.11 | Nothing; the agent's hand-off report says what it verified and what it did not |
+| <a id="ui-inventory"></a>The UI inventory, `.whygraph/ui-inventory.md` (written by 2.11.0 and 2.11.1) | 2.12 | Nothing; the file listed shared UI components from the code index, and its detection fit only a few project layouts. The next scan deletes the old file, unless git tracks it. For UI files, `wg-why` tells the agent to search the code for a shared component before it writes a new one, and to ask you before it adds a new shared component. Run **Update agent files** to get the new skill text |
 
 ## Connecting from the Projects page { #connect-your-agent-outside-a-project }
 
@@ -596,7 +579,6 @@ Migrate switch.
 - **Your text stays.** Only the text between WhyGraph's markers goes. A file with missing, doubled or
   misplaced markers is refused and left as it is, and an edited block asks first.
 - **No migrating.** Asking the API to migrate a retired agent answers `422 agent_retired`.
-- **To keep the wiring,** stay on 2.10.0. Support for both agents is planned for a later release.
 
 ## Manual entry
 

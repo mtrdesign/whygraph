@@ -672,7 +672,7 @@ for everyone together.
 binds before the card limit: with the defaults a member's agents get about 7 cold cards per hour
 (an estimate, against about 15 from the card limit alone). A completion of a partial card counts as a
 second card. Cards on commits that are already described cost no descriptions, so running **Describe
-core** (coming in a later release) is the remedy.
+core** is the remedy.
 
 `0` means agents get only what already exists: cached cards and existing descriptions. A card
 already in the cache is always served, and it is shared by every member and by the Explorer, so each

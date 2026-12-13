@@ -153,7 +153,7 @@ itself, not to your `dev-production`. Link from `make dev-local`. `make e2e` run
 - **`dev-docker`** for anything that behaves differently in the container: the shim
   (`cli/commands/install.py`), the Dockerfile, file ownership, paths, the environment a scan gets,
   and the in-image `git` / `gh` / `codegraph`. It rebuilds the image only when its inputs change
-  (`pyproject.toml`, `uv.lock`, the Dockerfile, `package-lock.json`); everyday edits reach the
+  (`pyproject.toml`, `uv.lock`, `hatch_build.py`, the Dockerfile, `package-lock.json`); everyday edits reach the
   container through the mount.
 - **`dev-production`** for anything that only exists in production mode: accounts, sessions,
   organization hosts, platform administration (`/admin`), projects imported from GitHub and the webhook.
@@ -210,10 +210,13 @@ Desktop the folder must also be in its file-sharing settings (`/Users` is by def
 |---|---|
 | `make test` | `pytest` only, on every core (`ARGS="-n0 tests/test_x.py"` for one file, serially - a debugger needs `-n0`) |
 | `make test-fast` | The tests that failed last time first, then the rest; stops at the first failure |
-| `make e2e` | The Playwright suite against a throwaway portal and a fake scanner, both themes (`ARGS="--project=light"` for one) |
+| `make sync` | Install or refresh the uv environment (`uv sync`) |
+| `make playground` | Build the React app into `src/whygraph/serve/static` (`npm ci`, then the production build) |
+| `make e2e` | The Playwright suite against a throwaway portal and a fake scanner. Its Playwright projects are `setup`, `light`, `dark`, `production`, `phone`, `production-usage`, `production-onboarding` and `linked` (`ARGS="--project=light"` for one) |
 | `make audit` | The screenshot audit: walks every screen of both portals (local, production, linked) at desktop and phone width in light and dark, and writes PNGs, `manifest.json` and `gaps.md` under `src/playground/e2e/.artifacts/audit/` (`ARGS="--project=local"` for one). About 30 minutes, run by hand before a merge, never in CI; see `src/playground/e2e/audit/README.md` |
 | `make inspect SLUG=<slug>` | The MCP Inspector against a project's `/mcp/<slug>` on the running dev portal; add `MCP_PATH=code` for its CodeGraph endpoint, `/mcp/<slug>/code` |
-| `make db SLUG=<slug>` | A DBGate viewer on `:8081` for the project's WhyGraph database in the dev data directory (`projects/local/<slug>/whygraph.db`) and its repo's CodeGraph index, plus a **Portal** connection to the `make dev-db` Postgres (through `host.docker.internal:55432`). Copy `docker-compose.example.yml` to `docker-compose.yml` first; an older copy needs re-copying to get the history volume and the Portal connection |
+| `make db SLUG=<slug>` | A DBGate viewer on `:8081` for the project's WhyGraph database in the dev data directory (`projects/local/<slug>/whygraph.db`) and its repo's CodeGraph index, plus a **Portal** connection to the `make dev-db` Postgres (through `host.docker.internal:55432`). `REPO=<folder>` names the repo folder under the dev repos directory when it differs from the slug. Copy `docker-compose.example.yml` to `docker-compose.yml` first; an older copy needs re-copying to get the history volume and the Portal connection |
+| `make db-down` | Stop the DBGate viewer |
 | `make dev-db` / `make dev-db-down` | Start (and wait for) / stop the dev portal's Postgres; see above |
 | `make image` | Build the image like the release does (`IMAGE=...` to retag) |
 | `make docs` / `make docs-build` | Serve this site with live reload / build it strictly, as CI does |
@@ -261,6 +264,7 @@ The files under `src/whygraph/assets/` are texts that a model reads and follows:
 - **No dash and no semicolon in prose** (`STE-6`, `STE-8`). A description may hold one spaced hyphen.
 - **No passive voice and no perfect tense in an instruction** (`STE-7`, `STE-10`). Write "Run the check", not "The check should be run".
 - **No phrasal verb** from the lint's list, such as "set up", "look up" and "go on" (`STE-9`).
+- **One instruction, one action** (`STE-11`). "and then" joins two commands; write two sentences, "Run the tests. Then commit the files."
 - **Keep the modality of the source.** A rewrite keeps every "may", "might" and "can". A generator keeps the strength that its evidence states.
 
 The two copies of a text must match: the Claude Code and Cursor copies of a skill share one body below the frontmatter, and the Cursor block is the Claude Code block without its Claude-only parts (the ToolSearch line, the instruction offer, the defect lines, the two paths and the plan report lines). A change to a prompt therefore lands in both trees. `src/whygraph/assets/retired.json` holds the hashes of every file and block that an earlier release shipped, so that an update can recognise them. `scripts/gen_retired_assets.py` regenerates it from every `v*` tag; run it after an asset is renamed or removed.
@@ -301,3 +305,7 @@ SSL_CERT_FILE=/etc/ssl/cert.pem uv run python scripts/estimate_calibration.py \
     Without `--yes` the script only prints the sample and what it would cost. With `--yes` it calls each model, about $1 to $2 per model for 60 commits at Sonnet prices. Keys come from the environment.
 
 To add a profile, run the new model and `claude-sonnet-5-5` on the same sample, and divide the model's input and output tokens by Sonnet's. Then add the factors to `MODEL_PROFILES` and the sample to `tests/fixtures/estimate_calibration_biome.json`, so `test_estimate_matches_each_measured_model` keeps them within 5 %.
+
+## Evaluation scripts { #evaluation-scripts }
+
+`scripts/search_eval.py` is the only measure of search quality. It asks the history search a fixed list of questions on one project database and scores the arms `like`, `bm25`, `hybrid` and `vector`. It is never in pytest or CI, because its inputs (a project database, the golden questions, the vector cache) are private and its vector arms call a paid provider. Only `uv run python scripts/search_eval.py --self-test` runs offline, on `scripts/search_eval_fixture.json`. The other analysis and evaluation scripts in `scripts/` are not collected by pytest either: `eval_tool_choice.py` (which Chat tool the assistant reaches for first), `rationale_thread_eval.py`, `note_suggest_trial.py`, `estimate_calibration.py`, `chat_signals.py` and `codegraph_mcp_probe.py`.

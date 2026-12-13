@@ -37,8 +37,8 @@ flowchart LR
     task([Your task]) --> q{What kind of task?}
     q -- "a small change" --> t0["Tier 0<br/>the block, wg-why, wg-note"]
     q -- "a defect" --> t1a["Tier 1<br/>four defect lines,<br/>then the test first"]
-    q -- "a large or risky change" --> t1b["Tier 1<br/>the agent suggests /wg-plan<br/>and waits"]
-    t1b -- "you decline" --> t0
+    q -- "a large or risky change" --> t1b["Tier 1<br/>the agent offers two paths<br/>and waits"]
+    t1b -- "a few questions" --> t0
     t1b -- "you type /wg-plan" --> t2["Tier 2<br/>plan file, approval,<br/>steps, one review"]
     t1b -- "you type /wg-plan-deep" --> t2d["Tier 2, deep<br/>questions and an audit first,<br/>then a run without questions"]
 ```
@@ -46,7 +46,7 @@ flowchart LR
 | Tier | When | What runs | Editors |
 |---|---|---|---|
 | **0** | Every task | The [block](planning.md#the-block), the skills [`wg-why`](planning.md#wg-why) and [`wg-note`](planning.md#wg-note), and the portal's notes hooks | Claude Code and Cursor |
-| **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the suggestion to type `/wg-plan` | Claude Code |
+| **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the offer of two paths: a plan (`/wg-plan` or `/wg-plan-deep`) or a few questions | Claude Code |
 | **-** | Only when you type `/wg-claude-md` | A one-time task, not a tier: it writes or shortens the project's own `CLAUDE.md` and its path rule files ([Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md)). A rule about some folders goes into a path rule file, not a note: Claude Code loads the file whenever it works there, while a note reaches the agent only for its anchor and only after a person confirms it | Claude Code |
 | **2** | Only when you type `/wg-plan` or `/wg-plan-deep` | A plan file, your approval, the steps, the agents `wg-scout`, `wg-worker` and `wg-reviewer`, and the plan hooks. The deep plan adds an audit by `wg-auditor` and a run without questions | Claude Code |
 
@@ -143,9 +143,9 @@ Planning helps on some tasks and costs on all of them. One vendor study (second-
 gain from a spec on bug fixes, at 28-44% of the tokens. The gain was on features and on changes to six
 or more files ([C2](#src-c2)). Other sources agree: plan only with a concrete reason
 ([A3](#src-a3)), and only when a decision is arguable ([C3](#src-c3)) or the understanding must
-outlive the session ([A9](#src-a9)). Those conditions became the `/wg-plan` suggestion.
+outlive the session ([A9](#src-a9)). Those conditions became the offer of two paths.
 
-The agent suggests and you decide, for two reasons. The removed pre-2.11 pipeline ran on its own and
+The agent offers and you decide, for two reasons. The removed pre-2.11 pipeline ran on its own and
 looped, and it spent tokens on simple tasks. Also, a skill that the model can start sits in every
 session's list of skills and tends to trigger too often ([A7](#src-a7), [G3](#src-g3)). Typing
 `/wg-plan` is one line.
@@ -182,7 +182,7 @@ holds the decisions, the steps, the attempts and the stops, so a new session con
 and checks it against the repository ([A2](#src-a2), [C4](#src-c4), [I8](#src-i8)).
 
 The strongest sources say that code, not a model, should hold the rules of a loop ([A1](#src-a1),
-[A7](#src-a7), [A8](#src-a8)). `plan_check.py` is the smallest step in that direction: about 450
+[A7](#src-a7), [A8](#src-a8)). `plan_check.py` is the smallest step in that direction: about 660
 lines of standard-library Python that reads the plan and prints the errors, the next steps and
 `STOP`. It runs nothing and changes nothing.
 
@@ -332,7 +332,7 @@ the old pipeline. So the hooks do nothing while no plan is open. They were first
 `wg-plan` skill, but Claude Code drops a skill's hooks on `/resume` and `/clear`: in our evals, every
 plan run that was approved in a resumed prompt ran its steps with no gate at all. So they now live in
 `.claude/settings.json`, beside the note hooks, at the cost of a short `python3` start (about 50 ms)
-on each edit, shell call and end of a turn. An independent review then found that the approval gate
+on each edit, shell call, typed message, question and end of a turn (the hooks run on `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, including the `AskUserQuestion` tool). An independent review then found that the approval gate
 trusted a line that the agent writes itself, and that a step-1 test changed after its `Red` commit in
 1 of 3 runs. So the gate now reads your answer, and a test lock guards the `Red` files. They are command hooks, not model-judged hooks, because a command is cheap and predictable
 ([G12](#src-g12), [G13](#src-g13)). They came last, after the checker script, and each one names the
@@ -343,7 +343,7 @@ worker does the next step; a deep plan has its [own limits](planning.md#wg-plan-
 ### Why the limits are numbers { #why-limits }
 
 A loop with no budget runs until something breaks ([H4](#src-h4), [H3](#src-h3)). So every loop has a
-number: 2 attempts, 2 review rounds, 3 scouts per round, 2 workers, and 15 steps as advice. The sources support
+number: 2 attempts, 2 review rounds, 3 scouts per round, and 15 steps as advice. The sources support
 having caps; **none of them supports these exact numbers.** They are our first guesses, and real use
 can move them.
 

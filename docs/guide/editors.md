@@ -36,6 +36,14 @@ The details live on [Connecting agents](../portal/agents.md):
 Each agent also gets a small set of files that teach it how to use WhyGraph's tools;
 [What gets written](../portal/agents.md#what-gets-written) lists every file.
 
+Both agents get the notes hooks. Claude Code gets them in `.claude/settings.json`; a project with
+Cursor and no Claude Code gets them in `.cursor/hooks.json`, because Cursor runs the Claude Code hooks
+too and a second set would deliver every note twice. See [Cursor hooks](../portal/agents.md#cursor-hooks).
+
+**Update agent files** in the project's Settings asks first about a file that you edited. The option
+**Overwrite my edits too** replaces those files as well; see
+[Keeping the agent files up to date](../portal/agents.md#agent-files-upgrade).
+
 ## Verify
 
 Check the portal is running (`whygraph status`), then ask your agent to list its MCP servers - `whygraph`

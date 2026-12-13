@@ -21,7 +21,7 @@ When you [set up a project](../portal/projects.md#set-up) and pick Claude Code o
 installs three kinds of file. The [Connecting agents](../portal/agents.md#what-gets-written) page lists
 the paths.
 
-- **The block.** About 40 lines that the agent reads in every session: `.claude/CLAUDE.md` for Claude
+- **The block.** About 90 lines that the agent reads in every session (about 50 for Cursor, which has no defect or plan lines): `.claude/CLAUDE.md` for Claude
   Code, `.cursor/rules/whygraph.mdc` (an always-on rule) for Cursor.
 - **The skill `wg-why`.** It reads the recorded reasons for code before the agent changes the code.
 - **The skill `wg-note`.** It proposes a [project note](notes.md) after you correct the agent.
@@ -36,8 +36,9 @@ the paths.
 
 The block tells the agent to:
 
-- use **CodeGraph**, not grep, to find code, to call `codegraph_explore` once for each question, and
-  not to run the `codegraph` command itself;
+- use **CodeGraph**, not grep, to find code, to call `codegraph_explore` one time at most for each question in the main session, and
+  not to run the `codegraph` command itself. Only when the session start says that the index is
+  behind `HEAD` does it check new code with grep;
 - run `wg-why` before it changes existing code, and to use `Read` and `Edit` for source files, not
   `Bash`, so that the notes for a file reach the agent;
 - keep **protected behaviour**: a constraint or a risk on a card, and a confirmed note. When the task
@@ -55,7 +56,9 @@ The block tells the agent to:
   disputed decisions, after which it does the task without a plan and lists your answers in a
   `Decisions:` line of its report. It recommends the plan for the sensitive areas, a public API and
   work over several sessions (for the last one, the deep plan), and the questions for the rest. It asks in the question dialog when it
-  can, waits for your answer, and offers the paths once for each task;
+  can, asks about 3 decisions at most, waits for your answer, and offers the paths once for each task.
+  It does not offer them for a defect with a known cause, or during a `/wg-plan` or `/wg-plan-deep`
+  run. If you decline both paths, it uses its own defaults and names each one under `Follow-ups`;
 - end a task that changed files with the [hand-off report](#the-hand-off-report), and not say that the
   work is complete before it runs a command after its last change;
 - stop after two failed attempts at the same problem, and make a new plan or ask you.
@@ -150,6 +153,13 @@ Plan: <file name>, <done> of <n> steps
 Models: <the tier of each step>
 Unknowns: <what the checks cannot show, or "none">
 ```
+
+Other lines appear when they apply:
+
+- `Decisions:` lists your answers after the two-path questions, and, after a
+  [deep plan](#wg-plan-deep), each `- Decided:` line of the log.
+- `Parked:` lists each parked step of a deep plan with its question.
+- `Review: not run` means the `wg-reviewer` agent did not start, so no one read the diff.
 
 Read `Not verified` and `Unknowns` first: they list what you still have to check.
 
@@ -262,17 +272,29 @@ The notes of a file reach the reviewer only through the hook, so the lens needs 
 | Steps in one plan | About 15, as advice. A task gets one plan; for more steps the approval dialog lets you keep them or move some under "Follow-ups" (verdict SIMPLIFY) |
 | Attempts at a step | 2, then `plan_check.py` prints `STOP` and the agent stops and asks you |
 | `wg-scout` agents | 3 in one round, 2 rounds |
+| Lines of a deep plan above its log | About 250, as advice |
 | Review rounds | 2; the second only after a correction |
 
 ### The plan file { #wg-plan-file }
 
 The plan is a Markdown file in the format that the [Plans page](plans.md#the-plans-page) already reads. The
-header holds `Status` (PROPOSAL, APPROVED, DONE or STOPPED), `Approved`, `Commits`, `Base`
-(the commit the work started from), `Red` (the commit of the failing tests, or `none`), `Verdict`,
-`Objective` and `Non-goals`. The sections are Acceptance (each item with a `Check` command), Regression
-tests, Steps, Open questions and the Implementation log. Each step has `Files`, `Change`, `Depends on`,
-`Constraints to preserve`, `Model` and `Verify` lines. The full rules ship beside the skill in
-`.claude/skills/wg-plan/plan-format.md`.
+full rules ship beside the skill in `.claude/skills/wg-plan/plan-format.md`, and `plan_check.py`
+checks them.
+
+| Part | Fields | Notes |
+|---|---|---|
+| Header | `Status` (PROPOSAL, APPROVED, DONE or STOPPED), `Verdict` (BUILD, SIMPLIFY or DROP), `Objective`, `Non-goals` | Required |
+| Header, after approval | `Approved`, `Commits` (yes or no), `Base` (the commit the work started from) | Required once the plan is APPROVED or DONE |
+| Header, other | `Red` (the commit of the failing tests, or `none`); `Depth: deep`; `Audit` (a date or `lead`) | `Depth` and `Audit` belong to a [deep plan](#wg-plan-deep); it must have `Audit` once approved |
+| Sections | Acceptance (each item with a `Check` command), Steps, Open questions, Implementation log | Required |
+| Sections, other | Terms (each name in backticks, "means", the meaning), Regression tests, Not verified, Resolved decisions (a rejected option is a row, with the reason) | Optional |
+| Sections of a deep plan | Assumptions, Baseline | Required for `Depth: deep` |
+| Each step | `Files`, `Change`, `Model`, `Verify` | Required |
+| Each step, other | `Depends on`, `Constraints to preserve`; for a UI step `Copy from`, `Missing`, `States`; for a deep plan `Covers` (the acceptance items that the step proves) | `Covers` is required in a deep plan, and each item must be covered |
+| The mark `(new)` | After a path in `Files` | Marks a file that does not exist yet. While the plan is a PROPOSAL, the checker warns about a path that is not in the project and has no mark |
+
+A plan has 15 steps as advice. A deep plan has 250 lines above its log as advice. The checker warns
+above either number; it never refuses the plan.
 
 ### Who does each step { #wg-plan-models }
 
@@ -284,6 +306,9 @@ Each step has a `Model` line: the tier, the step type and a short reason.
 | Step 1, the failing tests | `sonnet (test)` | a `wg-worker` agent (Sonnet) that sees the acceptance items, not the agent's plan for the code |
 | A mechanical change, or one file against a fixed rule | `sonnet (<type>)` | a `wg-worker` agent |
 | A decision, logic, UI, or a step that needs the one before | `lead (<type>)` | the agent in your session |
+
+`wg-reviewer` and `wg-auditor` have no `model` line in their files, so they run on your session's
+model. `wg-scout` is Haiku and `wg-worker` is Sonnet.
 
 The agent runs the `Verify` command itself after each worker reports. When an agent does not start,
 or its step fails, the agent in your session does the step. Change a `Model` line to `lead` before you
@@ -376,6 +401,10 @@ and type `/wg-plan-deep <plan file name>`.
 | A file or a caller that the plan does not name, in a folder of the plan | A change to an acceptance item, a `Check` command or a non-goal | Delete data, or run a migration outside the tests |
 | A `Verify` command that does not run | A conflict with a constraint, a card or a note | Change the failing tests of step 1 |
 | Another way to the same result | A new package, or a file outside the folders of the plan | Go around a refusal of a hook or a permission |
+| | A test of step 1 that is wrong (it parks the step that needs the test, not step 1) | Skip a failing test, or remove an assertion |
+| | A behaviour for the user that the plan does not describe | |
+| | A project instruction or a skill that tells the agent to stop or to ask | |
+| | A hook or a permission that refuses an action the step needs | |
 | | Any other choice that changes the behaviour or the scope | |
 
 When it parks a step, it takes that step's code out and goes on with each step that does not depend on
@@ -423,10 +452,23 @@ Each part can be turned off without a change to WhyGraph:
 
 | Part | How to turn it off |
 |---|---|
-| The defect lines and the suggestion of a plan | Delete the lines from the block in `.claude/CLAUDE.md` |
+| The defect lines and the two paths | Delete the lines from the block in `.claude/CLAUDE.md` |
 | The failing tests first | Delete step 1 from the proposal and write `Red: none` |
 | An agent | Delete its file in `.claude/agents/`, or set a step's `Model` line to `lead` |
-| The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep: `ask`, `edit`, `red`, `stop`, `ui` |
+| The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep (see the table below) |
+
+`WHYGRAPH_PLAN_HOOKS` is read by `plan_hook.py`. Unset or empty, every gate is on. A comma list keeps
+only the gates it names:
+
+| Value | Gate it keeps |
+|---|---|
+| `edit` | The [approval gate](#wg-plan-hooks), and the typed approval (the `UserPromptSubmit` hook) |
+| `red` | The test lock after the `Red` commit |
+| `stop` | The stop gate |
+| `ask` | The question gate of a deep plan |
+| `ui` | The UI reminder |
+
+The approval gate and the test lock share the edit hook, so it stays installed when either `edit` or `red` is in the list.
 
 **Update agent files** asks before it puts a deleted file back.
 

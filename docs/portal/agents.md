@@ -53,6 +53,22 @@ its copy would show every skill twice. Cursor keeps its own copy when Claude Cod
 own text in `.claude/CLAUDE.md` is kept: the block is added below it, and replaced in place on the next
 update.
 
+### Every file at a glance { #files-at-a-glance }
+
+| File | For | Written by |
+|---|---|---|
+| `.mcp.json` | Claude Code | Initialize and Update agent files: the `whygraph` and `codegraph` entries |
+| `.cursor/mcp.json` | Cursor | Initialize and Update agent files: the `whygraph` and `codegraph` entries |
+| `.claude/CLAUDE.md` (the block, between markers) | Claude Code | Initialize and Update agent files |
+| `.cursor/rules/whygraph.mdc` | Cursor | Initialize and Update agent files |
+| `.claude/skills/` and `.claude/agents/` | Claude Code | Initialize and Update agent files |
+| `.cursor/skills/` (`wg-why`, `wg-note`) | Cursor, only when Claude Code is not selected | Initialize and Update agent files |
+| `.claude/settings.json`: 2 [note hooks](#claude-code-hooks) and 5 [plan hooks](../guide/planning.md#wg-plan-hooks) | Claude Code (Cursor runs them too) | Initialize and Update agent files. To switch the plan hooks off, see [Turning a part off](../guide/planning.md#wg-plan-off) |
+| `.cursor/hooks.json`: one `postToolUse` note hook | Cursor, only while Claude Code keeps no hooks | Initialize and Update agent files |
+| `.claude/rules/whygraph-instructions.md` | Claude Code | The [team instructions](#team-instructions) sync: Initialize, Update agent files, a confirm or retire, a session start, every 15 minutes |
+| `<git-common-dir>/whygraph/whygraph-agent-hook` | The hooks of both agents | Initialize and Update agent files, in the git directory, not the working tree |
+| `.gitignore` entries (`whygraph.toml`, `.whygraph/`, `.codegraph/`, `.claude/worktrees/`) | Both | Initialize |
+
 ### Keeping the agent files up to date { #agent-files-upgrade }
 
 The portal records what it installed in `.whygraph/assets.json` (gitignored with the rest of

@@ -45,6 +45,7 @@ from whygraph.chat.areas import (
     directory_commit_counts,
     label_shares,
     label_skipped,
+    path_in_area,
     path_predicates,
     pr_label_files,
     suggest_areas,
@@ -751,6 +752,20 @@ def _path_recorded(session: Session, path: str) -> bool:
     return found is not None
 
 
+def _uncovered(paths: list[str]) -> list[str]:
+    """``paths`` without one another path of the list already covers (order kept)."""
+    probes = {
+        path: AreaConfig(name="probe", description="", paths=(path,)) for path in paths
+    }
+    return [
+        path
+        for path in paths
+        if not any(
+            other != path and path_in_area(probes[other], path) for other in paths
+        )
+    ]
+
+
 def stored_labels(session: Session) -> dict[str, str]:
     """Every label stored on a PR or issue, lowercased to its stored spelling.
 
@@ -801,7 +816,9 @@ def check(
     Each item must pass the :class:`_Area` shape. Its name is lowercased
     (spaces and ``_`` become ``-``) and must be a valid, unreserved, new
     area name. Every path must match a recorded file change by the
-    :func:`~whygraph.chat.areas.path_predicates` rule, every label a label
+    :func:`~whygraph.chat.areas.path_predicates` rule; a path another path
+    of the same area already covers is removed without being counted as
+    dropped (overlap between two areas stays). Every label must be a label
     stored on a PR or issue (the stored spelling is returned) that is not
     :func:`~whygraph.chat.areas.label_skipped`. A description with a
     control or invisible character, ``://``, ``<`` or a backtick becomes
@@ -841,20 +858,23 @@ def check(
         if not AREA_NAME_RE.match(name) or name in RESERVED_AREA_NAMES or name in taken:
             dropped["areas"] += 1
             continue
-        paths: list[str] = []
+        found: list[str] = []
         for raw in area.paths:
             path = _clean_path(raw)
             if path is None:
                 dropped["paths"] += 1
                 continue
-            if path in paths:
+            if path in found:
                 continue
             if path not in path_seen:
                 path_seen[path] = _path_recorded(session, path)
-            if not path_seen[path] or len(paths) >= MAX_AREA_PATHS:
+            if not path_seen[path]:
                 dropped["paths"] += 1
                 continue
-            paths.append(path)
+            found.append(path)
+        paths = _uncovered(found)
+        dropped["paths"] += max(0, len(paths) - MAX_AREA_PATHS)
+        paths = paths[:MAX_AREA_PATHS]
         if not paths:
             dropped["areas"] += 1
             continue

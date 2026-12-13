@@ -249,7 +249,8 @@ portal defaults, and a linked project has no Areas section (the platform owns it
   removed), the confirmed [project purpose](../guide/notes.md#project-purpose) note when there is one
   (never a pending proposal), and the existing area names. Every returned path must match a recorded
   file path and every label a stored PR or issue label, or it is left out; the page says how many were
-  left out. Results only add new rows: a name already in the form is skipped and existing rows are
+  left out. A path that another path of the same area already covers (`web/src/` under `web/`) is
+  removed silently. Results only add new rows: a name already in the form is skipped and existing rows are
   never changed. It needs a key for the chosen provider and the permission to change project settings,
   and it passes the budget hard stop. Each run is one [usage](../portal/usage.md) row.
 

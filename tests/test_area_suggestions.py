@@ -435,8 +435,49 @@ def test_check_paths() -> None:
         ]
     )
     assert [a["name"] for a in out.areas] == ["billing"]
-    assert out.areas[0]["paths"] == ["src/billing/", "src/billing/f1.py"]
+    assert out.areas[0]["paths"] == ["src/billing/"]
     assert out.dropped["paths"] == 2 and out.dropped["areas"] == 1
+
+
+NESTED = [
+    ("n0", ["web/src/app.ts"]),
+    ("n1", ["web/src/ui/button.ts"]),
+    ("n2", ["web/src/portal/page.ts"]),
+    ("n3", ["web/README.md"]),
+    ("n4", ["webapp/main.ts"]),
+]
+
+
+def test_check_removes_paths_covered_in_the_same_area() -> None:
+    session = _session(NESTED)
+    out = _check(
+        [
+            _area(
+                name="web",
+                paths=["web/src/ui/", "web/", "web/src/", "webapp/", "web/README.md"],
+            ),
+            _area(name="portal", paths=["web/src/portal/"]),
+            _area(name="code", paths=["web/src", "web/src/ui/", "web/src/app.ts"]),
+        ],
+        session,
+    )
+    paths = {a["name"]: a["paths"] for a in out.areas}
+    assert paths["web"] == ["web/", "webapp/"]
+    # Another area may sit inside a wider one: overlap across areas stays.
+    assert paths["portal"] == ["web/src/portal/"]
+    # A path without the slash covers that path's folder too.
+    assert paths["code"] == ["web/src"]
+    # A covered path is redundant, not wrong: it is not counted as dropped.
+    assert out.dropped == {"areas": 0, "paths": 0, "labels": 0, "descriptions": 0}
+
+
+def test_check_removes_covered_paths_before_the_cap() -> None:
+    files = [(f"d{i}", [f"lib/m{i}/x.py"]) for i in range(25)]
+    session = _session(files)
+    many = [f"lib/m{i}/" for i in range(25)]
+    out = _check([_area(name="lib", paths=[*many, "lib/"])], session)
+    assert out.areas[0]["paths"] == ["lib/"]
+    assert out.dropped["paths"] == 0
 
 
 def test_check_labels_stored_spelling_and_prefix() -> None:

@@ -489,4 +489,4 @@ its start. None is a `whygraph.toml` key either.
     the scan still runs. Descriptions and cards backfill once a credential is available.
 
     **Chat is the exception.** There's nothing useful to return without a model, so a turn with no
-    usable credential fails immediately with an error naming the variable it needs.
+    usable credential fails immediately with a `no_llm_key` error that names the provider whose key is missing.

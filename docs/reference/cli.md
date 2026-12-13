@@ -29,7 +29,7 @@ runs. They manage the portal's two long-lived containers, `whygraph-portal` and 
 | `whygraph backup` | Dump the running portal database (`pg_dump -Fc`, run inside the database container) to `backups/portal-<UTC time>.dump` in the data directory, keeping the newest 10 such dumps; other files there are never touched. Fails if the database is not running. Restore needs the data directory's `secret.key` too. See [Backup and restore](../portal/backup.md). |
 | `whygraph update [--version X.Y.Z] [--check] [--force]` | Update to the newest release, or to `--version`: resolve it, download that release's installer, dump the database, install, and recreate the portal with `up`. `--check` prints the current and latest versions and changes nothing. A release (or one in between) that needs manual steps stops with exit code 2 until `--force`. Downgrades are refused. See [Upgrading](../portal/upgrading.md). |
 
-Any other argument to these verbs is rejected with exit code 2, as is every refusal: a database
+Any other argument to these verbs is rejected with exit code 2, as is every refusal except `folders --remove` of a folder that is not shared (exit 1): a database
 that does not become ready, a failed pre-recreate dump (`WHYGRAPH_SKIP_BACKUP=1` skips it), a
 database created by another Postgres major version (see
 [the recipe](../portal/upgrading.md#postgres-major)), or a missing `postgres.password` when the
@@ -122,7 +122,7 @@ scan. At most two projects scan at once.
 | `hook` | A git hook after a commit, merge, rebase or checkout, and the catch-up check | No, and offline (a Quick rescan) |
 | `push`, `reconcile` | Production mode: a push to the default branch (the GitHub App's webhook), and the hourly check of the default branch on GitHub | No |
 | `forge` | Production mode: GitHub activity on pull requests, issues, milestones or tags. It refreshes only those and the tags, never the commits or the code index | No |
-| `manual` | **Scan now** | Yes (unless turned off for that run) |
+| `manual` | **Rescan** | Yes (unless turned off for that run) |
 | `describe` | **Describe core** or **Describe all** (the project's describe buttons). Core is the commits behind the most-referenced files; all is every commit. Describe core with **Also describe large commits file by file** unticked leaves those file changes out. Merged requests run as the widest one: a queued core run that a Describe all or a Full rescan joins runs as all | Yes |
 
 The first scan never calls the LLM. Afterwards the project shows how many commits a full scan would
@@ -135,7 +135,7 @@ project whose checkout moved past the last scanned commit while the portal was n
 
 In production mode every run of a project first **syncs** its server copy: it fetches the default
 branch with a repository-scoped installation token and checks it out, then scans. A `push` or
-`reconcile` run scans only when the branch moved past the last scanned commit; **Scan now**, `initial` and `describe`
+`reconcile` run scans only when the branch moved past the last scanned commit; **Rescan**, `initial` and `describe`
 always scan. A `forge` run always refreshes the GitHub data, at most once every 5 minutes per project
 (later activity waits and joins one queued run), and never counts as a scan of the branch, so the
 next `push` or `reconcile` run still scans the commits it fetched. The scan gets the token through a `0600` file named by `WHYGRAPH_GITHUB_TOKEN_FILE`,
@@ -169,7 +169,7 @@ reader can parse line by line. Logs and errors stay on stderr. The `type` key sa
 
 | `type` | When | Fields |
 |---|---|---|
-| `start` | Always first | `phase_total` - the number of phases this run executes (1 to 5, depending on the run's flags and whether an LLM is configured); `phases` - their titles in order (`["Code index"]` for a code-index-only run), so a reader can name every phase before it begins. Optional: events recorded by older runs lack it |
+| `start` | Always first | `phase_total` - the number of phases this run executes (3 to 6, depending on the run's flags and whether an LLM is configured; 1 for a code-index-only run); `phases` - their titles in order (`["Code index"]` for a code-index-only run), so a reader can name every phase before it begins. Optional: events recorded by older runs lack it |
 | `phase` | Each phase begins | `phase` (1-based), `title` |
 | `task` | A crawler registers, and as it progresses (throttled; a finished task is always sent) | `name` (stable crawler label), `completed`, `total` (`null` while unknown), `description` (current status text) |
 | `result` | Always last | `status` (`ok` or `failed`), `elapsed_sec`, `phase_timings`, `crawlers` (per crawler: `name`, `status`, `summary`, and `error` / `warning` when set), `analyze_skipped` (why the LLM phase was skipped, else `null`) |
@@ -186,7 +186,7 @@ message rather than "no such command".
 | `whygraph init` | Bootstrap the database, write config, wire an agent | Add the repo on the portal's Projects page; it initializes it |
 | `whygraph serve` | The single-repo web panel | The [portal](../portal/index.md), for all your projects |
 | `whygraph-mcp` | The stdio MCP server | The portal's HTTP endpoint at `/mcp/<slug>` |
-| `whygraph scan` | Crawl the repo and describe commits, in a terminal or a CI job | The portal runs every scan: **Scan now** (Full rescan or Quick rescan) on the project's page, or the git hooks |
+| `whygraph scan` | Crawl the repo and describe commits, in a terminal or a CI job | The portal runs every scan: **Rescan** (Quick rescan or Full rescan) on the project's page, or the git hooks |
 | `whygraph analyze` | Describe one commit and print it | Gone; descriptions come from a Full rescan, **Describe core** and **Describe all** |
 
 `whygraph init`, `whygraph serve`, `whygraph scan` and `whygraph-mcp` still exist as **stubs**: each prints a pointer to

@@ -33,7 +33,8 @@ See [Start the portal](../portal/start.md) for the port, the other host commands
     your own machine. Nothing is exposed beyond its loopback. See the
     [security model](../portal/security.md).
 
-    The Explorer is read-only apart from the explicit **Generate rationale** button. The
+    The Explorer is read-only apart from its explicit buttons: **Generate rationale**, **Generate deeper**,
+    **Complete** and **Add note**, which write a card or a note. The
     [Chat assistant](chat.md) is not: it calls an LLM and stores sessions and messages in the
     project's WhyGraph database.
 

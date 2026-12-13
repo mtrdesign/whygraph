@@ -5,7 +5,7 @@ picks up new commits and backfills what's missing.
 
 **In the portal you don't run it by hand.** The [portal](../portal/index.md) runs every scan itself, as
 a scan child process in the project's folder: the first scan during
-[project setup](../portal/projects.md#configure), then **Scan now**, the git hooks, and a periodic
+[project setup](../portal/projects.md#configure), then **Rescan**, the git hooks, and a periodic
 catch-up (in [production mode](../deploy/production.md#keeping-projects-current), GitHub's push
 webhooks and an hourly check instead). Progress and the log of each run are on the project's
 **Scans** page. How runs are triggered, queued and coalesced is in the
@@ -15,7 +15,7 @@ webhooks and an hourly check instead). Progress and the log of each run are on t
 
 A project's **Scans** page lists every run, newest first, and a run opens on its own page. A run is
 titled by what it was and when - *Full rescan - 9 Oct 2026, 14:02*, *Quick rescan*, *First scan*,
-*Import*, *Describe all*, *Describe core*, *Commit hook*, *GitHub push*, *Sync from GitHub* or *Scheduled check* - never
+*Import*, *Describe*, *Describe core*, *Describe core (commits only)*, *Commit hook*, *GitHub push*, *Sync from GitHub* or *Scheduled check* - never
 by a run number (the number is only in the address). Quick versus full is visible on every row.
 
 **The run page** shows who asked for it and when it was queued, started and finished, then the
@@ -49,7 +49,7 @@ the address, so a filtered view can be bookmarked or shared; **Clear filters** r
 ## What a scan does
 
 A scan runs up to six ordered phases. The run's page numbers them against the phases that will
-actually run this time, so a Quick rescan shows "Phase 1 of 3" through "Phase 3 of 3" rather than gaps.
+actually run this time, so a Quick rescan shows "Phase 1 of 3" through "Phase 3 of 5" rather than gaps.
 
 1. **Structural crawl** - the git crawler and, when a remote provider is enabled, the GitHub crawler,
    running concurrently. Records commits and the files each one touched, links PRs and issues to
@@ -76,7 +76,7 @@ actually run this time, so a Quick rescan shows "Phase 1 of 3" through "Phase 3 
         new and deleted review comments, and issue comment changes do refresh it.
 2. **PR-origin recovery** *(optional)* - squash-merge recovery. When a PR was squash-merged, one
    targeted `git fetch` of the PR's original head brings its feature-branch commits into the evidence
-   without polluting area history. Needs the network, so it is skipped in a Quick rescan.
+   without polluting area history. Needs the network and a GitHub token, so it is skipped without a token and in a git hook scan.
    A pull request whose branch ref is gone from GitHub is set aside and not retried until it changes
    on GitHub; the others are still recovered.
    The fetch uses the project's GitHub token. On a local project the token is offered to GitHub over
@@ -167,7 +167,7 @@ you want to dig into.
 
 ## Quick and full rescans
 
-In the portal, **Scan now** offers two kinds of run:
+In the portal, **Rescan** offers two kinds of run (a project admin gets a menu with **Quick rescan** and **Full rescan**; anyone else gets one plain **Rescan**, a Quick rescan):
 
 | Run | What it does |
 |---|---|
@@ -237,7 +237,7 @@ project from the portal strips them too.
 
 !!! note "Hooks stay fast on purpose"
     The hooks deliberately skip the remote and LLM phases so they never slow a commit. For PRs,
-    issues, and fresh descriptions, use **Scan now** in the portal now and then.
+    issues, and fresh descriptions, use **Rescan** in the portal now and then.
 
 ## How WhyGraph sees branches
 

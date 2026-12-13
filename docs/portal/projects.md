@@ -144,8 +144,8 @@ A project's **Settings** set how it uses LLMs and GitHub (the wizard's Configure
 **More settings**). A list of sections sits beside the page (a strip you can scroll sideways on a
 phone) and follows your scroll position. A section you pick there goes into the address, so a
 refresh returns to it, and a link such as `/p/<project>/settings?section=models` opens the page at that
-section. The section ids are `general`, `models`, `search`, `github`, `scanning`, `plans`, `areas`, `budgets`,
-`agents`, `access`, `connections` and `danger`.
+section. The section ids are `general`, `models`, `search`, `depth`, `github`, `hooks`, `scanning`, `plans`, `areas`,
+`budgets`, `agents`, `access`, `connections`, `agent-endpoint`, `transfer` and `danger`.
 
 | Section | What you set |
 |---|---|
@@ -153,7 +153,7 @@ section. The section ids are `general`, `models`, `search`, `github`, `scanning`
 | **Models and keys** | One key card per provider; a default model with optional overrides for per-commit descriptions, rationale cards and chat; a base URL for OpenAI-compatible gateways and the Ollama host. Changing an endpoint clears the key stored for it - a key must not follow you to a different server. Each model field suggests the provider's model ids, listed with the stored key; any id can still be typed. |
 | **Search** | How the Chat assistant searches the history: **Keyword (BM25)**, the default, or **Semantic (RAG)** with an embedding provider and model. It shows the state of that provider's key and how much of the history is indexed, with **Update index**. Not shown for linked projects (the platform owns the setting). See [Search modes](../guide/search.md#search-modes) |
 | **GitHub** | Whether to crawl pull requests and issues at all, and (locally) the GitHub token card |
-| **Git hooks** | Which of `post-commit`, `post-merge`, `post-rewrite` and `post-checkout` refresh the project (local folders only) |
+| **Git hooks** | Which of `post-commit`, `post-merge`, `post-rewrite` and `post-checkout` refresh the project (local folders and linked projects) |
 | **Scanning** | One switch, **Serve CodeGraph tools to agents** (`[scan].serve_codegraph`, on by default; local folders and linked projects). Off, the project's `/mcp/<slug>/code` endpoint answers every call with a "turned off" error and the Overview says so. It stops nothing that is running: the CodeGraph server is shared by every project |
 | **Plans** | Whether to index the [plans your team commits](../guide/plans.md#sharing-plans) and which folder to read them from (`[plans].dir`, default `docs/plans`). Switch **Index committed plans** off to stop indexing; leave **Plans folder** empty to use the default. Shown for local and production projects, not for linked ones (the platform owns the setting) |
 | **Areas** | Named parts of the codebase (path and label lists) the Chat assistant can filter by, with **Suggest from the tree** (free) and **Suggest with AI** (one model call) to propose some from recent commits; per project only (not in the portal defaults) and not shown for linked projects. See [Areas](../reference/configuration.md#areas) |
@@ -198,8 +198,7 @@ key*), and lists the projects whose own key was cleared because an endpoint chan
 
 **Read-only.** People who may look but not change settings see them in a disabled form, with a note
 saying so and who can change them; key tails and key actions are not shown to them. A project
-[linked to a platform](platform-projects.md) shows only General (its name, read-only), Agents and
-Git hooks (which also holds the **Serve CodeGraph tools to agents** switch): the platform owns the rest, and the page names the platform where its settings change.
+[linked to a platform](platform-projects.md) shows only General (its name, read-only), Rationale depth, Agents, Git hooks and Scanning (which holds the **Serve CodeGraph tools to agents** switch): the platform owns the rest, and the page names the platform where its settings change.
 
 !!! warning "Credentials from your shell environment no longer reach WhyGraph"
     `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GH_TOKEN` and the rest, exported in your shell, are **not**
@@ -283,8 +282,7 @@ The health panel lists what needs attention, most important first, each with wha
 | A symbolic link where a real file belongs | See the [security model](security.md#symbolic-links) |
 | **A symbolic link leaves the repository** (the code index is not refreshed while it is there; the links are named) | Remove the links, then scan |
 | **CodeGraph is paused on this portal (every project)**: the shared server stopped after repeated crashes | **Restart CodeGraph** (whoever may start a scan; it restarts the server for every project) and **Open CodeGraph log** |
-| **The code index could not be refreshed** (a failed refresh, or the last scan's CodeGraph step failed; the detail shows the last lines of CodeGraph's output, ending with its error) | **Rescan** and **Open CodeGraph log** |
-| **The code index did not finish** (a build was stopped part way; it is removed and the next scan rebuilds it, and Core commits waits until then) | **Rescan** |
+| **The code index could not be refreshed** (a failed refresh, the last scan's CodeGraph step failed, or a build did not finish and the next scan rebuilds it; the detail shows the last lines of CodeGraph's output, ending with its error) | **Rescan** and **Open CodeGraph log** |
 | **No GitHub token** on a local project whose remote is on github.com (an info item): scans skip pull requests and issues, and the scan still succeeds | **Add a GitHub token**, which opens the project's GitHub token setting |
 | **CodeGraph tool(s) withheld**: the portal's CodeGraph differs from the version WhyGraph was built against | Nothing to click; see [the schema pin](../reference/mcp.md#the-codegraph-endpoint) |
 | **Hosted CodeGraph tools are off** | Turn **Serve CodeGraph tools to agents** back on under Settings > Scanning |
@@ -295,7 +293,7 @@ The health panel lists what needs attention, most important first, each with wha
 | The last scan failed | **Retry** and **Open log** |
 | The checkout is ahead of what WhyGraph last scanned, so the Explorer, Chat and the `whygraph_*` tools miss the newest commits; the CodeGraph tools stay current | **Rescan** |
 | On `<branch>`, N commits behind `<default>` (an info item): the checkout is another branch or a detached HEAD and is behind the default branch. The history already includes the default branch; the code index and plans follow the checkout. The count is as of your last `git fetch` | Information only. Switching branches triggers a rescan, after which the item updates |
-| Commits have no description yet | **Describe core** and **Describe all** (project admins); they also fill in as you browse |
+| Commits have no description yet | **Describe core** and **Describe** (project admins); they also fill in as you browse |
 
 The CodeGraph rows are local-mode only, sit between "last scan failed" and "behind", and never change
 the status pill. With nothing to report it says **Healthy**. An import ranks above "folder missing", because an

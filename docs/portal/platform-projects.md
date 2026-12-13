@@ -268,8 +268,8 @@ resource falls back to its git message. The `platform` block says why.
 ## Statuses
 
 Each linked project shows one status, on its card, its home page and in the `platform` block of every
-tool result. It is updated by the calls your agent makes, and checked once when the portal starts and
-when you open the project list. There is no background polling.
+tool result. It is updated by the calls your agent makes, by the 15-minute read of the team instructions, and checked once when the portal starts and
+when you open the project list.
 
 | Status | Meaning | What to do | Team instructions file |
 |---|---|---|---|
@@ -279,7 +279,7 @@ when you open the project list. There is no background polling.
 | `revoked`, reason `project_access_removed` | You lost access to this project on the platform (it became Restricted, your role was removed or the organization default dropped) | Ask a project admin on the platform for access, or remove it; reconnecting cannot help | Deleted |
 | `removed` | The project, or its organization, was deleted | Remove it from this machine | Deleted |
 | `access_lost` | The platform can no longer read the repository, so its history may be out of date | An admin fixes it on the platform; nothing to do locally | Keeps following |
-| `update_required` | The platform needs a newer WhyGraph than this portal, or the two speak different API versions (the next release moves to API version 2, because a card's constraints and risks now carry their sources) | Update with `whygraph up` | Keeps the last set |
+| `update_required` | The platform needs a newer WhyGraph than this portal, or the two speak different API versions (the API is at version 2, because a card's constraints and risks carry their sources) | Update with `whygraph update` | Keeps the last set |
 
 ### Project roles
 

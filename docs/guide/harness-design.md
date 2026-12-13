@@ -416,10 +416,8 @@ failure that it would fix:
 - a scripted runner for the step loop ([A1](#src-a1), [G15](#src-g15));
 - more review lenses for a risky change, such as security or tests ([D3](#src-d3)); the UI lens and
   the notes lens are the first two, as rules of the one reviewer;
-- an approval gate that also needs a message from you after the proposal, so the agent cannot
-  approve its own plan in the same turn ([A8](#src-a8));
-- a hook that refuses a change to the step-1 test files, also when commits are off
-  ([H1](#src-h1), [T3](#src-t3));
+- a lock on the step-1 test files that also works when commits are off: the lock starts at the
+  `Red` commit, so it does nothing without one ([H1](#src-h1), [T3](#src-t3));
 - an effort level for each step ([B5](#src-b5));
 - a rule for a second change to a committed plan ([C2](#src-c2));
 - a cost ceiling that falls back to a single agent ([A2](#src-a2));

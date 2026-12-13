@@ -576,8 +576,8 @@ what is left and reports it, and changes none of it without your word:
 - **A `codegraph` entry of your own** (a stdio command, not the portal's URL) in an agent file is left
   exactly as it is, with a warning. Tick **Replace with the portal's CodeGraph** in the preview to swap
   it for the portal's entry.
-- **CodeGraph's instruction section** (between its `CODEGRAPH_START` markers) in `CLAUDE.md`
-  or `AGENTS.md` is reported and left alone; delete it by hand once
+- **CodeGraph's instruction section** (between its `CODEGRAPH_START` markers) in `.claude/CLAUDE.md`,
+  `AGENTS.md` or `.github/copilot-instructions.md` is reported and left alone; delete it by hand once
   the portal's guidance block is in.
 - **CodeGraph's own git hooks** (the sync hook in `post-commit`, `post-merge` or `post-checkout`) are
   reported and left alone. They are harmless but redundant with the portal's hooks.

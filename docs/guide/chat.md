@@ -6,9 +6,8 @@ instead of node id?"* or *"who has touched the scan crawler in the last year?"* 
 - reading rationale cards, walking evidence, querying the graph, running aggregate SQL, and drawing
 charts from the results.
 
-Every tool it calls is the **same in-process function** the MCP server or the Explorer already calls.
-There is no second implementation and no MCP roundtrip, so the assistant cannot drift from what your
-editor sees.
+Every tool is an **in-process function**, with no MCP roundtrip. Where the MCP server or the Explorer has
+the same tool, it is the same function, so the assistant cannot drift from what your editor sees.
 
 !!! warning "It costs money and it writes to your database"
     Unlike the Explorer, the assistant is not read-only. Every turn calls an LLM under your chat
@@ -469,7 +468,7 @@ Most turns end with a reply. These cases are handled for you:
   **Regenerate**.
 
 The keys `max_tokens` and `max_continuations` come from a repository's `whygraph.toml` on import, or
-from the API, the same way as `max_tool_rounds`. Only **Effort** has a field in Settings.
+from the API, the same way as `max_tool_rounds`. Only **Effort** and, in a project, **Mode** have a field in Settings.
 
 ### When a turn fails
 

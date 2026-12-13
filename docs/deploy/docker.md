@@ -116,5 +116,5 @@ WHYGRAPH_IMAGE=whygraph:latest whygraph up
 install. The image also carries the built Explorer bundle, so a local build serves the portal UI too.
 
 !!! note "A local build reports itself as `latest`"
-    The release version is baked in at build time. Building yourself bakes `latest`, which is what
-    `whygraph version` and the installer read back - expected, not a bug.
+    The release version is baked in at build time. Building yourself bakes `latest`, which is what the image's
+    `WHYGRAPH_VERSION` holds. `whygraph version` prints the package version.

@@ -180,7 +180,7 @@ It depends on the role:
   still records the full git and GitHub history, and descriptions backfill lazily once the key works.
 - **Rationale** degrades gracefully. Evidence tools keep working; the rationale card is what you lose.
 - **Chat** fails per turn, loudly. There is nothing useful to return without a model, so the turn
-  surfaces an error naming the environment variable it needs.
+  surfaces a `no_llm_key` error that names the provider whose key is missing.
 - **Search embeddings** degrade gracefully. A search answers by keyword and its result says why
   (`no_key`, `timeout`, `provider_error`); see
   [When the provider fails](../guide/search.md#semantic-fallback).

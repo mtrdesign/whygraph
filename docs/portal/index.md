@@ -52,7 +52,7 @@ flowchart LR
 
 A project's history lives in the data directory, not in the repository, so `git clean -xdf`, a fresh
 clone or a moved checkout does not lose it. Removing a project keeps its history in local mode (unless
-you tick **Also delete history**) and deletes it in production (unless you tick **Keep history**), and
+you tick **Also delete history**) and in production hides the project and deletes nothing (a platform administrator can restore it), and
 adding the same repository again re-attaches what was kept; see [Adding projects](projects.md). A
 `.whygraph/whygraph.db` that an earlier release left in a repository is not read; see
 [Upgrading](upgrading.md). Back up the **whole data directory**, which holds both the portal database

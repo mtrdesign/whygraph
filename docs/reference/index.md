@@ -18,7 +18,7 @@ against the running code, so it stays in step with what `whygraph` actually does
 
     ---
 
-    The five tools, five resources (one fixed, four templates), and three prompts each project's `/mcp/<slug>` endpoint serves.
+    The five tools, one resource and six resource templates, and three prompts each project's `/mcp/<slug>` endpoint serves.
 
     [:octicons-arrow-right-24: MCP reference](mcp.md)
 

@@ -294,9 +294,8 @@ including the names of deleted organizations, which are never reused. The server
 you submit.
 
 **The checklist.** An owner or admin of an organization with no projects sees five steps on the
-Projects page instead of an empty list: **Connect GitHub** (a bootstrap admin, who signs in with a
-password, sees **How to import** instead, which explains the way in; anyone else is offered **Install the
-WhyGraph GitHub App** when it is not yet installed for them), **Import a repository**, **Add an LLM
+Projects page instead of an empty list: **Connect GitHub** (offered **Install the
+WhyGraph GitHub App** when it is not yet installed for you), **Import a repository**, **Add an LLM
 key** (an admin who cannot change organization keys sees "Ask an owner"), **Invite your team** and
 **Connect local WhyGraph** (while the organization has no project, this step links to importing a
 repository first). Steps tick themselves off, **Dismiss** hides the list in that browser for that
@@ -496,8 +495,8 @@ index in that copy. The project's WhyGraph database is under `projects/<org>/<sl
 
 ### Importing a repository
 
-Owners and admins choose **Import from GitHub** on the Projects page. The wizard has three steps:
-**Source**, **Configure** and **First scan**. There is no Initialize step: the import itself sets
+Owners and admins choose **Import from GitHub** on the Projects page. The wizard has two steps:
+**Source** and **Configure**; the first scan starts on its own after the import. There is no Initialize step: the import itself sets
 the project up, and a server copy gets no agent files, git hooks or marker files.
 
 1. **Connect GitHub.** The first time, the page sends you to GitHub to authorize the app for your
@@ -532,7 +531,7 @@ organization: whoever can see a repository through it can import it into an orga
 administer, and the same repository can be a project in two organizations, each with its own copy.
 Within one organization a repository can be imported once. Imports are throttled to 30 an hour per
 organization, one per repository. The bootstrap admin signs in with a password, not GitHub, so it
-cannot import: it sees no Import buttons, only an explanation. Invite a GitHub account as an owner in
+cannot sign in to an organization or import. Invite a GitHub account as an owner in
 **Members**, then **Sign in with GitHub** as that account.
 
 A production project's settings show its repository and installation account read-only. Its
@@ -551,14 +550,14 @@ start from your organization in WhyGraph and choose Import from GitHub.
 - **Every hour**, and when the portal starts, it compares each project's default branch on GitHub
   with the last scanned commit and fetches when it moved. That catches the pushes whose webhooks
   were missed while the portal was down.
-- **Scan now** always fetches first, then scans.
+- **Rescan** always fetches first, then scans.
 
 A fetch follows a renamed or transferred repository (a project is tracked by GitHub's numeric
 repository id, never by its name, so a reused name never brings in someone else's history), a new
 default branch, and a force-push: the copy is reset to GitHub's branch, and the run notes that the
 history was rewritten.
 
-An instance that GitHub cannot reach still works, at the pace of the hourly check plus **Scan now**.
+An instance that GitHub cannot reach still works, at the pace of the hourly check plus **Rescan**.
 
 A run's log starts with the run's flags (`$ scan <flags>`) and never names
 a server path: the project's copy reads as `.` and the data directory as `<data>`.

@@ -77,7 +77,7 @@ What the app needs depends on what it asks for:
   See [LLM providers](../reference/llm-providers.md).
 
 !!! info "Keys live in the portal, not in the image or your shell"
-    Keys are entered in the portal and stored encrypted in its data directory. Nothing from the host
+    Keys are entered in the portal and stored encrypted in the portal's database (only the encryption key, `secret.key`, is a file in the data directory). Nothing from the host
     environment is passed into the container, and nothing is baked into the image.
 
 ## An external Postgres
@@ -99,7 +99,8 @@ remote exposure yet; both are on the [roadmap](../roadmap.md). The portal's
 (`/mcp/<slug>/agent`) with project tokens, read-only.
 
 In production, [project notes](../guide/notes.md) reach people through Chat and the Explorer only:
-there is no MCP endpoint to propose through, and the platform API carries none. The agent endpoint's
+there is no `/mcp/<slug>` endpoint to propose through. A linked local portal proposes and reads notes
+through the platform's `/api/v1` (`POST /notes`, notes for a target, instructions), and the agent endpoint's
 `find_notes` can read confirmed notes.
 
 !!! note "Not for shared machines"

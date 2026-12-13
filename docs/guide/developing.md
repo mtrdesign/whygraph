@@ -94,7 +94,7 @@ production mode:
   `npx smee-client -u https://smee.io/<channel> -t http://whygraph.localhost:5173/github/webhook`
   beside `make dev-production`. The relay goes through Vite, which proxies `/github` to the portal and
   keeps the base host it requires. Without the relay, pushes still arrive through the hourly check
-  and **Scan now**.
+  and **Rescan**.
 - The first run prints a `Bootstrap secret:` line in the terminal (the portal's log); the page at
   `http://whygraph.localhost:5173` asks for it to create the first account.
 - Under the hood `make dev-production` runs
@@ -142,7 +142,7 @@ itself, not to your `dev-production`. Link from `make dev-local`. `make e2e` run
 ## Which one to use
 
 - **`dev-local`** for most work: the UI, routes, MCP tools, chat. A saved `.py` file under
-  `src/whygraph/` restarts the portal within a few seconds (`RELOAD=0` turns that off); a saved
+  `src/whygraph/` always restarts the portal within a few seconds; a saved
   `.tsx` file hot-reloads in the browser.
   `dev-local` serves `/mcp/<slug>/code` only when a `codegraph` is on your host `PATH`, and that may not
   be the pinned version, in which case the schema pin withholds the tools it does not recognize
@@ -263,7 +263,7 @@ The files under `src/whygraph/assets/` are texts that a model reads and follows:
 - **No phrasal verb** from the lint's list, such as "set up", "look up" and "go on" (`STE-9`).
 - **Keep the modality of the source.** A rewrite keeps every "may", "might" and "can". A generator keeps the strength that its evidence states.
 
-The two copies of a text must match: the Claude Code and Cursor copies of a skill share one body below the frontmatter, and the two blocks differ only in the Claude-only ToolSearch line. A change to a prompt therefore lands in both trees. `src/whygraph/assets/retired.json` holds the hashes of every file and block that an earlier release shipped, so that an update can recognise them. `scripts/gen_retired_assets.py` regenerates it from every `v*` tag; run it after an asset is renamed or removed.
+The two copies of a text must match: the Claude Code and Cursor copies of a skill share one body below the frontmatter, and the Cursor block is the Claude Code block without its Claude-only parts (the ToolSearch line, the instruction offer, the defect lines, the two paths and the plan report lines). A change to a prompt therefore lands in both trees. `src/whygraph/assets/retired.json` holds the hashes of every file and block that an earlier release shipped, so that an update can recognise them. `scripts/gen_retired_assets.py` regenerates it from every `v*` tag; run it after an asset is renamed or removed.
 
 ## Agent evals
 

@@ -352,8 +352,8 @@ organization's own `[areas]` do not travel, so an area note needs that area on t
 ## Removing a project
 
 Notes live in the project's WhyGraph database, so they follow its history; [export the project](../portal/transfer.md) first to keep them elsewhere. Removing a local project
-keeps them unless you ask for the history to be deleted. Removing a production project deletes its notes
-unless **Keep history** is ticked.
+keeps them unless you ask for the history to be deleted. Removing a production project only hides it, so its notes stay
+and a platform administrator can restore the project.
 
 !!! info "On a linked project"
     A [linked project](../portal/platform-projects.md#notes) has no WhyGraph database on your machine

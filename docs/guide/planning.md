@@ -203,8 +203,8 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
    and the plan lines.
 
 To continue a plan in a new session, or after `/clear` or `/resume`, type `/wg-plan <plan file name>`.
-The agent reads the log, runs the `Verify` command of each completed step again, and asks you before
-it goes on. A run that stopped, at a limit or at your request, goes on when you say so: the agent
+The agent reads the log, shows you the `Verify` and `Check` commands, and asks you before it runs any
+command. After your answer it runs the `Verify` command of each completed step again and goes on. A run that stopped, at a limit or at your request, goes on when you say so: the agent
 writes a `- Resumed:` line with the date and the reason in the log and sets `Status` back to APPROVED.
 The checker counts failed attempts and stops only after that line, so each step gets two new attempts. The [hooks](#wg-plan-hooks) stay on after `/clear` and `/resume`.
 

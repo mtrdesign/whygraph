@@ -45,7 +45,7 @@ Ready to install?
 
     ---
 
-    Docker, PyPI, GitHub, or a local checkout - pick the path that fits.
+    Docker is the only install channel.
 
     [:octicons-arrow-right-24: Install WhyGraph](installation.md)
 

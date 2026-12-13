@@ -97,11 +97,11 @@ Inside the data directory:
 | `logs/codegraph.log` (and `.1`) | The hosted CodeGraph server's log, rotated at 1 MiB. Disposable |
 | `locks/codegraph/` | One small lock file per project, so a scan and the CodeGraph tools never write an index at once. Safe to leave in place; disposable |
 | `codegraph-home/` | The CodeGraph server's working directory and home. Empty, because its telemetry is off. Disposable |
+| `repos/` | Production mode only: the copies of the repositories imported from GitHub |
 
 A first index on a shared folder is built in the container's temporary space, not in the data
 directory, and copied into the repository when it is complete. Nothing is kept there after a build,
 so the data directory does not grow with the repositories' indexes.
-| `repos/` | Production mode only: the copies of the repositories imported from GitHub |
 
 The data directory is created with mode `0700`, owned by you, and the database files in it are owned
 by you too. Keep it out of every project folder: the portal refuses to share a folder that contains it

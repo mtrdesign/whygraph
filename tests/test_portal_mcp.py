@@ -511,6 +511,16 @@ def test_tools_declare_an_output_schema() -> None:
         assert schema is not None and set(schema["required"]) == required
     props = tools["whygraph_rationale_brief"].outputSchema["properties"]
     assert {"status", "evidence", "generated", "platform", "notes"} <= set(props)
+    # The fallback of a fast-intent miss and the stale card (plan 81 section 4.3).
+    assert {
+        "commits",
+        "commits_omitted",
+        "changed_since",
+        "reason",
+        "error_code",
+    } <= set(props)
+    assert props["commits"]["type"] == "array"
+    assert props["commits_omitted"]["type"] == "integer"
     # Each constraint and risk is an object with its source (plan 54 D5).
     defs = tools["whygraph_rationale_brief"].outputSchema["$defs"]
     for key in ("constraints", "risks"):

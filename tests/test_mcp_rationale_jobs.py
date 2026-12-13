@@ -555,3 +555,664 @@ def test_stopping_the_project_ends_queued_and_running_jobs_and_stores_nothing(
     assert started is True
     assert isinstance(_finished(after), rationale.Generated)
     assert _row() is not None
+
+
+# ---- plan 81 section 4.3: the bounded wait and the fallback answer ---------
+
+_ARGS = {"path": "sample.py", "line_start": 1, "line_end": 3}
+_FAST_WAIT = 0.2
+_COMMIT_KEYS = {
+    "sha",
+    "llm_description",
+    "subject",
+    "author",
+    "date",
+    "lines",
+    "source",
+    "pull_requests",
+    "issues",
+    "body",
+}
+
+
+def _tool(**kwargs: object) -> dict:
+    from whygraph.mcp.rationale import _rationale_brief_tool
+
+    return dict(_rationale_brief_tool(**{**_ARGS, **kwargs}))  # type: ignore[arg-type]
+
+
+def _tool_on_worker_thread(**kwargs: object) -> dict:
+    """Call the registered tool the way ``offload`` does: on an anyio worker thread."""
+    import functools
+
+    import anyio
+    import anyio.to_thread
+
+    async def _main() -> dict:
+        return await anyio.to_thread.run_sync(functools.partial(_tool, **kwargs))
+
+    return anyio.run(_main)
+
+
+def _fast(monkeypatch: pytest.MonkeyPatch, wait: float = _FAST_WAIT) -> None:
+    monkeypatch.setattr("whygraph.mcp.rationale.CARD_WAIT_SEC", wait)
+
+
+def _force_full_cards(monkeypatch: pytest.MonkeyPatch) -> None:
+    import dataclasses
+
+    from whygraph import core
+
+    config = core._config
+    monkeypatch.setattr(
+        core,
+        "_config",
+        dataclasses.replace(
+            config,
+            rationale=dataclasses.replace(config.rationale, force_full_cards=True),
+        ),
+    )
+
+
+def _only_job():  # noqa: ANN202
+    from whygraph.mcp import rationale
+
+    jobs = list(rationale._generations.values())
+    assert len(jobs) == 1
+    return jobs[0]
+
+
+def _recorded(monkeypatch: pytest.MonkeyPatch, name: str) -> list:
+    """Wrap ``rationale.<name>``; return the list of its results."""
+    from whygraph.mcp import rationale
+
+    real = getattr(rationale, name)
+    results: list = []
+
+    def wrapper(*args: object, **kwargs: object):  # noqa: ANN202
+        result = real(*args, **kwargs)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(rationale, name, wrapper)
+    return results
+
+
+def _until(condition, timeout: float = _WAIT) -> bool:  # noqa: ANN001
+    """Poll ``condition`` (a thread's progress, no event to wait on) for at most ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.005)
+    return bool(condition())
+
+
+def _in_thread(fn, results: list) -> threading.Thread:  # noqa: ANN001
+    def run() -> None:
+        try:
+            results.append(fn())
+        except BaseException as exc:  # noqa: BLE001 - asserted by the test
+            results.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread
+
+
+def _output_schema() -> dict:
+    import asyncio
+
+    from whygraph.mcp import server as mcp_server
+
+    tools = {t.name: t for t in asyncio.run(mcp_server.mcp.list_tools())}
+    return tools["whygraph_rationale_brief"].outputSchema
+
+
+def _validate(answer: dict) -> None:
+    import json
+
+    import jsonschema
+
+    jsonschema.validate(json.loads(json.dumps(answer, default=str)), _output_schema())
+
+
+def test_card_wait_for_names_the_fast_intents_unless_full_cards_are_forced(
+    whygraph_db_initialized: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from whygraph.mcp import rationale
+    from whygraph.mcp.rationale_depth import FAST_INTENTS
+
+    assert FAST_INTENTS == ("edit", "refactor", "delete")
+    assert rationale.CARD_WAIT_SEC == 10
+    for intent in FAST_INTENTS:
+        assert rationale.card_wait_for(intent) == 10
+    for intent in ("explain", "plan", "review", None, "other"):
+        assert rationale.card_wait_for(intent) is None
+    _fast(monkeypatch, 0.25)  # read at call time
+    assert rationale.card_wait_for("edit") == 0.25
+    _force_full_cards(monkeypatch)
+    assert rationale.card_wait_for("edit") is None
+
+
+def test_a_cold_edit_miss_answers_generating_and_the_job_stores_the_card(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from test_mcp_rationale import _seed_two_commits
+
+    from whygraph.mcp import rationale
+
+    _seed_two_commits(temp_git_repo)
+    monkeypatch.chdir(temp_git_repo)
+    _fast(monkeypatch)
+    gated = _gated_generator(monkeypatch)
+    note = {"id": 7, "kind": "constraint", "body": "keep it small"}
+    plan = {"stem": "p1", "title": "a plan"}
+    monkeypatch.setattr(rationale, "notes_for_target", lambda target: [note])
+    monkeypatch.setattr(rationale, "guarded_plans_for", lambda *a, **k: [plan])
+    caplog.set_level("INFO", logger="whygraph.mcp.rationale")
+    try:
+        began = time.monotonic()
+        answer = _tool(intent="edit")
+        elapsed = time.monotonic() - began
+        job = _only_job()
+    finally:
+        gated.gate.set()
+
+    assert elapsed < 5
+    assert answer["status"] == "generating"
+    assert answer["completing"] is True
+    assert answer["target"] == {**_ARGS, "qualified_name": None}
+    assert len(answer["commits"]) == 2 and answer["commits_omitted"] == 0
+    assert all(set(c) == _COMMIT_KEYS for c in answer["commits"])
+    assert answer["commits"][0]["lines"] is not None
+    assert not {"evidence", "purpose", "reason", "error_code"} & set(answer)
+    assert answer["notes"] == [note] and answer["plans"] == [plan]
+    _validate(answer)
+    lines = [r.getMessage() for r in caplog.records if "card read" in r.getMessage()]
+    assert lines and " outcome=generating intent=edit " in lines[-1]
+
+    assert isinstance(_finished(job), rationale.Generated)
+    assert _row() is not None
+    assert rationale._generations == {}
+    again = _tool(intent="edit")
+    assert "status" not in again and again["generated"] is False
+    assert gated.calls == ["medium"]
+
+
+def test_a_fast_job_returns_the_full_card_with_its_progress(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import (
+        _fake_ctx,
+        _install_stub_descriptor,
+        _seed_two_commits_with_nulls,
+    )
+
+    _seed_two_commits_with_nulls(temp_git_repo)
+    _install_stub_descriptor(monkeypatch)
+    monkeypatch.chdir(temp_git_repo)
+    _fast(monkeypatch, _WAIT)
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    ctx, session, _ = _fake_ctx("tok-1")
+
+    card = _tool_on_worker_thread(intent="edit", ctx=ctx)
+
+    assert "status" not in card
+    assert card["purpose"] == "Holds two sample lines."
+    assert card["generated"] is True and card["partial"] is False
+    assert session.progress == [
+        ("tok-1", 1.0, 3.0, "evidence collected (2 commits)", "req-7"),
+        ("tok-1", 2.0, 3.0, "describing 2 commits", "req-7"),
+        ("tok-1", 3.0, 3.0, "generating card", "req-7"),
+    ]
+    assert gated.calls == ["medium"]
+
+
+def test_two_concurrent_cold_reads_make_one_generation(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(monkeypatch)
+    starts = _recorded(monkeypatch, "_start_generation")
+    shas = _described(2)
+    results: list = []
+    try:
+        first = _in_thread(lambda: _rc(_evidence(shas), wait_sec=_WAIT), results)
+        assert gated.started.wait(_WAIT)
+        second = _in_thread(lambda: _rc(_evidence(shas), wait_sec=_WAIT), results)
+        assert _until(lambda: len(starts) == 2)
+    finally:
+        gated.gate.set()
+    first.join(_WAIT)
+    second.join(_WAIT)
+
+    assert [started for _job, started in starts] == [True, False]
+    assert starts[0][0] is starts[1][0]
+    assert sorted(card["generated"] for card in results) == [False, True]
+    assert gated.calls == ["medium"]
+
+
+@pytest.mark.parametrize(
+    ("intent", "full_cards"),
+    [("explain", False), ("plan", False), (None, False), ("edit", True)],
+)
+def test_blocking_intents_and_forced_full_cards_never_answer_generating(
+    intent: str | None,
+    full_cards: bool,
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _seed_two_commits
+
+    _seed_two_commits(temp_git_repo)
+    monkeypatch.chdir(temp_git_repo)
+    _fast(monkeypatch, 0)  # a fast read could not wait at all
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    starts = _recorded(monkeypatch, "_start_generation")
+    if full_cards:
+        _force_full_cards(monkeypatch)
+
+    card = _tool(intent=intent)
+
+    assert "status" not in card and card["generated"] is True
+    assert starts == []
+    assert len(gated.calls) == 1
+
+
+def test_blocking_reads_join_a_running_fast_job_of_any_shallower_depth(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _seed_two_commits
+
+    _seed_two_commits(temp_git_repo)
+    monkeypatch.chdir(temp_git_repo)
+    _fast(monkeypatch)
+    gated = _gated_generator(monkeypatch)
+    joins = _recorded(monkeypatch, "_running_generation")
+    results: dict[str, list] = {"plan": [], "explain": []}
+    try:
+        assert _tool(intent="edit")["status"] == "generating"
+        job = _only_job()
+        assert gated.started.wait(_WAIT)
+        threads = [
+            _in_thread(lambda i=intent: _tool(intent=i), results[intent])
+            for intent in ("plan", "explain")
+        ]
+        assert _until(lambda: len(joins) == 2)
+    finally:
+        gated.gate.set()
+    for thread in threads:
+        thread.join(_WAIT)
+
+    assert joins == [job, job]
+    plan, explain = results["plan"][0], results["explain"][0]
+    assert plan["generated"] is False and explain["generated"] is False
+    assert plan["depth"]["resolved"] == "medium"
+    assert explain["depth"]["resolved"] == "medium"  # the job's medium card
+    assert "A cached Medium card was served." in explain["depth"]["reason"]
+    assert gated.calls == ["medium"]
+
+
+def test_a_blocking_read_runs_inline_while_the_job_is_queued(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+
+    monkeypatch.chdir(temp_git_repo)
+    monkeypatch.setattr(rationale, "GENERATIONS_MAX", 1)
+    rationale._reset_completions()
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    shas = _described(2)
+    permits = rationale._generation_permits()
+    assert permits.acquire(timeout=_WAIT)  # every slot is taken: jobs queue
+    try:
+        fast = _rc(_evidence(shas), wait_sec=_FAST_WAIT)
+        job = _only_job()
+        assert fast["status"] == "generating" and job.running is False
+        card = _rc(_evidence(shas))
+        assert card["generated"] is True
+    finally:
+        permits.release()
+
+    outcome = _finished(job)
+    assert isinstance(outcome, rationale.Hit)
+    assert gated.calls == ["medium"]  # the inline call only
+
+
+def test_force_refresh_blocks_and_ignores_the_cooldown_and_cached_only_is_unchanged(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc, _seed_two_commits
+
+    from whygraph.mcp import rationale
+    from whygraph.mcp.rationale_cache import ring0_fingerprint
+
+    _seed_two_commits(temp_git_repo)
+    monkeypatch.chdir(temp_git_repo)
+    _fast(monkeypatch, 0)
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    starts = _recorded(monkeypatch, "_start_generation")
+
+    missed = _tool(intent="edit", cached_only=True)
+    assert missed == {
+        "status": "not_cached",
+        "target": {**_ARGS, "qualified_name": None},
+    }
+
+    shas = _described(2, start=100)
+    evidence = _evidence(shas)
+    rationale._generation_failures[(_key(), ring0_fingerprint(evidence))] = (
+        time.monotonic(),
+        "provider_error",
+    )
+    card = _rc(evidence, wait_sec=0, force_refresh=True)
+
+    assert "status" not in card and card["generated"] is True
+    assert starts == []
+    assert gated.calls == ["medium"]
+
+
+def test_refusals_raise_as_today_and_start_no_job(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dataclasses
+
+    from test_mcp_rationale import _rc, _viewer_ctx
+
+    from whygraph.core.context import use_project
+    from whygraph.core.usage import use_usage_sink
+    from whygraph.mcp import rationale
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    starts = _recorded(monkeypatch, "_start_generation")
+    shas = _described(2)
+    charged: list[bool] = []
+
+    viewer = _viewer_ctx(temp_git_repo, whygraph_db_initialized)
+    with use_project(viewer):
+        with pytest.raises(rationale.GenerationNotPermitted) as role:
+            _rc(
+                _evidence(shas),
+                wait_sec=_WAIT,
+                before_generate=lambda: charged.append(True),
+            )
+    assert role.value.reason == "role"
+    budget = dataclasses.replace(
+        viewer, llm_block="budget_exceeded", llm_block_scope="project"
+    )
+    with use_project(budget):
+        with pytest.raises(rationale.GenerationNotPermitted) as blocked:
+            _rc(_evidence(shas), wait_sec=_WAIT)
+    assert (blocked.value.reason, blocked.value.scope) == ("budget_exceeded", "project")
+    with use_usage_sink(_BlockedSink("org")):
+        with pytest.raises(rationale.GenerationNotPermitted) as spent:
+            _rc(_evidence(shas), wait_sec=_WAIT)
+    assert (spent.value.reason, spent.value.scope) == ("budget_exceeded", "org")
+
+    assert starts == [] and charged == []
+    assert rationale._generations == {}
+    assert gated.calls == []
+
+
+def test_a_refused_starter_releases_a_fast_joiner_that_then_starts_its_own_job(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    starts = _recorded(monkeypatch, "_start_generation")
+    shas = _described(2)
+    entered, go = threading.Event(), threading.Event()
+    charged: list[str] = []
+
+    def refuse() -> None:
+        entered.set()
+        go.wait(_WAIT)
+        raise RuntimeError("hourly card limit reached")
+
+    starter: list = []
+    joiner: list = []
+    first = _in_thread(
+        lambda: _rc(_evidence(shas), wait_sec=_WAIT, before_generate=refuse), starter
+    )
+    assert entered.wait(_WAIT)
+    second = _in_thread(
+        lambda: _rc(
+            _evidence(shas),
+            wait_sec=_WAIT,
+            before_generate=lambda: charged.append("joiner"),
+        ),
+        joiner,
+    )
+    assert _until(lambda: len(starts) == 1)  # the joiner is inside, waiting
+    go.set()
+    first.join(_WAIT)
+    second.join(_WAIT)
+
+    assert [str(exc) for exc in starter] == ["hourly card limit reached"]
+    assert len(joiner) == 1 and joiner[0]["generated"] is True
+    assert [started for _job, started in starts] == [False, True]
+    assert charged == ["joiner"]
+    assert gated.calls == ["medium"]
+    assert rationale._generations == {}
+
+
+def test_a_failed_job_answers_failed_recently_until_the_cooldown_ends(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(
+        monkeypatch, open_gate=True, raises=AnalyzeError("model unavailable")
+    )
+    shas = _described(2)
+
+    with pytest.raises(rationale.RationaleGenerationError) as failed:
+        _rc(_evidence(shas), wait_sec=_WAIT)
+    assert failed.value.code == "provider_error"
+
+    gated.raises = None
+    answer = _rc(_evidence(shas), wait_sec=_WAIT)
+    assert answer["status"] == "not_generated"
+    assert (answer["reason"], answer["error_code"]) == (
+        "failed_recently",
+        "provider_error",
+    )
+    assert answer["completing"] is False and len(answer["commits"]) == 2
+    _validate(answer)
+    assert gated.calls == ["medium"]
+    assert rationale._generations == {}
+
+    # After the cooldown a fast read generates.
+    monkeypatch.setattr(rationale, "CARD_RETRY_COOLDOWN_SEC", 0)
+    card = _rc(_evidence(shas), wait_sec=_WAIT)
+    assert "status" not in card and card["generated"] is True
+    assert gated.calls == ["medium", "medium"]
+
+
+def test_a_blocking_read_generates_inside_the_cooldown(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(
+        monkeypatch, open_gate=True, raises=AnalyzeError("model unavailable")
+    )
+    shas = _described(2)
+    with pytest.raises(rationale.RationaleGenerationError):
+        _rc(_evidence(shas), wait_sec=_WAIT)
+    assert rationale._generation_failures
+
+    gated.raises = None
+    card = _rc(_evidence(shas))
+    assert "status" not in card and card["generated"] is True
+
+
+def test_a_full_registry_answers_busy_and_records_no_failure(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from test_mcp_rationale import _seed_two_commits
+
+    from whygraph.mcp import rationale
+
+    _seed_two_commits(temp_git_repo)
+    monkeypatch.chdir(temp_git_repo)
+    _fast(monkeypatch)
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    monkeypatch.setattr(rationale, "GENERATIONS_PENDING_MAX", 0)
+    caplog.set_level("INFO", logger="whygraph.mcp.rationale")
+
+    answer = _tool(intent="refactor")
+
+    assert answer["status"] == "not_generated"
+    assert answer["reason"] == "busy" and "error_code" not in answer
+    assert answer["completing"] is False and len(answer["commits"]) == 2
+    _validate(answer)
+    assert rationale._generation_failures == {}
+    assert gated.calls == []
+    lines = [r.getMessage() for r in caplog.records if "card read" in r.getMessage()]
+    assert " outcome=not_generated intent=refactor " in lines[-1]
+
+
+def test_removing_the_project_releases_the_waiters_at_once(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+    from whygraph.mcp.errors import WhyGraphError
+    from whygraph.mcp.evidence import stop_describes
+
+    monkeypatch.chdir(temp_git_repo)
+    monkeypatch.setattr(rationale, "_GENERATION_TICK_SEC", 0.02)
+    gated = _gated_generator(monkeypatch)
+    joins = _recorded(monkeypatch, "_running_generation")
+    shas = _described(2)
+    fast: list = []
+    blocking: list = []
+    try:
+        waiter = _in_thread(lambda: _rc(_evidence(shas), wait_sec=_WAIT), fast)
+        assert gated.started.wait(_WAIT)
+        job = _only_job()
+        joiner = _in_thread(lambda: _rc(_evidence(shas)), blocking)
+        assert _until(lambda: joins == [job])
+        stop_describes(whygraph_db_initialized)
+        # Both return while the provider call is still held.
+        waiter.join(_WAIT)
+        joiner.join(_WAIT)
+        assert not waiter.is_alive() and not joiner.is_alive()
+        assert not job.done.is_set()
+    finally:
+        gated.gate.set()
+
+    assert fast[0]["status"] == "generating" and fast[0]["completing"] is False
+    assert isinstance(blocking[0], WhyGraphError)
+    assert "the project was removed" in str(blocking[0])
+    assert _finished(job) == rationale.STOPPED
+    assert _row() is None
+    assert gated.calls == ["medium"]
+
+
+def _long_commits(count: int, *, size: int) -> list[str]:
+    """``count`` described commit rows with long descriptions, bodies and subjects.
+
+    The subject is never cut in the compact shape, so a long one makes the
+    payload budget, not the item cap, end the list.
+    """
+    shas = [f"{n + 1:040x}" for n in range(count)]
+    with get_session() as session:
+        for n, sha in enumerate(shas):
+            row = _db_commit(
+                sha,
+                committed_at=f"2026-01-{28 - n:02d}T00:00:00+00:00",
+                llm_description="d" * size,
+            )
+            row.body = "b" * size
+            row.subject = "s" * (size // 5)
+            session.add(row)
+    return shas
+
+
+@pytest.mark.parametrize("size", [40, 5000])
+def test_the_fallback_commits_keep_the_cap_and_the_budget(
+    size: int,
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+    from whygraph.mcp.history_search import (
+        SEARCH_BODY_CHARS,
+        SEARCH_DESCRIPTION_CHARS,
+        SEARCH_PAYLOAD_BUDGET,
+    )
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(monkeypatch)
+    evidence = _evidence(_long_commits(12, size=size))
+    total = len(rationale._card_items(evidence, "medium"))
+    try:
+        answer = _rc(evidence, wait_sec=_FAST_WAIT)
+    finally:
+        gated.gate.set()
+
+    assert answer["status"] == "generating"
+    commits = answer["commits"]
+    assert 1 <= len(commits) <= 8
+    assert len(json.dumps(commits, separators=(",", ":"))) <= SEARCH_PAYLOAD_BUDGET
+    assert answer["commits_omitted"] == total - len(commits)
+    for commit in commits:
+        assert set(commit) == _COMMIT_KEYS
+        assert len(commit["llm_description"]) <= SEARCH_DESCRIPTION_CHARS + 3
+        assert len(commit["body"]) <= SEARCH_BODY_CHARS + 3
+    if size == 5000:
+        assert len(commits) < 8 and commits[0]["llm_description"].endswith("...")
+    else:
+        assert len(commits) == min(8, total)
+    _validate(answer)

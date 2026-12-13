@@ -62,6 +62,12 @@ Intent = Literal["explain", "edit", "refactor", "delete", "review", "plan"]
 INTENTS: tuple[str, ...] = get_args(Intent)
 """The tasks a caller may name (``intent``)."""
 
+FAST_INTENTS: tuple[str, ...] = ("edit", "refactor", "delete")
+"""The intents whose card miss waits a bounded time (plan 81 D1).
+
+See :func:`whygraph.mcp.rationale.card_wait_for`.
+"""
+
 OfferedDepth = Literal[DEPTH_LEVELS]  # type: ignore[valid-type]
 """The ``depth`` input a caller may pass: ``low`` or ``medium``.
 

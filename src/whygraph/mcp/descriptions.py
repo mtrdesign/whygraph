@@ -70,7 +70,8 @@ RATIONALE_BRIEF_ANNOTATIONS = ToolAnnotations(
     openWorldHint=True,
 )
 """Read-only for the host: a miss writes only WhyGraph's own card cache and commit
-descriptions, never a repo file, so a host can run several calls at once.
+descriptions, never a repo file, so a host can run several calls at once. For a
+fast intent the cache write may finish after the answer (plan 81 section 4.3).
 """
 
 EVIDENCE_FOR_DESCRIPTION = (

@@ -11,10 +11,11 @@ from __future__ import annotations
 import contextvars
 import dataclasses
 import functools
+import json
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 
@@ -53,6 +54,7 @@ from .targets import Target, repo_root, resolve_target, target_dict
 from .evidence import (
     DescribeOutcome,
     ReviewScope,
+    _clip,
     _db_key,
     _linked_issues,
     _linked_prs,
@@ -61,11 +63,19 @@ from .evidence import (
     backfill_evidence_descriptions,
     blame_target,
     collect_evidence,
+    evidence_dicts,
     pushed_target,
     review_scope,
+    shape_evidence_item,
     split_by_push_status,
 )
+from .history_search import (
+    SEARCH_BODY_CHARS,
+    SEARCH_DESCRIPTION_CHARS,
+    SEARCH_PAYLOAD_BUDGET,
+)
 from .rationale_depth import (
+    FAST_INTENTS,
     INTENTS,
     SERVED_CACHED,
     SERVED_KEPT,
@@ -125,6 +135,12 @@ _GENERATION_TICK_SEC = 0.5
 
 _GENERATION_FAILURE_CODE = "provider_error"
 """The error code a failed background generation is remembered with."""
+
+CARD_WAIT_SEC = 10
+"""Seconds a fast-intent card miss waits for its card (plan 81 D1); read at call time."""
+
+FALLBACK_COMMITS_MAX = 8
+"""The most commits a card-less answer carries (``commits``)."""
 
 _generations_lock = threading.Lock()
 _generations: dict[_CompletionKey, "_Generation"] = {}
@@ -229,19 +245,37 @@ class RationaleCard(_RationaleCardRequired, total=False):
     Everything but ``target`` is therefore optional.
 
     ``partial`` says the card was built while ``describing`` evidence
-    commits still had no description; ``completing`` that a background
-    completion is running for it (plan 49 section 4.3). Every card carries
-    all three, a cached one too; a linked card has them only when its
-    platform sends them.
+    commits still had no description; ``completing`` that a background job
+    will store a newer card for this target (a completion of a partial
+    card, plan 49 section 4.3, or a generation job, plan 81 section 4.2).
+    Every card carries all three, a cached one too; a linked card has them
+    only when its platform sends them.
 
-    ``status`` is therefore absent on a card, ``"not_cached"`` on a
-    ``cached_only`` miss, or ``"no_evidence"`` on the MCP tool's answer for
-    code with no commits but with confirmed notes. ``notes`` (confirmed
-    project notes, member-written data) is attached by the registered MCP
-    tool only, on every non-linked outcome; the Explorer, Chat and the
-    ``/api/v1`` response never carry it. ``plans`` (plan refs, compact) is
-    attached by the MCP tool and the Explorer's rationale routes, never
-    cached and never fed to the card prompt.
+    ``status`` is therefore absent on a card, and otherwise one of:
+
+    - ``"not_cached"``: a ``cached_only`` miss;
+    - ``"no_evidence"``: the MCP tool's answer for code with no commits but
+      with confirmed notes;
+    - ``"generating"``: a miss of a fast intent (``edit``, ``refactor``,
+      ``delete``) whose card was not ready inside the bounded wait (plan 81
+      section 4.3); ``completing`` true when a job goes on to store it,
+      false when the project was removed meanwhile;
+    - ``"not_generated"``: a fast-intent miss that started no job,
+      ``reason`` ``"busy"`` (too many jobs) or ``"failed_recently"`` (a
+      job for these commits failed inside the cooldown, with its
+      ``error_code``).
+
+    The two card-less statuses carry ``target``, ``completing``, ``commits``
+    (the card's commits, Ring 0 first, compact as in
+    ``whygraph_evidence_for`` plus a cut ``body``; see
+    :func:`card_commits`) and ``commits_omitted``, and never ``evidence``.
+    ``changed_since`` (the same shape) is reserved for a stale card served
+    at once. ``notes`` (confirmed project notes, member-written data) is
+    attached by the registered MCP tool only, on every non-linked outcome;
+    the Explorer, Chat and the ``/api/v1`` response never carry it.
+    ``plans`` (plan refs, compact) is attached by the MCP tool and the
+    Explorer's rationale routes, never cached and never fed to the card
+    prompt.
 
     ``coverage`` (plan 62 section 13.4) says what the card's prompt left
     out - ``full_prs_demoted``, ``threads_lost``, ``trimmed``,
@@ -289,6 +323,11 @@ class RationaleCard(_RationaleCardRequired, total=False):
     context_stale: bool
     depth: RationaleDepth
     deeper: RationaleDeeper | None
+    commits: list[dict[str, Any]]
+    commits_omitted: int
+    changed_since: list[dict[str, Any]]
+    reason: str
+    error_code: str
 
 
 def card_evidence_refs(evidence: list[CommitEvidence]) -> list[dict]:
@@ -1040,7 +1079,8 @@ class _Generation:
     only through :func:`_waiter_error`). ``running`` (it holds a permit of
     the generation semaphore) is read and written under the registry lock.
     ``phase`` is 1 while queued or looking up, 2 while describing
-    ``describing`` commits, 3 while generating. ``fingerprint`` is the
+    ``describing`` commits, 3 while generating (``describing`` keeps the
+    count, so a waiter that wakes late knows step 2 ran). ``fingerprint`` is the
     Ring 0 fingerprint of the starter's evidence (the failure key).
     """
 
@@ -1372,7 +1412,7 @@ def _run_generation(
             return
         if stop.is_set():
             return
-        job.set_phase(3)
+        job.set_phase(3, job.describing)
         rationale = RationaleGenerator.from_config(config).generate(
             fresh,
             symbol_context=_symbol_context(target),
@@ -1560,6 +1600,351 @@ def _with_depth(
     }
 
 
+def card_wait_for(intent: str | None) -> float | None:
+    """How long a card miss of ``intent`` may wait before the card-less answer.
+
+    Plan 81 section 3: computed by the MCP tool for a local project (and by
+    the platform's card route for a request that accepts a card-less
+    answer), then passed to :func:`rationale_card` as ``wait_sec``.
+
+    Parameters
+    ----------
+    intent : str or None
+        The caller's intent.
+
+    Returns
+    -------
+    float or None
+        :data:`CARD_WAIT_SEC` (read now) for an intent in
+        :data:`~whygraph.mcp.rationale_depth.FAST_INTENTS` while the bound
+        project's ``[rationale].force_full_cards`` is false; otherwise
+        ``None``: the caller waits for the full card.
+    """
+    if intent not in FAST_INTENTS or get_config().rationale.force_full_cards:
+        return None
+    return float(CARD_WAIT_SEC)
+
+
+def _compact_len(value: object) -> int:
+    """Characters of ``value`` as compact JSON."""
+    return len(json.dumps(value, separators=(",", ":"), default=str))
+
+
+def card_commits(items: Sequence[CommitEvidence]) -> tuple[list[dict[str, Any]], int]:
+    """The commits of a card-less answer, in the order given, inside the size caps.
+
+    Each item is the compact shape of ``whygraph_evidence_for``
+    (:func:`~whygraph.mcp.evidence.shape_evidence_item` over
+    :func:`~whygraph.mcp.evidence.evidence_dicts`, so its clips and dropped
+    fields carry over) plus ``body``: ``llm_description`` cut at
+    :data:`~whygraph.mcp.history_search.SEARCH_DESCRIPTION_CHARS`, the
+    commit message's ``body`` at
+    :data:`~whygraph.mcp.history_search.SEARCH_BODY_CHARS` (``None`` when
+    empty). Items are added in order, at most :data:`FALLBACK_COMMITS_MAX`,
+    until the next one would take the compact JSON of the list past
+    :data:`~whygraph.mcp.history_search.SEARCH_PAYLOAD_BUDGET`.
+
+    Parameters
+    ----------
+    items : Sequence[CommitEvidence]
+        The commits, in answer order (a card's bundle: Ring 0, then Ring 1).
+
+    Returns
+    -------
+    tuple[list[dict], int]
+        The shaped commits and how many of ``items`` were left out.
+    """
+    head = list(items[:FALLBACK_COMMITS_MAX])
+    commits: list[dict[str, Any]] = []
+    spent = 2  # the list's brackets
+    for entry, item in zip(evidence_dicts(head, None), head):
+        row = shape_evidence_item(
+            {**entry, "lines": [list(r) for r in item.lines or ()] or None}
+        )
+        row["llm_description"] = _clip(row["llm_description"], SEARCH_DESCRIPTION_CHARS)
+        body = (entry["commit"].get("body") or "").strip()
+        row["body"] = _clip(body, SEARCH_BODY_CHARS) if body else None
+        cost = _compact_len(row) + (1 if commits else 0)
+        if spent + cost > SEARCH_PAYLOAD_BUDGET:
+            break
+        commits.append(row)
+        spent += cost
+    return commits, len(items) - len(commits)
+
+
+def _fallback_answer(
+    target: Target,
+    evidence: list[CommitEvidence],
+    level: str,
+    status: str,
+    *,
+    completing: bool,
+    reason: str | None = None,
+    error_code: str | None = None,
+) -> dict:
+    """The card-less answer of a fast-intent miss (plan 81 section 4.3).
+
+    ``{"status", "target", "completing", "reason"?, "error_code"?,
+    "commits", "commits_omitted"}``; ``commits`` are the bundle's at
+    ``level`` (:func:`card_commits` over :func:`_card_items`).
+    """
+    answer: dict[str, Any] = {
+        "status": status,
+        "target": target_dict(target),
+        "completing": completing,
+    }
+    if reason is not None:
+        answer["reason"] = reason
+    if error_code is not None:
+        answer["error_code"] = error_code
+    commits, omitted = card_commits(_card_items(evidence, level))
+    answer["commits"] = commits
+    answer["commits_omitted"] = omitted
+    return answer
+
+
+def _relay_phase(
+    job: _Generation,
+    sent: set[int],
+    progress: Callable[[int, str], None] | None,
+) -> None:
+    """Send the progress steps ``job`` has reached and ``sent`` lacks, from this thread.
+
+    Step 2 only when the job describes any commit, as on the inline path.
+    The job itself never gets ``progress``: the MCP channel works only on
+    the request's worker thread.
+    """
+    if progress is None:
+        return
+    phase = job.phase
+    describing = job.describing
+    if phase >= 2 and describing and 2 not in sent:
+        sent.add(2)
+        progress(2, f"describing {describing} commits")
+    if phase >= 3 and 3 not in sent:
+        sent.add(3)
+        progress(3, "generating card")
+
+
+def _await_generation(
+    job: _Generation,
+    deadline: float | None,
+    progress: Callable[[int, str], None] | None,
+) -> Literal["done", "stopped", "timeout"]:
+    """Wait for ``job`` in ticks of :data:`_GENERATION_TICK_SEC`, relaying its progress.
+
+    Returns ``"done"`` once its outcome is set, ``"stopped"`` as soon as
+    the project's stop event is set (without waiting for a provider call to
+    return), and ``"timeout"`` at ``deadline`` (``None``: no limit).
+    """
+    sent: set[int] = set()
+    while True:
+        _relay_phase(job, sent, progress)
+        if job.done.is_set():
+            return "done"
+        if job.stop.is_set():
+            return "stopped"
+        tick = _GENERATION_TICK_SEC
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return "timeout"
+            tick = min(remaining, tick)
+        job.done.wait(tick)
+
+
+def _job_card(
+    outcome: Generated | Hit,
+    target: Target,
+    evidence: list[CommitEvidence],
+    *,
+    started: bool,
+    mark_generated: bool,
+    resolution: DepthResolution | None,
+) -> dict:
+    """The card of a finished job, formatted with this caller's own evidence and target.
+
+    ``generated`` is true only for the call that started the job. A
+    :class:`Generated` card says "built to keep the deeper card" only when
+    the job lifted its level; a :class:`Hit` is served as the hit branch
+    serves a row, and nothing is started for it.
+    """
+    if isinstance(outcome, Hit):
+        row = outcome.row
+        card = _format_response(
+            target,
+            row.rationale,
+            _card_items(evidence, row.level),
+            row.cached_at,
+            generated=False if mark_generated else None,
+            completing=False,
+            context_stale=row.context_stale,
+            **_partial_fields(row),
+        )
+        return _with_depth(card, resolution, row.level, evidence)
+    card = _format_response(
+        target,
+        outcome.rationale,
+        _card_items(evidence, outcome.level),
+        outcome.cached_at,
+        generated=started if mark_generated else None,
+        partial=bool(outcome.waiting),
+        describing=len(outcome.waiting),
+        completing=outcome.completing,
+        context_stale=False,
+    )
+    return _with_depth(
+        card,
+        resolution,
+        outcome.level,
+        evidence,
+        SERVED_KEPT if outcome.lifted else SERVED_CACHED,
+    )
+
+
+def _waited_card(
+    target: Target,
+    evidence: list[CommitEvidence],
+    provider: str,
+    model: str | None,
+    level: str,
+    seen: CachedCard | None,
+    *,
+    wait_sec: float,
+    before_generate: Callable[[], None] | None,
+    allow_description: Callable[[], bool] | None,
+    min_depth: str,
+    review_scope: ReviewScope | None,
+    target_range: tuple[int, int] | None,
+    owner: int | None,
+    owner_max: int | None,
+    progress: Callable[[int, str], None] | None,
+    mark_generated: bool,
+    resolution: DepthResolution | None,
+) -> dict:
+    """Step 7 of plan 81 section 4.3: the bounded wait of a fast-intent miss.
+
+    ``level`` is the requested (pre-lift) level. A recent failure of these
+    commits answers ``not_generated`` / ``failed_recently``; a full
+    registry ``not_generated`` / ``busy``. Otherwise a job is started or
+    joined and waited for until ``wait_sec`` has passed: its card is
+    returned, its error raised as a new one (:func:`_waiter_error`), and a
+    timeout answers ``generating`` with ``completing: true`` (a stop of
+    the project: ``completing: false``). A joiner whose starter was refused
+    starts its own job, under its own ``before_generate``. An exception
+    from ``before_generate`` propagates.
+    """
+    lifted = _lifted_level(level, seen, evidence)
+    code = _recent_failure(
+        _generation_key(target, provider, model, lifted), ring0_fingerprint(evidence)
+    )
+    if code is not None:
+        return _fallback_answer(
+            target,
+            evidence,
+            lifted,
+            "not_generated",
+            completing=False,
+            reason="failed_recently",
+            error_code=code,
+        )
+    deadline = time.monotonic() + wait_sec
+    while True:
+        begun = _start_generation(
+            target,
+            evidence,
+            provider,
+            model,
+            level,
+            seen,
+            before_generate=before_generate,
+            min_depth=min_depth,
+            allow_description=allow_description,
+            review_scope=review_scope,
+            target_range=target_range,
+            owner=owner,
+            owner_max=owner_max,
+        )
+        if begun is None:
+            return _fallback_answer(
+                target,
+                evidence,
+                lifted,
+                "not_generated",
+                completing=False,
+                reason="busy",
+            )
+        job, started = begun
+        state = _await_generation(job, deadline, progress)
+        if state != "done":
+            return _fallback_answer(
+                target,
+                evidence,
+                lifted,
+                "generating",
+                completing=state == "timeout",
+            )
+        outcome = job.outcome
+        if outcome == REFUSED:
+            continue  # the starter's budget refused it; this caller's decides now
+        break
+    if outcome == STOPPED:
+        return _fallback_answer(
+            target, evidence, lifted, "generating", completing=False
+        )
+    if isinstance(outcome, BaseException):
+        raise _waiter_error(outcome)
+    return _job_card(
+        outcome,
+        target,
+        evidence,
+        started=started,
+        mark_generated=mark_generated,
+        resolution=resolution,
+    )
+
+
+def _joined_card(
+    job: _Generation,
+    target: Target,
+    evidence: list[CommitEvidence],
+    *,
+    progress: Callable[[int, str], None] | None,
+    mark_generated: bool,
+    resolution: DepthResolution | None,
+) -> dict | None:
+    """Step 6 of plan 81 section 4.3: a blocking caller waits on a running job.
+
+    No time limit; the project's stop event raises at once. ``None`` when
+    the job was refused before it ran: the caller then runs its own inline
+    path.
+
+    Raises
+    ------
+    WhyGraphError
+        The project was removed meanwhile.
+    RationaleGenerationError, GenerationNotPermitted
+        The job failed (:func:`_waiter_error`).
+    """
+    if _await_generation(job, None, progress) == "stopped":
+        raise WhyGraphError("the project was removed")
+    outcome = job.outcome
+    if outcome == STOPPED:
+        raise WhyGraphError("the project was removed")
+    if outcome == REFUSED:
+        return None
+    if isinstance(outcome, BaseException):
+        raise _waiter_error(outcome)
+    return _job_card(
+        outcome,
+        target,
+        evidence,
+        started=False,
+        mark_generated=mark_generated,
+        resolution=resolution,
+    )
+
+
 def rationale_card(
     target: Target,
     evidence: list[CommitEvidence],
@@ -1575,6 +1960,9 @@ def rationale_card(
     target_range: tuple[int, int] | None = None,
     level: str = DEFAULT_LEVEL,
     resolution: DepthResolution | None = None,
+    wait_sec: float | None = None,
+    owner: int | None = None,
+    owner_max: int | None = None,
 ) -> dict:
     """The rationale card of ``target`` from ``evidence``: cached, or generated and cached.
 
@@ -1639,6 +2027,16 @@ def rationale_card(
         ``any_cached_depth``, and the card gains ``depth`` and ``deeper``
         (a ``not_cached`` miss does not). The caller passes its
         ``cached_only`` as ``cached_only``.
+    wait_sec : float, optional
+        Set (by :func:`card_wait_for`) for a fast intent: a miss is built by
+        a background job (:func:`_start_generation`) and waited for at most
+        this long, then answered without a card (plan 81 section 4.3).
+        ``None`` (default) waits for the full card: such a caller joins a
+        running job of these lines at least as deep, else generates inline
+        as before. Ignored with ``force_refresh`` and ``cached_only``.
+    owner, owner_max : optional
+        Passed to :func:`_start_generation`: who the job counts against and
+        how many jobs that owner may have.
 
     Returns
     -------
@@ -1652,7 +2050,12 @@ def rationale_card(
         call starts nothing. A generated card that could not be stored
         (a deeper card of the same lines landed meanwhile,
         :func:`~whygraph.mcp.rationale_cache.store_cached`) is served as is
-        and starts nothing.
+        and starts nothing. With ``wait_sec`` a miss may instead answer
+        without a card (:func:`_fallback_answer`): ``status``
+        ``"generating"`` (the wait ran out, ``completing: true``, or the
+        project was removed, ``completing: false``) or ``"not_generated"``
+        (``reason`` ``"busy"``, or ``"failed_recently"`` with its
+        ``error_code``), each with ``commits`` and ``commits_omitted``.
 
     Notes
     -----
@@ -1675,7 +2078,9 @@ def rationale_card(
         (``reason="budget_exceeded"``) - raised before ``before_generate``,
         so no budget is charged.
     RationaleGenerationError
-        The generator failed.
+        The generator failed (also a background job this call waited for).
+    WhyGraphError
+        A blocking call's joined job was ended by the project's removal.
     """
     if not evidence:
         raise NoEvidenceError(_NO_EVIDENCE_MESSAGE, code="no_evidence")
@@ -1742,6 +2147,8 @@ def rationale_card(
         if loose is None:
             return {"status": "not_cached", "target": target_dict(target)}
         return _with_depth(loose[0], resolution, loose[1], evidence)
+    # Plan 81 section 4.3 step 3 (stale and shallow serving, 4.6) goes here,
+    # only with wait_sec set and not force_refresh, before the refusals.
     if note is not None:
         note("rationale cache " + ("bypassed" if force_refresh else "miss"))
 
@@ -1755,9 +2162,46 @@ def rationale_card(
     blocked = usage_blocked()
     if blocked is not None:
         raise GenerationNotPermitted(reason=BUDGET_EXCEEDED, scope=blocked)
+    if wait_sec is not None and not force_refresh:
+        return _waited_card(
+            target,
+            evidence,
+            provider,
+            pinned_model,
+            level,
+            seen,
+            wait_sec=wait_sec,
+            before_generate=before_generate,
+            allow_description=allow_description,
+            min_depth=min_depth,
+            review_scope=review_scope,
+            target_range=target_range,
+            owner=owner,
+            owner_max=owner_max,
+            progress=progress,
+            mark_generated=mark_generated,
+            resolution=resolution,
+        )
+    level = _lifted_level(level, seen, evidence)
+    if not force_refresh:
+        # A blocking caller joins a running job of these lines at least as
+        # deep; a queued one is not joined (its re-lookup finds this card).
+        job = _running_generation(
+            _generation_key(target, provider, pinned_model, level)
+        )
+        if job is not None:
+            card = _joined_card(
+                job,
+                target,
+                evidence,
+                progress=progress,
+                mark_generated=mark_generated,
+                resolution=resolution,
+            )
+            if card is not None:
+                return card
     if before_generate is not None:
         before_generate()
-    level = _lifted_level(level, seen, evidence)
     # What the card includes (plan 62 section 13.4), chosen before anything
     # is described: only these commits are described, rendered and counted.
     bundle = card_bundle_for(evidence, config.rationale, level)
@@ -2013,6 +2457,7 @@ def _brief(
     evidence: list[CommitEvidence] | None = None,
     intent: str | None = None,
     depth: str | None = None,
+    wait_sec: float | None = None,
 ) -> RationaleCard:
     """The non-linked half of :func:`whygraph_rationale_brief`.
 
@@ -2033,6 +2478,9 @@ def _brief(
     intent, depth : str or None, optional
         As for :func:`whygraph_rationale_brief`; resolved here, after the
         evidence and before the cache lookup.
+    wait_sec : float or None, optional
+        Passed to :func:`rationale_card`; only the registered tool sets it
+        (:func:`card_wait_for`).
 
     Returns
     -------
@@ -2068,6 +2516,7 @@ def _brief(
         note=note,
         review_scope=_local_review_scope(target),
         target_range=(target.line_start, target.line_end),
+        wait_sec=wait_sec,
     )
 
 
@@ -2197,7 +2646,9 @@ def _rationale_brief_read(
     ``{"status": "no_evidence", "target", "notes"}`` is returned. The same
     holds for ``plans`` (compact pointers to the committed plans that
     built the code, never fed to the card, omitted when empty or on a
-    ``cached_only`` miss).
+    ``cached_only`` miss). For a fast intent a local miss waits at most
+    :data:`CARD_WAIT_SEC` (:func:`card_wait_for`) and may answer
+    ``generating`` or ``not_generated``, also with notes and plans.
     """
     progress, note = _client_channel(ctx)
     target = resolve_target(
@@ -2249,6 +2700,7 @@ def _rationale_brief_read(
             progress=progress,
             note=note,
             evidence=evidence,
+            wait_sec=card_wait_for(intent),
         )
     except NoEvidenceError:
         if not notes and not plans:

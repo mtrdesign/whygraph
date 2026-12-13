@@ -156,7 +156,7 @@ of the file is yours. Overrides for an agent you did not select are ignored with
 **Rules**
 
 - Only files WhyGraph ships can be overridden. A path that matches none is reported as a probable typo
-  and not installed. To add a file of your own, write it into the agent's folder as before.
+  and not installed. To add a file of your own, write it into the agent's folder.
 - An override cannot contain WhyGraph's block markers (`BEGIN`/`END` comments of a shared file).
 - Limits: 64 KiB per file, 100 entries (folders count), 1 MiB in total, 8 folders deep. Files must be
   UTF-8 text; a line-ending style or a leading byte-order mark is normalized.
@@ -339,7 +339,7 @@ database. `SessionStart` delivers the platform's project-wide notes and `PostToo
 pushed file (only its path is sent; an unpushed or untracked file gets none). Only
 [link-trusted](platform-projects.md#notes) notes are delivered, the same budget and once-per-session
 dedupe apply, and the answers are cached for five minutes, so a slow or unreachable platform costs
-the agent nothing. A checkout linked before this release gets the hooks after one **Update agent
+the agent nothing. A checkout linked before 2.11.0 gets the hooks after one **Update agent
 files**.
 
 **Limits.**

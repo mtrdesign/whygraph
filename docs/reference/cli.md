@@ -55,7 +55,7 @@ Explorer and Chat per project and a per-project HTTP MCP endpoint at `/mcp/<slug
 command the Docker runtime runs inside the image.
 
 !!! warning "Development only when run natively"
-    In this release the supported way to run the portal is the Docker runtime, which publishes it on
+    The supported way to run the portal is the Docker runtime, which publishes it on
     `127.0.0.1` only. Run natively, `whygraph portal` is for development: shared folders come only
     from `WHYGRAPH_SHARED_FOLDERS`, and a non-loopback `--host` is refused unless `--dev-expose` is
     given, because local mode has no login. The compose bundle for

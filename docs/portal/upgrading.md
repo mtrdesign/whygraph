@@ -78,7 +78,7 @@ you come from:
   production platform you can also subscribe the GitHub App to **Issue comment** and **Pull request
   review comment** (see [The GitHub App](../deploy/production.md#the-github-app)); it works without
   them. See [WhyGraph 2.10.0](../releases/2.10.0.md).
-- **From 2.10.0**, the agent harness is rebuilt, so this release is marked as needing manual steps:
+- **From 2.10.0**, the agent harness is rebuilt, so it is marked as needing manual steps:
   `whygraph update` prints the release notes and stops, and you re-run it with `--force` after you have
   read them. There are no database changes. Then open each project's Settings > Agents and run **Update
   agent files**, and confirm what it lists. The old slash commands (planning, implementing, reviewing, writing

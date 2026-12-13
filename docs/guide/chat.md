@@ -287,7 +287,7 @@ So a question in words that no single commit holds returns the closest commits a
 A word matches its other forms (`retry`, `retries`, `retried`), and a `"quoted phrase"` must appear as
 written. A path, an area or a time window narrows the search before the ranking, so a commit outside
 them never takes a place in the list. A search with a path or an area and no words lists the newest
-commits first, as before.
+commits first.
 
 A commit description can be long, so a result holds only the rows that fit (about eight described
 commits). The first of the rows that do not fit are named in `withheld` with their SHA and subject, best

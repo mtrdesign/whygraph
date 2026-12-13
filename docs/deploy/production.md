@@ -471,7 +471,7 @@ admin, the platform configuration with its self-check and update status, and the
 page - is on its own page: [Platform administration](administration.md).
 
 - **Keep two admins.** The last admin can't be demoted, and there is no recovery path for a locked-out
-  admin in this release.
+  admin.
 - **Reading an organization is a grant.** An admin who is not a member of an organization has no access
   to it until they use **Open as reader** on its page in the panel: a **60-minute**, read-only (GET
   requests only) grant for that administrator and that organization, shown to the people there by a

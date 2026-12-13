@@ -20,7 +20,7 @@ someone meant to do, while the commits and PRs say what was built.
 - **Check it before you commit it.** A committed plan is **shared verbatim**, local paths included (a
   home directory in a command, for example). Review the text first. If git ignores the plans folder, the
   plan never reaches the repository, so set `[plans].dir` to a tracked folder.
-- **Old drafts.** Plans that earlier versions kept in `.whygraph/plans/` are not read any more. Copy
+- **Old drafts.** Plans in `.whygraph/plans/` are not read. Copy
   one into the plans folder to share it.
 
 !!! warning "A `docs/` folder may be a static-site source"

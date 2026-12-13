@@ -263,7 +263,7 @@ checkout is behind the default branch, the Overview shows an info notice that sa
 as of your last `git fetch`, because local scans never fetch.
 
 If the default branch cannot be resolved, branch flagging is off and every commit is treated as on the
-default branch - the same behaviour as before this existed - and the walk covers the checked-out branch only.
+default branch, and the walk covers the checked-out branch only.
 
 **What this means in practice:** unmerged work on a feature branch is excluded by design from
 velocity numbers, area history, and the [chat assistant's](chat.md#statistics-are-aggregate-only)

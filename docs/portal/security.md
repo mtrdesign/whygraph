@@ -88,7 +88,7 @@ the checks change:
 - **Headers.** Every response carries `X-Frame-Options: DENY`, a `frame-ancestors 'none'` content
   security policy, `Referrer-Policy: same-origin` and `nosniff`; `/api` responses and any response
   that sets a cookie are `no-store`; over `https` there is HSTS with `includeSubDomains`. A full
-  script content security policy is not part of this release.
+  script content security policy is not set.
 - **Throttling.** Password sign-in failures are limited per account and address, GitHub sign-in starts
   and callbacks, setup and reset per address, adding members per organization (60 an hour, so the
   add form cannot be used to probe which usernames have accounts), and imports per organization (30

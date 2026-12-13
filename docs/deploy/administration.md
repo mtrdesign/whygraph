@@ -49,7 +49,7 @@ administration and nothing else; the people who use organizations sign in with G
 land on `/admin`.
 
 Keep at least two administrators, one of them a GitHub account. The last admin cannot be demoted, and
-there is no recovery path for a locked-out one in this release.
+there is no recovery path for a locked-out one.
 
 ## The modules
 

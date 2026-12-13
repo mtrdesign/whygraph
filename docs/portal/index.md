@@ -6,7 +6,7 @@ evidence and rationale to your coding agents over HTTP MCP at `/mcp/<slug>`.
 
 You start it once with `whygraph up`, open it in a browser, and add repositories from the Projects
 page - a folder you share, or a checkout you link to a project on a team's
-[platform](platform-projects.md). There is no per-repo setup command: the portal does what `whygraph init` used to do, with a
+[platform](platform-projects.md). There is no per-repo setup command: the portal initializes the repository itself, with a
 preview of every file it will touch.
 
 ```mermaid

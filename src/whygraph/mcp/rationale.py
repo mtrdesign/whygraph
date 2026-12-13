@@ -93,6 +93,7 @@ from .rationale_depth import (
     resolve_for_target,
 )
 from .rationale_cache import (
+    CONTEXT_REFRESH_COMMITS,
     AcceptSubset,
     CachedCard,
     _now_iso,
@@ -148,6 +149,9 @@ CARD_WAIT_SEC = 10
 
 FALLBACK_COMMITS_MAX = 8
 """The most commits a card-less answer carries (``commits``)."""
+
+STALE_ADDED_MAX = 3
+"""The most new Ring 0 commits a row may lack and still be served at once (plan 81 D4)."""
 
 _generations_lock = threading.Lock()
 _generations: dict[_CompletionKey, "_Generation"] = {}
@@ -276,8 +280,17 @@ class RationaleCard(_RationaleCardRequired, total=False):
     (the card's commits, Ring 0 first, compact as in
     ``whygraph_evidence_for`` plus a cut ``body``; see
     :func:`card_commits`) and ``commits_omitted``, and never ``evidence``.
-    ``changed_since`` (the same shape) is reserved for a stale card served
-    at once. ``notes`` (confirmed project notes, member-written data) is
+
+    A fast-intent read (no ``cached_only``) may also get a cached card at
+    once (plan 81 section 4.6) with ``stale``: ``true`` when the target's
+    own lines got 1 to 3 new commits since the card was written, which
+    ``changed_since`` lists (the same shape as ``commits``); ``false`` when
+    the card is shallower than asked for or its context went stale (its
+    ``depth`` block and ``context_stale`` say which). Either way
+    ``completing`` says whether a regeneration was started. Any other card
+    built here without ``cached_only`` has neither key.
+
+    ``notes`` (confirmed project notes, member-written data) is
     attached by the registered MCP tool only, on every non-linked outcome;
     the Explorer, Chat and the ``/api/v1`` response never carry it.
     ``plans`` (plan refs, compact) is attached by the MCP tool and the
@@ -2241,6 +2254,201 @@ def _joined_card(
     )
 
 
+def _grown_items(
+    target: Target,
+    evidence: list[CommitEvidence],
+    seen: CachedCard,
+    need: int,
+    *,
+    followed: bool,
+) -> list[CommitEvidence] | None:
+    """The new Ring 0 items of a grown row (plan 81 section 4.6, D4), or ``None``.
+
+    Only the row that was at the key (never one the lookup just followed
+    there), at least ``need`` deep, whose trusted stored Ring 0
+    (:meth:`~whygraph.mcp.rationale_cache.CachedCard.ring0_delta`) lacks 1
+    to :data:`STALE_ADDED_MAX` current SHAs. A row that also lost SHAs
+    qualifies only for a symbol target of its own symbol
+    (:func:`subset_same_symbol`) whose lost SHAs are all in ``HEAD``'s
+    history (:func:`subset_removed_reachable`). Any doubt is ``None``.
+    """
+    if followed or seen.depth is None or seen.depth < need:
+        return None
+    delta = seen.ring0_delta(evidence)
+    if delta is None:
+        return None
+    added, removed = delta
+    if not 1 <= len(added) <= STALE_ADDED_MAX:
+        return None
+    if removed:
+        if not subset_same_symbol(target, seen):
+            return None
+        try:
+            if not subset_removed_reachable(removed):
+                return None
+        except Exception:  # noqa: BLE001 - fail closed: the miss path decides
+            _log.debug("removed Ring 0 SHAs unreadable; not served", exc_info=True)
+            return None
+    items: list[CommitEvidence] = []
+    taken: set[str] = set()
+    for item in evidence:
+        sha = item.commit.sha
+        if item.source in LINE_LEVEL_SOURCES and sha in added and sha not in taken:
+            taken.add(sha)
+            items.append(item)
+    return items
+
+
+def _regenerate_served(
+    target: Target,
+    evidence: list[CommitEvidence],
+    provider: str,
+    model: str | None,
+    level: str,
+    seen: CachedCard,
+    *,
+    before_generate: Callable[[], None] | None,
+    allow_description: Callable[[], bool] | None,
+    min_depth: str,
+    review_scope: ReviewScope | None,
+    target_range: tuple[int, int] | None,
+    owner: int | None,
+    owner_max: int | None,
+) -> bool:
+    """Start or join the regeneration of a row served at once; whether one runs.
+
+    ``False``, with nothing started, when the caller may not spend
+    (:func:`_may_spend`), a job of these commits failed inside the cooldown
+    (:func:`_recent_failure`), the registry is full, or
+    :func:`_start_generation` raises (a ``before_generate`` refusal; on a
+    platform an API error): the served card then says ``completing: false``.
+    """
+    if not _may_spend():
+        return False
+    lifted = _lifted_level(level, seen, evidence)
+    key = _generation_key(target, provider, model, lifted)
+    if _recent_failure(key, ring0_fingerprint(evidence)) is not None:
+        return False
+    try:
+        begun = _start_generation(
+            target,
+            evidence,
+            provider,
+            model,
+            level,
+            seen,
+            before_generate=before_generate,
+            min_depth=min_depth,
+            allow_description=allow_description,
+            review_scope=review_scope,
+            target_range=target_range,
+            owner=owner,
+            owner_max=owner_max,
+            evidence_head=_head_sha(),
+        )
+    except Exception as exc:  # noqa: BLE001 - the served card says completing: false
+        _log.info(
+            "the served rationale card of %s:%d-%d is not regenerated: %s",
+            target.path,
+            target.line_start,
+            target.line_end,
+            exc,
+        )
+        return False
+    return begun is not None
+
+
+def _served_at_once(
+    target: Target,
+    evidence: list[CommitEvidence],
+    provider: str,
+    model: str | None,
+    level: str,
+    seen: CachedCard | None,
+    *,
+    followed: bool,
+    min_depth: str,
+    before_generate: Callable[[], None] | None,
+    allow_description: Callable[[], bool] | None,
+    review_scope: ReviewScope | None,
+    target_range: tuple[int, int] | None,
+    owner: int | None,
+    owner_max: int | None,
+    mark_generated: bool,
+    resolution: DepthResolution | None,
+    note: Callable[[str], None] | None,
+) -> dict | None:
+    """Step 3 of plan 81 section 4.3: the rejected row ``seen``, served at once (4.6).
+
+    For a fast intent only. Two kinds of row qualify; a legacy row never does:
+
+    - **grown** (D4, :func:`_grown_items`): served with ``stale: true`` and
+      ``changed_since``, the new Ring 0 commits in the shape of
+      :func:`card_commits`;
+    - **shallow or context-stale** (D11): an exact or followed row whose
+      fingerprint is the current Ring 0 and that missed only because it is
+      shallower than ``min_depth`` or has :data:`CONTEXT_REFRESH_COMMITS`
+      or more newer context commits; served as it is (its own ``depth``
+      block and ``context_stale``) with ``stale: false``.
+
+    Either way one regeneration is started or joined
+    (:func:`_regenerate_served`), and ``completing`` says whether it was. A
+    partial row keeps ``partial`` / ``describing`` and starts no completion
+    (the regeneration replaces it). ``level`` is the requested (pre-lift)
+    level. ``None`` when ``seen`` qualifies for neither: the miss path goes on.
+    """
+    if seen is None or seen.depth is None:
+        return None
+    need = depth_of(min_depth)
+    changed: list[CommitEvidence] | None = None
+    if seen.evidence_fingerprint == ring0_fingerprint(evidence):
+        if (
+            seen.depth >= need
+            and seen.context_newer(evidence) < CONTEXT_REFRESH_COMMITS
+        ):
+            return None  # not a miss on depth or context
+    else:
+        changed = _grown_items(target, evidence, seen, need, followed=followed)
+        if changed is None:
+            return None
+    completing = _regenerate_served(
+        target,
+        evidence,
+        provider,
+        model,
+        level,
+        seen,
+        before_generate=before_generate,
+        allow_description=allow_description,
+        min_depth=min_depth,
+        review_scope=review_scope,
+        target_range=target_range,
+        owner=owner,
+        owner_max=owner_max,
+    )
+    card = _format_response(
+        target,
+        seen.rationale,
+        _card_items(evidence, seen.level),
+        seen.cached_at,
+        generated=False if mark_generated else None,
+        completing=completing,
+        context_stale=seen.context_newer(evidence) > 0,
+        **_partial_fields(seen),
+    )
+    card = _with_depth(card, resolution, seen.level, evidence)
+    card["stale"] = changed is not None
+    if changed is not None:
+        card["changed_since"] = card_commits(changed)[0]
+    else:
+        _card_read_detail.set("shallow_served")
+    if note is not None:
+        note(
+            "rationale cache hit (" + ("shallow" if changed is None else "stale") + ")"
+        )
+    return card
+
+
 def rationale_card(
     target: Target,
     evidence: list[CommitEvidence],
@@ -2360,6 +2568,10 @@ def rationale_card(
         project was removed, ``completing: false``) or ``"not_generated"``
         (``reason`` ``"busy"``, or ``"failed_recently"`` with its
         ``error_code``), each with ``commits`` and ``commits_omitted``.
+        Before that, a rejected row that grew by 1 to
+        :data:`STALE_ADDED_MAX` Ring 0 commits, or that missed only on
+        depth or context, is served at once with ``stale`` (and, when
+        grown, ``changed_since``) and one regeneration (:func:`_served_at_once`).
 
     Notes
     -----
@@ -2380,7 +2592,8 @@ def rationale_card(
         false (``reason`` from its ``llm_block``) or while the bound usage
         sink reports an exhausted hard-stopped budget
         (``reason="budget_exceeded"``) - raised before ``before_generate``,
-        so no budget is charged.
+        so no budget is charged. With ``wait_sec``, a row served at once is
+        returned instead, with ``completing: false``.
     RationaleGenerationError
         The generator failed (also a background job this call waited for).
     WhyGraphError
@@ -2398,6 +2611,7 @@ def rationale_card(
     config = get_config()
     provider, pinned_model = config.cache_identity("rationale")
     cached: CachedCard | None = None
+    followed = False
     if force_refresh:
         # The row this card replaces: a deeper one of the same lines is
         # regenerated at its own depth below, never overwritten shallower.
@@ -2411,7 +2625,7 @@ def rationale_card(
             min_depth=min_depth,
             accept_subset=accept_subset,
         )
-        cached, seen = found.card, found.seen
+        cached, seen, followed = found.card, found.seen, found.followed
     if cached is not None:
         if note is not None:
             note("rationale cache hit")
@@ -2461,8 +2675,31 @@ def rationale_card(
         if loose is None:
             return {"status": "not_cached", "target": target_dict(target)}
         return _with_depth(loose[0], resolution, loose[1], evidence)
-    # Plan 81 section 4.3 step 3 (stale and shallow serving, 4.6) goes here,
-    # only with wait_sec set and not force_refresh, before the refusals.
+    if wait_sec is not None and not force_refresh:
+        # Plan 81 section 4.3 step 3: a grown or shallow row is served at
+        # once, before the refusals (a caller that may not spend gets it
+        # with completing: false).
+        served = _served_at_once(
+            target,
+            evidence,
+            provider,
+            pinned_model,
+            level,
+            seen,
+            followed=followed,
+            min_depth=min_depth,
+            before_generate=before_generate,
+            allow_description=allow_description,
+            review_scope=review_scope,
+            target_range=target_range,
+            owner=owner,
+            owner_max=owner_max,
+            mark_generated=mark_generated,
+            resolution=resolution,
+            note=note,
+        )
+        if served is not None:
+            return served
     if note is not None:
         note("rationale cache " + ("bypassed" if force_refresh else "miss"))
 

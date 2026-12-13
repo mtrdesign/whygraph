@@ -584,10 +584,15 @@ class CacheLookup:
         (stale, too shallow, or too many newer context commits; possibly a
         row it just moved there by following the symbol), for
         :func:`store_cached`'s ``seen``. ``None`` when the key holds no row.
+    followed : bool
+        Whether ``seen`` is a row this lookup just moved to the key by
+        following the symbol (its Ring 0 equals the current one, or the
+        subset rule accepted it), rather than the row that was at the key.
     """
 
     card: CachedCard | None
     seen: CachedCard | None = None
+    followed: bool = False
 
 
 def _rank(target: Target):  # noqa: ANN202 - a sort key
@@ -821,7 +826,9 @@ def lookup_card(
         if moved is None:
             return CacheLookup(None, seen)
         hit = _judge(moved, evidence, need, accept_subset)
-        return CacheLookup(hit) if hit is not None else CacheLookup(None, moved)
+        if hit is not None:
+            return CacheLookup(hit)
+        return CacheLookup(None, moved, followed=True)
 
 
 def lookup_cached(

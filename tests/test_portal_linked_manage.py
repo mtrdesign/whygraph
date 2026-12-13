@@ -179,6 +179,7 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     # ... and so do suggested notes (plan 72).
     ("GET", f"/api/projects/{SLUG}/note-suggestions", None),
     ("POST", f"/api/projects/{SLUG}/note-suggestions", None),
+    ("GET", f"/api/projects/{SLUG}/note-suggestions/estimate", None),
     # ... and the search index (plan 75 section 5.8).
     ("GET", f"/api/projects/{SLUG}/search-index", None),
     ("POST", f"/api/projects/{SLUG}/search-index/rebuild", None),

@@ -8,6 +8,7 @@ synthesize a structured rationale card.
 
 from __future__ import annotations
 
+import contextvars
 import dataclasses
 import functools
 import logging
@@ -65,6 +66,7 @@ from .evidence import (
     split_by_push_status,
 )
 from .rationale_depth import (
+    INTENTS,
     SERVED_CACHED,
     SERVED_KEPT,
     DepthResolution,
@@ -1534,7 +1536,109 @@ def _brief(
     )
 
 
+CARD_OUTCOMES: tuple[str, ...] = (
+    "hit",
+    "hit_subset",
+    "stale_served",
+    "shallow_served",
+    "generated",
+    "generated_partial",
+    "generating",
+    "not_generated",
+    "not_cached",
+    "no_evidence",
+    "linked",
+    "error",
+)
+"""The outcome words of the ``card read`` log line (plan 81, 4.1)."""
+
+_card_read_detail: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "whygraph_card_read_detail", default=None
+)
+"""Outcome the card cannot show (``hit_subset``, ``shallow_served``).
+
+:func:`rationale_card` may set it during a read; the registered tool reads and
+resets it, so it never leaks into the next call.
+"""
+
+
+def card_read_outcome(answer: dict[str, Any], *, linked: bool = False) -> str:
+    """Name the outcome of one card read for the log line.
+
+    Parameters
+    ----------
+    answer : dict
+        The tool's answer.
+    linked : bool, optional
+        Whether the bound project is linked to a platform.
+
+    Returns
+    -------
+    str
+        One of :data:`CARD_OUTCOMES` (never ``error``).
+    """
+    status = answer.get("status")
+    if status in ("not_cached", "no_evidence", "generating", "not_generated"):
+        return str(status)
+    if linked:
+        return "stale_served" if answer.get("stale") else "linked"
+    if answer.get("generated"):
+        return "generated_partial" if answer.get("partial") else "generated"
+    detail = _card_read_detail.get()
+    if detail in CARD_OUTCOMES:
+        return str(detail)
+    return "stale_served" if answer.get("stale") else "hit"
+
+
 def _rationale_brief_tool(
+    path: str | None = None,
+    line_start: int | None = None,
+    line_end: int | None = None,
+    qualified_name: str | None = None,
+    force_refresh: bool = False,
+    cached_only: bool | None = None,
+    intent: IntentInput = None,
+    depth: DepthInput = None,
+    ctx: Context | None = None,
+) -> RationaleCard:
+    """The registered ``whygraph_rationale_brief``; logs one ``card read`` line.
+
+    Runs :func:`_rationale_brief_read` and writes one ``INFO`` line,
+    ``card read outcome=<word> intent=<word|none> ms=<int>``, never a path,
+    SHA or argument. Signature and answer are those of the read.
+    """
+    started = time.monotonic()
+    token = _card_read_detail.set(None)
+    outcome = "error"
+    try:
+        answer = _rationale_brief_read(
+            path=path,
+            line_start=line_start,
+            line_end=line_end,
+            qualified_name=qualified_name,
+            force_refresh=force_refresh,
+            cached_only=cached_only,
+            intent=intent,
+            depth=depth,
+            ctx=ctx,
+        )
+        project = current_project()
+        outcome = card_read_outcome(
+            answer,  # type: ignore[arg-type]
+            linked=project is not None and project.remote is not None,
+        )
+        return answer
+    finally:
+        _card_read_detail.reset(token)
+        _log.info(
+            "card read outcome=%s intent=%s ms=%d",
+            outcome,
+            intent if intent in INTENTS else "none",
+            int((time.monotonic() - started) * 1000),
+        )
+
+
+def _rationale_brief_read(
     path: str | None = None,
     line_start: int | None = None,
     line_end: int | None = None,

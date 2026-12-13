@@ -1,10 +1,10 @@
 # LLM providers
 
-WhyGraph calls an LLM in three places. All three default to `[llm].model`, and each can override it:
+WhyGraph calls an LLM in three roles. Each defaults to `[llm].model` and can override it:
 
 | Role | Config | What it does |
 |---|---|---|
-| Analysis | `[analyze]` | Writes a per-commit description of the diff during a scan. |
+| Analysis | `[analyze]` | Writes a per-commit description of the diff during a scan. It also drafts the [project purpose](../guide/notes.md#project-purpose), and is the default model of [Suggest notes](../guide/notes.md#suggested-notes) and of **Suggest with AI** in Settings > Areas, where the admin can pick another one. |
 | Rationale | `[rationale]` | Writes the five-section rationale card, for MCP, the Explorer, and chat. |
 | Chat | `[chat]` | Drives the [chat assistant](../guide/chat.md). |
 
@@ -59,13 +59,10 @@ provider, with `provider = "..."` or a `"provider/model"` value. The full preced
     `[llm.<provider>]`.
 
 In the portal, keys are entered under Settings and stored encrypted; they are write-only in the UI and
-never written into your repository. Each provider has a key card there: project admins (and owners, on
-the defaults) see when the key was last used and can **Test** it. A test asks the provider whether the
-stored key works without spending tokens - Anthropic's, OpenAI's and DeepSeek's model listings, and
-OpenRouter's key endpoint (its model listing needs no key, so it would prove nothing); a custom base
-URL is tested at that URL. `ollama` has no key to test. Tests are limited to 10 per person and 60 per
-organization an hour. A key in an imported `whygraph.toml` is moved into the encrypted store
-and never read again. **Variables in your shell do not reach the portal.**
+never written into your repository. Each provider has a key card there with a **Test** button; see
+[Keys and tokens](../portal/security.md#keys-and-tokens) for what a test does. A key in an imported `whygraph.toml` is moved into the encrypted store
+and never read again. **Variables in your shell do not reach the portal**
+([why](../portal/security.md#keys-and-tokens)).
 
 See [Configuration](configuration.md) for every key.
 
@@ -124,7 +121,7 @@ Timeouts default higher than the hosted providers because local inference is slo
 
 ## Embeddings for semantic search { #embeddings }
 
-A project in [semantic search mode](../guide/chat.md#search-modes) embeds its commits and each
+A project in [semantic search mode](../guide/search.md#search-modes) embeds its commits and each
 search with the provider and model of [`[search]`](configuration.md#search). Anthropic and DeepSeek
 offer no embeddings API, so a project that uses one of them for its other roles needs an OpenAI or
 OpenRouter key, or Ollama, for this.
@@ -153,7 +150,7 @@ provider reported, and a cost. What a provider reports decides how that cost is 
 |---|---|---|
 | `anthropic` | Input (cache reads and cache writes included), output, and the cache read and write counts | **Estimated** from the price table |
 | `openai` | Input, output, cached input, and reasoning tokens when the model reports them | **Estimated** from the price table |
-| `deepseek` | Input, output, cache hits, and reasoning tokens when reported | **Estimated** from the bundled table for `deepseek-flash` and `deepseek-v4-pro`, at DeepSeek's **peak** rates: off-peak is half price, so an off-peak call is estimated at up to twice what it cost. An override can set another rate |
+| `deepseek` | Input, output, cache hits, and reasoning tokens when reported | **Estimated** from the bundled table for `deepseek-flash`, `deepseek-v4-flash`, `deepseek-v4-flash-vision-exp` and `deepseek-v4-pro`, at DeepSeek's **peak** rates: off-peak is half price, so an off-peak call is estimated at up to twice what it cost. An override can set another rate |
 | `openrouter` | Input, output, cache reads and writes, reasoning tokens | **Provider-reported**: the `cost` OpenRouter charged. On a BYOK request OpenRouter's own charge excludes the upstream provider's, so WhyGraph adds the upstream inference cost to it |
 | `ollama` | Input and output tokens only | **Unpriced**: a local model has no bill |
 
@@ -170,9 +167,8 @@ Three rules sit on top of that:
 - **A model with no price is `unpriced`.** Its tokens still count, its cost does not, and it is
   not counted toward [budgets](../portal/usage.md#budgets-and-the-hard-stop). An organization can add a
   price for it on the Usage & cost page's Prices tab.
-- **A custom endpoint is never priced from the bundled table.** If a provider's `base_url` or `host`
-  is changed (an OpenAI-compatible gateway, an Ollama daemon, a proxy), the other end may be a
-  different service with different rates, so only an organization's own price override applies. An
+- **A custom endpoint is never priced from the bundled table**; see
+  [Usage & cost](../portal/usage.md#custom-endpoint-pricing). An
   OpenRouter id such as `anthropic/claude-sonnet-4` is priced by the model behind it when no cost was
   reported.
 
@@ -184,10 +180,10 @@ It depends on the role:
   still records the full git and GitHub history, and descriptions backfill lazily once the key works.
 - **Rationale** degrades gracefully. Evidence tools keep working; the rationale card is what you lose.
 - **Chat** fails per turn, loudly. There is nothing useful to return without a model, so the turn
-  surfaces an error naming the environment variable it needs.
+  surfaces a `no_llm_key` error that names the provider whose key is missing.
 - **Search embeddings** degrade gracefully. A search answers by keyword and its result says why
   (`no_key`, `timeout`, `provider_error`); see
-  [When the provider fails](../guide/chat.md#semantic-fallback).
+  [When the provider fails](../guide/search.md#semantic-fallback).
 
 ## Adding a provider
 

@@ -44,6 +44,7 @@ What is **not** recorded:
   usage is recorded with no tokens and no cost.
 - **A [linked project](platform-projects.md)'s calls** on your local portal. They run on the platform,
   which records them against the connection's owner. Your local portal records nothing for them.
+- **Agent endpoint calls.** The production [agent endpoint](agent-endpoint.md) has no usage sink: its tools never call a model, so a call records no row.
 - **Anything the provider bills you for outside WhyGraph**, and your own provider's discounts.
 
 Figures are for a **calendar month in UTC**; the page says when the month resets, in your browser's
@@ -62,10 +63,10 @@ made it. A later price change never rewrites old months.
 
 A model with no price is **unpriced**. That includes Ollama and any model that is not in the
 table. DeepSeek models are priced at DeepSeek's **peak** rates, so an off-peak call is estimated at
-up to twice what it cost; an override can set a different rate. **A provider whose
-`base_url` or `host` you changed is never priced from the bundled table**, because the other end may
-be a different service with other rates; only your own [price override](#prices-and-overrides)
-applies. The Usage & cost page and the Budgets tab say how many calls were unpriced, and unpriced
+up to twice what it cost; an override can set a different rate. <a id="custom-endpoint-pricing"></a>**A provider whose
+`base_url` or `host` you changed** (an OpenAI-compatible gateway, an Ollama daemon, a proxy) **is never
+priced from the bundled table**, because the other end may be a different service with other rates;
+only your own [price override](#prices-and-overrides) applies. The Usage & cost page and the Budgets tab say how many calls were unpriced, and unpriced
 calls never count toward a budget. See
 [What each provider reports](../reference/llm-providers.md#what-each-provider-reports).
 
@@ -154,21 +155,21 @@ and the top budget is called the **Portal budget** (the **Organization budget** 
 
 ## Search embeddings { #search-embeddings }
 
-A project in [semantic search mode](../guide/chat.md#search-modes) calls an embedding provider. Every
+A project in [semantic search mode](../guide/search.md#search-modes) calls an embedding provider. Every
 such call is a row with the task `embed`, shown as **Search embeddings** in the task filter, on the
 Calls tab and on the project's Overview.
 
 | Call | When | Source | Attributed to | Subject |
 |---|---|---|---|---|
 | Index update | One row for each batch of at most 64 commits | `scan` (counted under **scans started**) | The member who saved the Search section or pressed **Update index**; **System** when a scan end or a search started it | `search-index` |
-| Search | One row for each semantic search of the chat assistant | `chat` (counted under **interactive**) | The person whose chat searched | `search-query`, never the words of the search |
+| Search | One row for each semantic search, from the chat assistant or an agent's history search | `chat` (counted under **interactive**), `mcp` (the local `whygraph_search_history` tool) or `agent` (a search through a linked machine's connection) | The person whose chat or connection searched | `search-query`, never the words of the search |
 
 An embedding row has input tokens only: there is no output, cache or reasoning figure. The bundled
 table prices OpenAI's `text-embedding-3-small` and `text-embedding-3-large`, and
 `openai/text-embedding-3-small` on OpenRouter; when OpenRouter's answer carries its own cost, that
 cost is used. Ollama and every
-other model are **unpriced** unless you add a [price override](#prices-and-overrides), and a changed
-`base_url` or `host` is never priced from the bundled table, as for every other call.
+other model are **unpriced** unless you add a [price override](#prices-and-overrides), and the
+[custom-endpoint rule](#custom-endpoint-pricing) applies as for every other call.
 
 **Budgets apply.** An embedding call counts against the organization's and the project's budget, and
 against the member's when a member is charged. A System row counts against the organization's and
@@ -227,12 +228,6 @@ A call already sent to the provider finishes, so spend can overshoot by the call
 `[analyze].max_workers` for a scan or for one rationale card, plus the card itself, and one
 anywhere else).
 
-A rationale card on a project with undescribed commits describes them first, so with the default
-per-member limits one member's agents get about 7 cold cards per hour (an estimate). A completion of
-a partial card counts as a second card. Cards on commits that are already described cost no
-descriptions, and **Describe core** is the remedy. See
-[Agent limits](../deploy/production.md#agent-limits).
-
 Everything the stop refuses answers **`403 budget_exceeded`** with a `scope` of `org`, `project` or
 `member`. The notice on the project's pages, in Chat and beside **Generate rationale** says whose
 budget it is. On the project's pages and in Chat it also says when the month resets and what to do:
@@ -278,7 +273,7 @@ Nothing is sent outside the portal: no email, no Slack, no webhook.
 ## Prices and overrides
 
 WhyGraph ships a price table with each release (the Prices tab shows its date) for the Anthropic,
-OpenAI and DeepSeek models it knows (DeepSeek at its peak rates), per million tokens: input, output,
+OpenAI, DeepSeek and OpenRouter models it knows (DeepSeek at its peak rates; OpenRouter at the prices it lists), per million tokens: input, output,
 cache reads and cache writes. An embedding model has an input price only. An owner or admin can **override** the price of any provider and model
 for their organization (to match a negotiated rate, to price DeepSeek at its off-peak rate or a
 custom-endpoint model, or to correct a model the table lacks), and **revert** it to the bundled
@@ -301,7 +296,7 @@ A card at either level is one model call, recorded as one usage row against the 
 ## Agent calls that count as failed
 
 The call counters of [Agent activity](agents.md#agent-activity) are separate from this ledger: they
-count calls, never money. Two rules about the note tools:
+count calls, never money. Three rules about the note tools:
 
 - A `whygraph_propose_note` call refused with `note_limit` (a cap on agent proposals), `note_invalid`
   or `note_unsupported` counts as a **failed** call on purpose, so an agent that keeps hitting the cap shows
@@ -314,6 +309,9 @@ count calls, never money. Two rules about the note tools:
   `note_invalid` refusal in Chat is a failed call like any other.
 
 Neither tool records a usage row: proposing and reading notes never call a model.
+
+How many cold cards an agent gets per hour under the default limits is described under
+[Agent limits](../deploy/production.md#agent-limits).
 
 ## Retention and deletion
 

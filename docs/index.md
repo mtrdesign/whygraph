@@ -43,7 +43,7 @@ it there - and serves that story to any AI editor over MCP, or to you in the Why
 
     ---
 
-    Every project gets a standard HTTP MCP endpoint on the portal. any agent that speaks MCP over HTTP can call it, and
+    Every project gets a standard HTTP MCP endpoint on the portal. Any agent that speaks MCP over HTTP can call it, and
     the portal wires Claude Code and Cursor for you.
 
     [:octicons-arrow-right-24: Wire your editor](guide/editors.md)
@@ -85,6 +85,38 @@ it there - and serves that story to any AI editor over MCP, or to you in the Why
     analysis of a target repo, reading the same cached data your scans write.
 
     [:octicons-arrow-right-24: WhyGraph as a service](deploy/service.md)
+
+-   :material-note-text-outline:{ .lg .middle } __Notes and team instructions__
+
+    ---
+
+    Your team records decisions and constraints once. Agents read them before they change code.
+
+    [:octicons-arrow-right-24: Project notes](guide/notes.md)
+
+-   :material-clipboard-list-outline:{ .lg .middle } __Planning a change__
+
+    ---
+
+    A checked plan that you approve before the agent changes anything.
+
+    [:octicons-arrow-right-24: Planning a change](guide/planning.md)
+
+-   :material-text-search:{ .lg .middle } __Searching the history__
+
+    ---
+
+    Find the commits that answer a topic, by keyword or by meaning.
+
+    [:octicons-arrow-right-24: Search](guide/search.md)
+
+-   :material-file-document-multiple-outline:{ .lg .middle } __Sharing plans__
+
+    ---
+
+    Commit plans so the portal links them to the code and pull requests they shaped.
+
+    [:octicons-arrow-right-24: Sharing plans](guide/plans.md)
 
 </div>
 

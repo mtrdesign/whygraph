@@ -12,7 +12,7 @@ sources.
 
 !!! note "A pipeline that was removed"
     Versions before 2.11 installed a pipeline of slash commands that planned and implemented a task.
-    It is gone. [Removed in 2.11](#removed-in-211) says what replaced each part. `/wg-plan` is not the
+    It is gone. [Removed features](#removed-in-211) says what replaced each part. `/wg-plan` is not the
     old pipeline: it runs only when you type it, and it writes one plan for the task, of about 15 steps at most.
 
 ## Working with an agent { #working-with-an-agent }
@@ -21,7 +21,7 @@ When you [set up a project](../portal/projects.md#set-up) and pick Claude Code o
 installs three kinds of file. The [Connecting agents](../portal/agents.md#what-gets-written) page lists
 the paths.
 
-- **The block.** About 40 lines that the agent reads in every session: `.claude/CLAUDE.md` for Claude
+- **The block.** About 90 lines that the agent reads in every session (about 50 for Cursor, which has no defect or plan lines): `.claude/CLAUDE.md` for Claude
   Code, `.cursor/rules/whygraph.mdc` (an always-on rule) for Cursor.
 - **The skill `wg-why`.** It reads the recorded reasons for code before the agent changes the code.
 - **The skill `wg-note`.** It proposes a [project note](notes.md) after you correct the agent.
@@ -36,7 +36,9 @@ the paths.
 
 The block tells the agent to:
 
-- use **CodeGraph**, not grep, to find code, and to call `codegraph_explore` once for each question;
+- use **CodeGraph**, not grep, to find code, to call `codegraph_explore` one time at most for each question in the main session, and
+  not to run the `codegraph` command itself. Only when the session start says that the index is
+  behind `HEAD` does it check new code with grep;
 - run `wg-why` before it changes existing code, and to use `Read` and `Edit` for source files, not
   `Bash`, so that the notes for a file reach the agent;
 - keep **protected behaviour**: a constraint or a risk on a card, and a confirmed note. When the task
@@ -54,7 +56,9 @@ The block tells the agent to:
   disputed decisions, after which it does the task without a plan and lists your answers in a
   `Decisions:` line of its report. It recommends the plan for the sensitive areas, a public API and
   work over several sessions (for the last one, the deep plan), and the questions for the rest. It asks in the question dialog when it
-  can, waits for your answer, and offers the paths once for each task;
+  can, asks about 3 decisions at most, waits for your answer, and offers the paths once for each task.
+  It does not offer them for a defect with a known cause, or during a `/wg-plan` or `/wg-plan-deep`
+  run. If you decline both paths, it uses its own defaults and names each one under `Follow-ups`;
 - end a task that changed files with the [hand-off report](#the-hand-off-report), and not say that the
   work is complete before it runs a command after its last change;
 - stop after two failed attempts at the same problem, and make a new plan or ask you.
@@ -109,10 +113,16 @@ steps. For a new UI file, which has no card, it does only these:
 
 `wg-note` proposes one [project note](notes.md) through `whygraph_propose_note`. The agent uses it
 when you correct it on protected behaviour, or when you say "remember that", "from now on" or "never do
-this" about the code. It proposes only a rule that you stated or confirmed, never a guess of the agent.
+this" about the code. You can also call it yourself, for example `/wg-note <what to remember>`.
+It proposes only a rule that you stated or confirmed, never a guess of the agent.
 A personal preference ("I prefer short answers") stays in the agent's own memory, not in a note. A note holds a fact about the code that other team
-members need, never a personal preference, code or a secret. The note waits in the portal until a
-member confirms it. Until then, no agent reads it.
+members need, never a personal preference, code or a secret. The note waits on the project's Notes page until
+a member confirms it. Until then, no agent reads it.
+
+The skill chooses the kind (`decision`, `constraint`, `gotcha`, `convention` or `instruction`) and one
+anchor (a symbol, a file or lines, an area, or the whole project), calls `whygraph_propose_note` one
+time, and tells you the note number. On a checkout [linked to a platform](../portal/platform-projects.md#notes) the note goes to the platform, the
+review link is a platform URL, and a note about code that is not pushed yet is filed on a wider anchor.
 
 `wg-note` also proposes a [team instruction](notes.md#team-instructions) (kind `instruction`): a rule
 for how all the team's agents work, such as "write each report as a short list". The agent first makes
@@ -144,6 +154,13 @@ Models: <the tier of each step>
 Unknowns: <what the checks cannot show, or "none">
 ```
 
+Other lines appear when they apply:
+
+- `Decisions:` lists your answers after the two-path questions, and, after a
+  [deep plan](#wg-plan-deep), each `- Decided:` line of the log.
+- `Parked:` lists each parked step of a deep plan with its question.
+- `Review: not run` means the `wg-reviewer` agent did not start, so no one read the diff.
+
 Read `Not verified` and `Unknowns` first: they list what you still have to check.
 
 ### Where a constraint comes from { #where-a-constraint-comes-from }
@@ -163,7 +180,7 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
 
 ### What happens { #wg-plan-flow }
 
-1. **The agent writes a plan file** in `docs/plans/` (or your [`[plans].dir`](#sharing-plans)). It
+1. **The agent writes a plan file** in `docs/plans/` (or your [`[plans].dir`](plans.md#sharing-plans)). It
    finds the code with CodeGraph, reads the cards of at most 3 targets with `wg-why`, looks for code
    that already does the task, and can send up to 3 read-only `wg-scout` agents to answer questions
    about the code. Each constraint of a step is copied word for word from its card or note, with its
@@ -176,7 +193,9 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
    up to 4 at a time, each with 2 to 4 options and its default first; your answers become rows of
    "Resolved decisions". Then it shows the path, a verdict (BUILD, SIMPLIFY or DROP) and one line for
    each step, and one dialog asks for your approval and whether it can commit each step. A plan of more
-   than 15 steps adds the option "Move steps to Follow-ups", which names the steps it would move. It changes
+   than 15 steps adds the option "Move steps to Follow-ups", which names the steps it would move. With
+   "Change the plan" the agent makes your change, checks the plan again and asks again. A decision that
+   you leave without an answer stays under "Open questions" with the agent's default. It changes
    no code before your answer. In a headless run (`claude -p`) it asks the same questions in text. You can change the plan file first: a `Model` line or a step.
 4. **The agent does the steps** in order. Step 1 is the failing tests of the acceptance items, written
    before any code; after each step it runs that step's `Verify` command, and with commits allowed it
@@ -194,8 +213,8 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
    and the plan lines.
 
 To continue a plan in a new session, or after `/clear` or `/resume`, type `/wg-plan <plan file name>`.
-The agent reads the log, runs the `Verify` command of each completed step again, and asks you before
-it goes on. A run that stopped, at a limit or at your request, goes on when you say so: the agent
+The agent reads the log, shows you the `Verify` and `Check` commands, and asks you before it runs any
+command. After your answer it runs the `Verify` command of each completed step again and goes on. A run that stopped, at a limit or at your request, goes on when you say so: the agent
 writes a `- Resumed:` line with the date and the reason in the log and sets `Status` back to APPROVED.
 The checker counts failed attempts and stops only after that line, so each step gets two new attempts. The [hooks](#wg-plan-hooks) stay on after `/clear` and `/resume`.
 
@@ -251,19 +270,31 @@ The notes of a file reach the reviewer only through the hook, so the lens needs 
 | Limit | Value |
 |---|---|
 | Steps in one plan | About 15, as advice. A task gets one plan; for more steps the approval dialog lets you keep them or move some under "Follow-ups" (verdict SIMPLIFY) |
-| Attempts at a step | 2, then the agent stops and asks you |
+| Attempts at a step | 2, then `plan_check.py` prints `STOP` and the agent stops and asks you |
 | `wg-scout` agents | 3 in one round, 2 rounds |
+| Lines of a deep plan above its log | About 250, as advice |
 | Review rounds | 2; the second only after a correction |
 
 ### The plan file { #wg-plan-file }
 
-The plan is a Markdown file in the format that the [Plans page](#the-plans-page) already reads. The
-header holds `Status` (PROPOSAL, APPROVED, DONE or STOPPED), `Approved`, `Commits`, `Base`
-(the commit the work started from), `Red` (the commit of the failing tests, or `none`), `Verdict`,
-`Objective` and `Non-goals`. The sections are Acceptance (each item with a `Check` command), Regression
-tests, Steps, Open questions and the Implementation log. Each step has `Files`, `Change`, `Depends on`,
-`Constraints to preserve`, `Model` and `Verify` lines. The full rules ship beside the skill in
-`.claude/skills/wg-plan/plan-format.md`.
+The plan is a Markdown file in the format that the [Plans page](plans.md#the-plans-page) already reads. The
+full rules ship beside the skill in `.claude/skills/wg-plan/plan-format.md`, and `plan_check.py`
+checks them.
+
+| Part | Fields | Notes |
+|---|---|---|
+| Header | `Status` (PROPOSAL, APPROVED, DONE or STOPPED), `Verdict` (BUILD, SIMPLIFY or DROP), `Objective`, `Non-goals` | Required |
+| Header, after approval | `Approved`, `Commits` (yes or no), `Base` (the commit the work started from) | Required once the plan is APPROVED or DONE |
+| Header, other | `Red` (the commit of the failing tests, or `none`); `Depth: deep`; `Audit` (a date or `lead`) | `Depth` and `Audit` belong to a [deep plan](#wg-plan-deep); it must have `Audit` once approved |
+| Sections | Acceptance (each item with a `Check` command), Steps, Open questions, Implementation log | Required |
+| Sections, other | Terms (each name in backticks, "means", the meaning), Regression tests, Not verified, Resolved decisions (a rejected option is a row, with the reason) | Optional |
+| Sections of a deep plan | Assumptions, Baseline | Required for `Depth: deep` |
+| Each step | `Files`, `Change`, `Model`, `Verify` | Required |
+| Each step, other | `Depends on`, `Constraints to preserve`; for a UI step `Copy from`, `Missing`, `States`; for a deep plan `Covers` (the acceptance items that the step proves) | `Covers` is required in a deep plan, and each item must be covered |
+| The mark `(new)` | After a path in `Files` | Marks a file that does not exist yet. While the plan is a PROPOSAL, the checker warns about a path that is not in the project and has no mark |
+
+A plan has 15 steps as advice. A deep plan has 250 lines above its log as advice. The checker warns
+above either number; it never refuses the plan.
 
 ### Who does each step { #wg-plan-models }
 
@@ -275,6 +306,9 @@ Each step has a `Model` line: the tier, the step type and a short reason.
 | Step 1, the failing tests | `sonnet (test)` | a `wg-worker` agent (Sonnet) that sees the acceptance items, not the agent's plan for the code |
 | A mechanical change, or one file against a fixed rule | `sonnet (<type>)` | a `wg-worker` agent |
 | A decision, logic, UI, or a step that needs the one before | `lead (<type>)` | the agent in your session |
+
+`wg-reviewer` and `wg-auditor` have no `model` line in their files, so they run on your session's
+model. `wg-scout` is Haiku and `wg-worker` is Sonnet.
 
 The agent runs the `Verify` command itself after each worker reports. When an agent does not start,
 or its step fails, the agent in your session does the step. Change a `Model` line to `lead` before you
@@ -367,6 +401,10 @@ and type `/wg-plan-deep <plan file name>`.
 | A file or a caller that the plan does not name, in a folder of the plan | A change to an acceptance item, a `Check` command or a non-goal | Delete data, or run a migration outside the tests |
 | A `Verify` command that does not run | A conflict with a constraint, a card or a note | Change the failing tests of step 1 |
 | Another way to the same result | A new package, or a file outside the folders of the plan | Go around a refusal of a hook or a permission |
+| | A test of step 1 that is wrong (it parks the step that needs the test, not step 1) | Skip a failing test, or remove an assertion |
+| | A behaviour for the user that the plan does not describe | |
+| | A project instruction or a skill that tells the agent to stop or to ask | |
+| | A hook or a permission that refuses an action the step needs | |
 | | Any other choice that changes the behaviour or the scope | |
 
 When it parks a step, it takes that step's code out and goes on with each step that does not depend on
@@ -414,220 +452,52 @@ Each part can be turned off without a change to WhyGraph:
 
 | Part | How to turn it off |
 |---|---|
-| The defect lines and the suggestion of a plan | Delete the lines from the block in `.claude/CLAUDE.md` |
+| The defect lines and the two paths | Delete the lines from the block in `.claude/CLAUDE.md` |
 | The failing tests first | Delete step 1 from the proposal and write `Red: none` |
 | An agent | Delete its file in `.claude/agents/`, or set a step's `Model` line to `lead` |
-| The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep: `ask`, `edit`, `red`, `stop`, `ui` |
+| The hooks | `WHYGRAPH_PLAN_HOOKS=off` in the shell that starts `claude`, or a list of the ones to keep (see the table below) |
+
+`WHYGRAPH_PLAN_HOOKS` is read by `plan_hook.py`. Unset or empty, every gate is on. A comma list keeps
+only the gates it names:
+
+| Value | Gate it keeps |
+|---|---|
+| `edit` | The [approval gate](#wg-plan-hooks), and the typed approval (the `UserPromptSubmit` hook) |
+| `red` | The test lock after the `Red` commit |
+| `stop` | The stop gate |
+| `ask` | The question gate of a deep plan |
+| `ui` | The UI reminder |
+
+The approval gate and the test lock share the edit hook, so it stays installed when either `edit` or `red` is in the list.
 
 **Update agent files** asks before it puts a deleted file back.
 
 ## Sharing plans with your team { #sharing-plans }
 
-A plan can be any markdown file that you or your agent write: a design note, a step list, the outcome
-of a planning session. To share it, **put it in the repository's plans folder**, `docs/plans` by
-default (the [`[plans].dir`](../reference/configuration.md#plans) key), and commit it with your change
-like any other file. WhyGraph never writes a plan for you, and it never runs `git add` or `git commit`.
+Commit a plan file to the repository's plans folder and WhyGraph indexes it from `HEAD`, so agents see it beside the history and people read it on the Plans page.
+[Sharing plans](plans.md) covers committing a plan, how it is linked to code, where it appears and the Plans page.
 
-Once a plan is committed, each scan indexes it from `HEAD`'s git objects, never from the working tree.
-Agents then see it as a pointer beside the history they already fetch, and people can read it on the
-[Plans page](#the-plans-page). A plan is **intent, ranked below commits and PRs**: it says what
-someone meant to do, while the commits and PRs say what was built.
+<a id="publishing"></a><a id="plan-links"></a><a id="pushing-plans"></a><a id="the-plans-page"></a>
 
-### Committing a plan { #publishing }
+## Removed features { #removed-in-211 }
 
-- **Name it with a stem.** The file name is the plan's name: `fix-login-bug.md` is the plan
-  `fix-login-bug`. Two people who plan "Fix login bug" can both pick that stem, so rename one plan
-  before you commit it.
-- **Link it to the code.** Add `WhyGraph-Plan: <stem>` to the pull request description (and to a
-  commit message, when you like). See [How a plan is linked to code](#plan-links).
-- **Check it before you commit it.** A committed plan is **shared verbatim**, local paths included (a
-  home directory in a command, for example). Review the text first. If git ignores the plans folder, the
-  plan never reaches the repository, so set `[plans].dir` to a tracked folder.
-- **Old drafts.** Plans that earlier versions kept in `.whygraph/plans/` are not read any more. Copy
-  one into the plans folder to share it.
+WhyGraph 2.11 replaced the planning and implementing pipeline with the block, two skills and, for Claude Code, [`/wg-plan`](#wg-plan) and [`/wg-plan-deep`](#wg-plan-deep). **Update agent files** removes the installed copies of the old files and asks first about one that you edited. Plans that the old tool wrote into `.whygraph/plans/` stay where they are and nothing reads that folder; move a plan you still want into [`[plans].dir`](plans.md#sharing-plans) and commit it. Each row keeps the address of its old section.
 
-!!! warning "A `docs/` folder may be a static-site source"
-    MkDocs renders every `.md` under its docs folder, and Docusaurus treats a docs folder the same way,
-    so the default `docs/plans` can publish your plans on the project's documentation site, and a
-    plan with a broken link can fail a strict build. Set `[plans].dir` to a folder outside the site,
-    or exclude it (MkDocs: `exclude_docs: plans/`). This repository does the latter.
-
-Plan files are skipped (and counted in the scan's summary line) when their name is not a stem
-(`a-z`, `0-9` and `-`, at most 80 characters, starting with a letter or digit), when they look like
-secrets (`secret*`, `credential*`, `id_rsa*`, `*.pem`, `*.key`), or when they are not regular files.
-At most 500 plans are indexed, bodies are stored up to 512 KiB, and secret-shaped lines are removed
-(the Plans page says how many).
-
-### How a plan is linked to code { #plan-links }
-
-Three links are stored, and the scan finds them without a model:
-
-- **A commit link.** A line `WhyGraph-Plan: <stem>` in a commit message. You add it yourself, or ask
-  your agent to add it to the commits it makes.
-- **A PR link.** The same line in a pull request description.
-- **A path link.** A repository file that the plan text names and that exists at `HEAD`. This links a
-  plan to a file even when no commit names it.
-
-Only the line `WhyGraph-Plan:` counts: there are no aliases such as `Plan:` or `Refs:`, so a repository
-that already uses those words gets no false links. A value may be the stem, a path or a file name; it
-is reduced to the stem, and at most five values are read per message. A link to a stem that is not
-indexed yet is kept, because the plan may be published later.
-
-At read time a plan reaches a piece of code in one of four ways, strongest first:
-
-| Link | Meaning |
-|---|---|
-| `commit` | A commit on that code's own lines names the plan |
-| `pr` | A PR that contains such a commit names the plan |
-| `declared` | A step's `Files:` range of the plan, or a row of its decisions table, declares a change to that code, and the plan is `shipped` (beside a rationale card), with a change to the file behind it |
-| `file` | The plan names the file; shown in file-level answers only |
-
-Text that is only a copy of WhyGraph's own output never makes a link: the constraints and risks an
-agent quotes from rationale cards, the Prior art section, and paths named in Non-goals, Boundaries
-or "No change needed" lines.
-
-**Derived status.** A plan's status is computed from its links when it is read, never taken from the
-plan's own `Status:` line (which nothing updates):
-
-| Status | Meaning |
-|---|---|
-| `shipped` | An implementing commit is on the default branch, or a linked PR is merged |
-| `in_flight` | An implementing commit exists or a linked PR is open, but nothing has reached the default branch |
-| `not_implemented` | Nothing implements it yet, including a plan whose only links are closed, unmerged PRs |
-
-A commit or PR that **only adds the plan file** is a publishing link: WhyGraph keeps and shows it, but
-it does not count toward status. Sharing a plan early in a docs-only PR therefore leaves it
-`not_implemented` until a later commit or PR changes code and names it. A plan that has left `HEAD`
-shows as no longer in the repository.
-
-On the Platform, a plan becomes `in_flight` through a `WhyGraph-Plan:` line in an open PR's
-description; commit trailers count once the commit reaches the default branch, because the Platform
-reads only that branch. A plan shows beside a rationale card only when commits or a PR on that code's
-own lines name it, or when it is `shipped` and a step or decision declares a change to that code.
-
-### Where plans appear and how to push them { #pushing-plans }
-
-1. **The Platform, and every linked checkout, sees a plan only once it is merged into the
-   repository's default branch**, after the next sync (the push webhook, or the hourly check). A
-   `WhyGraph-Plan:` line in an open PR's description is recorded early and connects when the plan file
-   is merged. See [Projects from a platform](../portal/platform-projects.md#plans).
-2. **The recommended flow.** Write the plan into the plans folder, `git add` it with
-   the code on your feature branch, push, open the PR **with `WhyGraph-Plan: <stem>` in its
-   description**, and merge.
-3. **Put the line in the PR description even when your commits carry the trailer.** A squash merge
-   drops the per-step commits from the default branch, and a merged linked PR is what makes the plan
-   `shipped`.
-4. **To share a plan before building it**, commit it alone and merge a
-   small docs-only PR. It shows as `not_implemented` until a later PR names it.
-5. **On a local project, plans follow the checked-out branch.** Switching away from the branch that
-   holds a plan hides it from agents until you switch back. Nothing is lost: the rows are kept.
-
-### The Plans page { #the-plans-page }
-
-Each local or production project has a read-only **Plans** page at `/p/<slug>/plans`, in the sidebar
-after Notes. It lists the plans your team committed, newest change first, with a status badge, the
-plan's path and its objective. The tabs filter by status (**All**, **Shipped**, **In flight**, **Not
-implemented**), and the search box filters by text; both are in the address, so a filtered view can be
-bookmarked. A plan opens above the list with its whole text, its linked commits (and whether each is
-on the default branch), its PRs and the paths it names. People reading the page spend no tokens: the
-bounds on what agents get (see [Using WhyGraph](mcp-usage.md#plans)) do not apply to it.
-
-When indexing is off the page says so and points to **Settings > Plans**. The Explorer's **Rationale**
-tab shows a **Related plans** block under a card when the card has any, each a link to the Plans page
-that opens at the step or decision it names. A project [linked to a platform](../portal/platform-projects.md)
-has no local Plans page: open it on the Platform, where the plans are indexed.
-
-To turn indexing off, or to read another folder, use **Settings > Plans** or set
-[`[plans].dir`](../reference/configuration.md#plans).
-
-## Removed in 2.11 { #removed-in-211 }
-
-WhyGraph 2.11 removed the planning and implementing pipeline and its commands: `/whygraph-plan`,
-`/whygraph-implement`, `/whygraph-review` (with its reviewer agent), `/whygraph-claude-md`,
-`/whygraph-note`, `/rationale` and `/whygraph-ui-check`, the planner, researcher, implementor and
-evaluator agents, and the plan tool. **Update agent files** removes the installed copies; it asks
-first about a file that you edited. The sections below keep their old addresses, so that a link to
-one still lands here. Your agent now plans in its own way. To bring the recorded reasons into a plan,
-ask it to run [`wg-why`](#wg-why) first, and to put what it found into the plan.
-
-Plans that the old tool wrote into `.whygraph/plans/` stay where they are. Nothing reads that folder
-any more, so move a plan you still want into [`[plans].dir`](#sharing-plans) and commit it.
-
-### The pipeline { #the-pipeline }
-
-`/whygraph-plan` and `/whygraph-implement` are gone. Use your agent's own planning mode, with
-[`wg-why`](#wg-why) for the recorded reasons, and the [hand-off report](#the-hand-off-report) to see
-what was and was not checked.
-
-### Plan review { #plan-review }
-
-There is no plan reviewer. Ask your agent to run `wg-why` on the code the plan changes, and compare
-the constraints it finds with the plan.
-
-### The plan check { #the-plan-check }
-
-There is no plan check. The hand-off report lists what the agent verified, and what it did not.
-
-### The dry run { #the-dry-run }
-
-There is no dry run of a plan. The hand-off report names the command that the agent ran and its result.
-
-### Verify evidence { #verify-evidence }
-
-There is no verify-evidence record. The `Verified` line of the hand-off report holds the command and
-its result.
-
-### The red run of a Test first step { #the-red-run-of-a-test-first-step }
-
-WhyGraph no longer plans test-first steps. Ask your agent for that order in the task.
-
-### Running unattended { #running-unattended }
-
-WhyGraph has no unattended run. The block stops an agent after two failed attempts at the same
-problem, so that it asks you instead of looping.
-
-### Consent { #consent }
-
-The consent rules belonged to the planner's research sources. The sources are gone, and so are the
-consent rules.
-
-### Sources that reach an outside service { #sources-that-reach-an-outside-service }
-
-Research sources are gone, so no WhyGraph file tells an agent to search an outside service. The tools
-an agent calls are the ones in the [MCP reference](../reference/mcp.md).
-
-### Best practices from the web { #best-practices-from-the-web }
-
-The web source is gone. WhyGraph no longer starts a web search for an agent.
-
-### Evaluation { #evaluation }
-
-There is no evaluator agent. The hand-off report replaces its verdict with the agent's own account of
-what it verified.
-
-### The polish run { #the-polish-run }
-
-There is no polish run.
-
-### UI evidence { #ui-evidence }
-
-WhyGraph no longer captures screens. For UI files, `wg-why` asks the agent to reuse a shared component
-it finds in the code, and the hand-off report has three UI lines.
-
-### Capturing behind a login { #capturing-behind-a-login }
-
-Screen capture is gone, and so is its login support. See [UI evidence](#ui-evidence).
-
-### End-to-end tests { #end-to-end-tests }
-
-WhyGraph no longer runs or writes end-to-end tests for a plan.
-
-### Differences between editors { #differences-between-editors }
-
-Claude Code and Cursor get the same block and the same two skills. Claude Code also gets
-[`/wg-plan`](#wg-plan) and [`/wg-plan-deep`](#wg-plan-deep), their four agents and hooks, and the block's
-defect and plan lines, and [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md). In a project with
-both agents, Cursor also lists the two plan skills and `wg-claude-md`, because it reads
-`.claude/skills/`, but these are written for Claude Code, and the agents and the hooks work in Claude
-Code only. VS Code and Codex are no longer supported; see
-[Wiring your editor](editors.md).
+| What | Removed in | Use instead |
+|---|---|---|
+| <a id="the-pipeline"></a>The commands `/whygraph-plan`, `/whygraph-implement`, `/whygraph-review`, `/whygraph-claude-md`, `/whygraph-note`, `/rationale` and `/whygraph-ui-check`, the planner, researcher, implementor and evaluator agents, and the plan tool | 2.11 | [`/wg-plan`](#wg-plan) for a plan, [`wg-why`](#wg-why) for the recorded reasons, [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md) for `CLAUDE.md`, and the [hand-off report](#the-hand-off-report) for what was and was not checked |
+| <a id="plan-review"></a>The plan reviewer | 2.11 | The read-only `wg-auditor` agent of [`/wg-plan-deep`](#wg-plan-deep-planning) audits a deep plan before you approve it, and one `wg-reviewer` reads the diff of a `/wg-plan` run ([What happens](#wg-plan-flow)) |
+| <a id="the-plan-check"></a>The plan check | 2.11 | `/wg-plan` runs `plan_check.py`, which checks the plan's form ([What happens](#wg-plan-flow)) |
+| <a id="the-dry-run"></a>The dry run of a plan | 2.11 | Nothing; the hand-off report names the command that the agent ran and its result |
+| <a id="verify-evidence"></a>The verify-evidence record | 2.11 | Nothing; the `Verified` line of the hand-off report holds the command and its result, and each `/wg-plan` step has a `Verify` command ([What happens](#wg-plan-flow)) |
+| <a id="the-red-run-of-a-test-first-step"></a>The red run of a Test first step | 2.11 | `/wg-plan` step 1 writes the failing tests before any code ([What happens](#wg-plan-flow)) |
+| <a id="running-unattended"></a>The unattended run | 2.11 | [`/wg-plan-deep`](#wg-plan-deep) plans with you first and then does the steps without a question |
+| <a id="consent"></a>The consent rules of the planner's research sources | 2.11 | Nothing; the sources are gone, and so are the consent rules |
+| <a id="sources-that-reach-an-outside-service"></a>Research sources that reach an outside service | 2.11 | Nothing; no WhyGraph file tells an agent to search an outside service, and the tools an agent calls are the ones in the [MCP reference](../reference/mcp.md) |
+| <a id="best-practices-from-the-web"></a>Best practices from the web | 2.11 | Nothing; WhyGraph does not start a web search for an agent |
+| <a id="evaluation"></a>The evaluator agent | 2.11 | The hand-off report holds the agent's own account of what it verified, and the `wg-reviewer` agent reads the diff of a `/wg-plan` run |
+| <a id="the-polish-run"></a>The polish run | 2.11 | Nothing |
+| <a id="ui-evidence"></a>UI evidence (screen capture) | 2.11 | Nothing captures screens. For UI files, `wg-why` asks the agent to reuse a shared component it finds in the code, the hand-off report has three UI lines, and the [UI lens](#wg-plan-ui-lens) of `/wg-plan` checks the diff |
+| <a id="capturing-behind-a-login"></a>Screen capture behind a login | 2.11 | Nothing; screen capture is gone, and so is its login support |
+| <a id="end-to-end-tests"></a>End-to-end tests for a plan | 2.11 | Nothing; WhyGraph does not run or write end-to-end tests for a plan, but the `Verify` command of a `/wg-plan` step can run yours |
+| <a id="differences-between-editors"></a>Differences between editors, and VS Code and Codex | 2.11 | Claude Code and Cursor get the same block and the same two skills. Claude Code also gets `/wg-plan`, `/wg-plan-deep`, their four agents and hooks, the block's defect and plan lines, and [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md). In a project with both agents, Cursor also lists the two plan skills and `wg-claude-md` because it reads `.claude/skills/`, but the agents and the hooks work in Claude Code only. VS Code and Codex are not supported; see [Wiring your editor](editors.md) |

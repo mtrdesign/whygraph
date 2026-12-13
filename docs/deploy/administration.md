@@ -29,7 +29,6 @@ admin session**, started on purpose at `/admin/login`:
   session in another browser is left alone.
 - **It leaves the everyday session alone.** Signing in to administration does not sign you in to, or
   out of, your organizations. Use **Back to WhyGraph** in the sidebar to return to them.
-
 - **Reading an organization is a grant.** An administrator is not a member of the organizations
   people work in, and the admin session does not let you into them. To read one, use **Open as
   reader** (see [Reading an organization](#reading-an-organization)).
@@ -50,7 +49,7 @@ administration and nothing else; the people who use organizations sign in with G
 land on `/admin`.
 
 Keep at least two administrators, one of them a GitHub account. The last admin cannot be demoted, and
-there is no recovery path for a locked-out one in this release.
+there is no recovery path for a locked-out one.
 
 ## The modules
 
@@ -101,6 +100,56 @@ per day by status, and the top 10 organizations by spend, storage or agent calls
 select, kept in the address as `?rank=`). A figure that takes more than ten seconds to add up shows an
 error in its own tile or chart with **Retry**, and the rest of the page stays.
 
+### Organizations
+
+The list has a **Show** filter (All, Suspended, Deleted) beside a search on name and slug, and
+columns for members, projects, owners, spend this month, storage, last activity and creation date. A suspended
+organization stays in **All** with a **Suspended** badge. The address of an organization is plain text:
+you are not a member, so its host answers "No access" until you [open it as a reader](#reading-an-organization).
+
+**Create organization** takes a name, a URL name (filled in from the name) and the owner's GitHub
+username. The owner must already have signed in to WhyGraph with GitHub: an administrator adds existing
+accounts only, and anyone else is invited by an organization owner. A taken or invalid URL name comes
+back on the form. Creating an organization ignores the per-person limit on how many one may own.
+
+An organization's page has these sections, kept in the address (`?tab=`):
+
+| Section | What it holds |
+|---|---|
+| **Overview** | Members, projects, open invitations and spend this month, the address and the stored rows (usage events, audit events, agent-call days). |
+| **Members** | Every member with a role select that saves on change, **Remove**, and **Add member** by GitHub username. This is where you hand an organization over: promote a GitHub member to owner, then remove the password account. A password account cannot be made an owner. The last owner cannot be demoted or removed. |
+| **Projects** | Its projects, deleted ones included, each linking to its [project page](#projects), with their state, last scan and storage. A live project has **Delete**; a deleted one has **Restore** and **Delete permanently**. |
+| **Usage** | This month's spend, the budgets with their limits, hard stops and spend, and the storage of each project. |
+| **Audit** | The organization's events, with the same filters and CSV as the Audit module. |
+
+Under the heading, **Rename**, **Open as reader**, **Suspend** / **Unsuspend** and **Delete** act on
+the organization. All of them except Open as reader work on a suspended one.
+
+#### Suspending an organization
+
+**Suspend** asks for a reason of up to 500 characters, which the members see. A suspended organization
+is **read-only** for everyone: its data stays readable, and changes, scans, chat, agent calls, new
+connections and imports stop. Running scans are cancelled, and a banner on every page says
+"This organization is suspended: *reason*. Data is read-only." **Unsuspend** opens everything again.
+
+What does not come back by itself: a scan or an import the suspension cancelled (an import needs
+**Retry**; a project whose remote did not move needs a rescan), and connection tokens and agent tokens that sat unused
+for 90 days during a long suspension, which were swept as idle and stay revoked. While an organization is suspended, its agent endpoints refuse calls too.
+
+#### Reading an organization
+
+An administrator can read an organization only through a grant, never always. **Open as reader** on
+the organization's page makes a grant for **you** that lasts 60 minutes and shows a link, "Open *org*
+(read-only until *time*)", that opens the organization on its own host. The organization shows a banner,
+"Viewing as a platform administrator, read-only until *time*", and every write is refused.
+
+- There is no renewal: asking again while a grant is live returns the same one.
+- **Account** lists your open grants with **Revoke**. A revoked or expired grant ends the access at
+  once, and the organization then says "No access to this organization" with a button to the panel.
+- Removing your admin flag, disabling you or deleting your account ends your grants.
+- A password account cannot open one: it has no everyday session to carry it.
+- Opening and revoking a grant are written to the event log.
+
 ### Projects
 
 The list has an **Organization** filter, a **Show** filter (All, OK, Failing, Access lost, Never
@@ -144,7 +193,7 @@ A user's page shows the profile, the organizations they belong to (each a link, 
 sessions, their connection tokens, what they spent this month, and their latest events with a link to
 **All events by this user**. The actions are:
 
-- **Make admin** / **Remove admin** and **Disable** / **Enable**, as before. Neither Enable nor
+- **Make admin** / **Remove admin** and **Disable** / **Enable**. Neither Enable nor
   Make / Remove admin asks for a confirmation.
 - **Copy reset link**, for a password account that is an administrator and not disabled (see below).
 - **Revoke** on a session ends it at once; **Sign out everywhere** ends all of them, admin sessions
@@ -153,56 +202,6 @@ sessions, their connection tokens, what they spent this month, and their latest 
 - **Revoke** on a connection token cuts that machine off from its project; the project's owner can
   connect it again. The organization sees this in its own audit log.
 - **Delete**: see [Deleting, restoring and erasing](#deleting-restoring-and-erasing).
-
-### Organizations
-
-The list has a **Show** filter (All, Suspended, Deleted) beside a search on name and slug, and
-columns for members, projects, owners, spend this month, storage, last activity and creation date. A suspended
-organization stays in **All** with a **Suspended** badge. The address of an organization is plain text:
-you are not a member, so its host answers "No access" until you [open it as a reader](#reading-an-organization).
-
-**Create organization** takes a name, a URL name (filled in from the name) and the owner's GitHub
-username. The owner must already have signed in to WhyGraph with GitHub: an administrator adds existing
-accounts only, and anyone else is invited by an organization owner. A taken or invalid URL name comes
-back on the form. Creating an organization ignores the per-person limit on how many one may own.
-
-An organization's page has these sections, kept in the address (`?tab=`):
-
-| Section | What it holds |
-|---|---|
-| **Overview** | Members, projects, open invitations and spend this month, the address and the stored rows (usage events, audit events, agent-call days). |
-| **Members** | Every member with a role select that saves on change, **Remove**, and **Add member** by GitHub username. This is where you hand an organization over: promote a GitHub member to owner, then remove the password account. A password account cannot be made an owner. The last owner cannot be demoted or removed. |
-| **Projects** | Its projects, deleted ones included, each linking to its [project page](#projects), with their state, last scan and storage. A live project has **Delete**; a deleted one has **Restore** and **Delete permanently**. |
-| **Usage** | This month's spend, the budgets with their limits, hard stops and spend, and the storage of each project. |
-| **Audit** | The organization's events, with the same filters and CSV as the Audit module. |
-
-Under the heading, **Rename**, **Open as reader**, **Suspend** / **Unsuspend** and **Delete** act on
-the organization. All of them except Open as reader work on a suspended one.
-
-#### Suspending an organization
-
-**Suspend** asks for a reason of up to 500 characters, which the members see. A suspended organization
-is **read-only** for everyone: its data stays readable, and changes, scans, chat, agent calls, new
-connections and imports stop. Running scans are cancelled, and a banner on every page says
-"This organization is suspended: *reason*. Data is read-only." **Unsuspend** opens everything again.
-
-What does not come back by itself: a scan or an import the suspension cancelled (an import needs
-**Retry**; a project whose remote did not move needs a rescan), and connection tokens that sat unused
-for 90 days during a long suspension, which were swept as idle and stay revoked.
-
-#### Reading an organization
-
-An administrator can read an organization only through a grant, never always. **Open as reader** on
-the organization's page makes a grant for **you** that lasts 60 minutes and shows a link, "Open *org*
-(read-only until *time*)", that opens the organization on its own host. The organization shows a banner,
-"Viewing as a platform administrator, read-only until *time*", and every write is refused.
-
-- There is no renewal: asking again while a grant is live returns the same one.
-- **Account** lists your open grants with **Revoke**. A revoked or expired grant ends the access at
-  once, and the organization then says "No access to this organization" with a button to the panel.
-- Removing your admin flag, disabling you or deleting your account ends your grants.
-- A password account cannot open one: it has no everyday session to carry it.
-- Opening and revoking a grant are written to the event log.
 
 ### Audit
 
@@ -218,7 +217,7 @@ Deleting hides, and nothing is lost until someone deletes **permanently**.
 
 | What | Delete | Restore | Delete permanently |
 |---|---|---|---|
-| **An organization** | Type its URL name. It disappears for its members at once; scans stop and its connection tokens are revoked. Nothing is erased, and the name stays taken. | **Restore** brings it back. | Type its URL name. Its projects with their server copies and history, members' access, settings and keys are deleted, and the name can never be used again. |
+| **An organization** | Type its URL name. It disappears for its members at once; scans stop and its connection tokens and agent tokens are revoked. Nothing is erased, and the name stays taken. | **Restore** brings it back. | Type its URL name. Its projects with their server copies and history, members' access, settings and keys are deleted, and the name can never be used again. |
 | **A project** | Type its name. It disappears for everyone in its organization at once. The same button is what an organization owner or admin gets: for them removing a project is also a delete you can undo. | **Restore**, unless its organization is deleted (restore that first). | Type its name. Its server copy and history (descriptions, rationale cards, chats) are deleted. |
 | **A user** | Type their GitHub login without the `@` (their email, or their ID, when they have none). They are signed out everywhere, their tokens are revoked and they leave their organizations. | **Restore** puts them back in the organizations that still exist. | **Erase permanently**, below. |
 
@@ -227,7 +226,7 @@ it as removed.
 
 **What a restore does not bring back.**
 
-- An organization or project: connection tokens stay revoked, a linked local portal shows the project
+- An organization or project: connection tokens and agent tokens stay revoked (create new agent tokens), a linked local portal shows the project
   as removed until its user links it again, scans and imports the delete cancelled need a rescan or
   **Retry**, and a project that was deleted on its own stays deleted.
 - A user: their administrator flag, their project access and their member budgets.

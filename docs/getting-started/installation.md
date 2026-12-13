@@ -30,9 +30,10 @@ curl -fsSL https://raw.githubusercontent.com/mtrdesign/whygraph/v2.14.1/scripts/
 `WHYGRAPH_VERSION=2.14.1` does the same and wins over the argument. `WHYGRAPH_BIN_DIR` picks the
 install directory (default `~/.local/bin`), and `WHYGRAPH_IMAGE_REPO` points at a private mirror.
 
-Two more are read by the installed shim rather than the installer: `WHYGRAPH_IMAGE` overrides
-the image a command runs, and `WHYGRAPH_PORT` sets the portal's port when you have not chosen one
-with `whygraph up --port`.
+Three more are read by the installed shim rather than the installer: `WHYGRAPH_IMAGE` overrides
+the image a command runs, `WHYGRAPH_PORT` sets the portal's port when you have not chosen one
+with `whygraph up --port`, and `WHYGRAPH_DATA` moves the portal's data directory (default
+`~/.local/share/whygraph`).
 
 !!! tip "If the installer itself misbehaves"
     Swap the tag for `main` - `…/whygraph/main/scripts/install.sh` - to get the newest
@@ -55,6 +56,10 @@ above delegates to, and dropping the pipe prints exactly what would be written:
 ```bash
 docker run --rm ghcr.io/mtrdesign/whygraph:2.14.1 whygraph install | sh
 ```
+
+## Upgrading later
+
+Run `whygraph update` to move to the newest release. See [Upgrading](../portal/upgrading.md).
 
 ## Verify
 

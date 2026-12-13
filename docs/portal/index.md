@@ -6,7 +6,7 @@ evidence and rationale to your coding agents over HTTP MCP at `/mcp/<slug>`.
 
 You start it once with `whygraph up`, open it in a browser, and add repositories from the Projects
 page - a folder you share, or a checkout you link to a project on a team's
-[platform](platform-projects.md). There is no per-repo setup command: the portal does what `whygraph init` used to do, with a
+[platform](platform-projects.md). There is no per-repo setup command: the portal initializes the repository itself, with a
 preview of every file it will touch.
 
 ```mermaid
@@ -43,16 +43,18 @@ flowchart LR
 | Portal settings, project list, API keys and GitHub tokens (encrypted), scan history | The portal database: Postgres in the `whygraph-portal-postgres` container, its files in `postgres/` under the portal's data directory, `~/.local/share/whygraph` on your host |
 | The encryption key for those keys and tokens, and database backups | The data directory, as `secret.key` and `backups/` |
 | The [usage ledger](usage.md): one row per LLM call (counts, cost, model, who and which project - never prompt or chat text), budgets, and price overrides | The portal database, kept 400 days |
-| [Agent activity](agents.md#agent-activity): how many MCP and connected-machine calls each project got per day, by call name and caller, plus Chat tool calls by name. Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. | The portal database, kept 400 days |
-| A project's evidence, descriptions, rationale cache and chat history | The portal's data directory, in `projects/<org>/<slug>/whygraph.db` (`projects/local/<slug>/` in local mode), beside a small `project.json` that says which repository it belongs to |
+| [Agent activity](agents.md#agent-activity): how many MCP and connected-machine calls each project got per day, by call name and caller, plus Chat tool calls by name - never an argument or a result | The portal database, kept 400 days |
+| A project's evidence, descriptions, rationale cache, notes, plans index, search indexes and chat history | The portal's data directory, in `projects/<org>/<slug>/whygraph.db` (`projects/local/<slug>/` in local mode), beside a small `project.json` that says which repository it belongs to |
 | A project's CodeGraph index | The repository itself, in `.codegraph/` |
+| A project's [team instructions](agents.md#team-instructions) file | The repository, as `.claude/rules/whygraph-instructions.md`. The portal generates it and never commits it |
+| Which team instructions the session notice already announced | The portal's data directory, in `instructions/<project id>.json` |
 | A [platform project](platform-projects.md)'s history, descriptions and rationale | The platform, never your machine. Your portal keeps only the link: the platform's address, the project's name and a **connection token**, encrypted |
 | The hosted CodeGraph server | One `codegraph serve --mcp` process inside the portal container, shared by every project: about 130-300 MiB while it runs, stopped after 10 idle minutes and started again by the next call |
 | The folders, port and image the portal was started with | `~/.config/whygraph` on your host |
 
 A project's history lives in the data directory, not in the repository, so `git clean -xdf`, a fresh
 clone or a moved checkout does not lose it. Removing a project keeps its history in local mode (unless
-you tick **Also delete history**) and deletes it in production (unless you tick **Keep history**), and
+you tick **Also delete history**) and in production hides the project and deletes nothing (a platform administrator can restore it), and
 adding the same repository again re-attaches what was kept; see [Adding projects](projects.md). A
 `.whygraph/whygraph.db` that an earlier release left in a repository is not read; see
 [Upgrading](upgrading.md). Back up the **whole data directory**, which holds both the portal database
@@ -98,9 +100,17 @@ and the project history; see [Backup and restore](backup.md).
 
     ---
 
-    The MCP entry each agent gets, and what to know about ports and approval prompts.
+    The MCP entries, skills, hooks and team instructions each agent gets, and what to know about ports and approval prompts.
 
     [:octicons-arrow-right-24: Connecting agents](agents.md)
+
+-   :material-robot-outline:{ .lg .middle } __Agent endpoint__
+
+    ---
+
+    Let an agent that is not a coding agent read a production project's history with a URL and a token.
+
+    [:octicons-arrow-right-24: Agent endpoint](agent-endpoint.md)
 
 -   :material-cash-multiple:{ .lg .middle } __Usage & cost__
 
@@ -126,11 +136,19 @@ and the project history; see [Backup and restore](backup.md).
 
     [:octicons-arrow-right-24: Backup and restore](backup.md)
 
+-   :material-package-down:{ .lg .middle } __Export and import__
+
+    ---
+
+    Move a project's notes and LLM output between portals as one bundle.
+
+    [:octicons-arrow-right-24: Export and import](transfer.md)
+
 -   :material-update:{ .lg .middle } __Upgrading__
 
     ---
 
-    From 1.x, add your repos like new ones.
+    `whygraph update` for 2.x, what each release changes, and how 1.x projects are added again.
 
     [:octicons-arrow-right-24: Upgrading](upgrading.md)
 

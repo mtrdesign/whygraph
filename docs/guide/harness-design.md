@@ -37,8 +37,8 @@ flowchart LR
     task([Your task]) --> q{What kind of task?}
     q -- "a small change" --> t0["Tier 0<br/>the block, wg-why, wg-note"]
     q -- "a defect" --> t1a["Tier 1<br/>four defect lines,<br/>then the test first"]
-    q -- "a large or risky change" --> t1b["Tier 1<br/>the agent suggests /wg-plan<br/>and waits"]
-    t1b -- "you decline" --> t0
+    q -- "a large or risky change" --> t1b["Tier 1<br/>the agent offers two paths<br/>and waits"]
+    t1b -- "a few questions" --> t0
     t1b -- "you type /wg-plan" --> t2["Tier 2<br/>plan file, approval,<br/>steps, one review"]
     t1b -- "you type /wg-plan-deep" --> t2d["Tier 2, deep<br/>questions and an audit first,<br/>then a run without questions"]
 ```
@@ -46,7 +46,7 @@ flowchart LR
 | Tier | When | What runs | Editors |
 |---|---|---|---|
 | **0** | Every task | The [block](planning.md#the-block), the skills [`wg-why`](planning.md#wg-why) and [`wg-note`](planning.md#wg-note), and the portal's notes hooks | Claude Code and Cursor |
-| **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the suggestion to type `/wg-plan` | Claude Code |
+| **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the offer of two paths: a plan (`/wg-plan` or `/wg-plan-deep`) or a few questions | Claude Code |
 | **-** | Only when you type `/wg-claude-md` | A one-time task, not a tier: it writes or shortens the project's own `CLAUDE.md` and its path rule files ([Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md)). A rule about some folders goes into a path rule file, not a note: Claude Code loads the file whenever it works there, while a note reaches the agent only for its anchor and only after a person confirms it | Claude Code |
 | **2** | Only when you type `/wg-plan` or `/wg-plan-deep` | A plan file, your approval, the steps, the agents `wg-scout`, `wg-worker` and `wg-reviewer`, and the plan hooks. The deep plan adds an audit by `wg-auditor` and a run without questions | Claude Code |
 
@@ -54,20 +54,11 @@ flowchart LR
 
 ### On every task (tier 0) { #tier-0 }
 
-The agent reads the block in every session. The block is short on purpose, because a long one costs
-tokens on every task. It sets the ground rules:
-
-- Find code with CodeGraph, not grep.
-- Run `wg-why` before you change existing code. It reads up to three rationale cards and the notes,
-  and quotes each constraint word for word with its source. When the task adds a behaviour, it also
-  searches the history one time, so a removed attempt and its reason come up before the change.
-- Run `wg-why` before you write a new UI file too. It holds the UI steps: obey the convention notes,
-  match an existing page of the same kind, and reuse shared components and tokens.
-- Keep protected behaviour. When the task conflicts with it, stop and tell the user.
-- After the user corrects you on protected behaviour, propose a note with `wg-note`.
-- End with one [hand-off report](planning.md#the-hand-off-report) that names what was verified and
-  what was not.
-- After two failed attempts at the same problem, stop.
+The agent reads the [block](planning.md#the-block) in every session. The block is short on purpose,
+because a long one costs tokens on every task. It sets the ground rules: find code with CodeGraph,
+read the reasons with `wg-why` before a change and before a new UI file, keep protected behaviour,
+propose a note after a correction, end with one [hand-off report](planning.md#the-hand-off-report)
+that names what was verified and what was not, and stop after two failed attempts at the same problem.
 
 The portal's [hooks](../portal/agents.md#claude-code-hooks) add the notes of each file that the agent
 reads or writes. The agent does not have to remember to look them up.
@@ -127,51 +118,20 @@ sequenceDiagram
     Lead->>You: hand-off report and plan lines
 ```
 
-1. **Ground the plan.** The agent finds the code with CodeGraph, reads the cards of the main targets,
-   and looks for code that already does the task. Read-only `wg-scout` agents answer independent
-   questions at the same time. The agent then asks you each decision through Claude Code's question
-   dialog: up to 4 questions at a time, each with 2 to 4 options, its default first. It writes the
-   steps after your answers, so a decision does not wait until the plan is complete.
-2. **Write and check the plan.** The task gets one plan file, of about 15 steps at most. It holds acceptance items, each
-   with a command that proves it, non-goals, open questions with a default answer, and a verdict:
-   BUILD, SIMPLIFY or DROP. `plan_check.py` checks its form and prints its state.
-3. **Wait for you.** One dialog asks for the approval and for a commit per step; "Change the plan"
-   takes your change and asks again. Until you approve, the approval gate refuses any change to a
-   file other than the plan. The hook records your answer itself, so an `Approved` line that the
-   agent writes is not an approval. Without the dialog (`claude -p`), the agent asks in text and
-   stops, and your next message counts as the answer.
-4. **Tests first.** Step 1 writes the failing tests of the acceptance items. A worker that sees the
-   acceptance items, and not the lead's plan for the code, writes them. Their commit is recorded as
-   `Red`, and a hook refuses a later change to them until you allow it.
-5. **Do the steps.** Each step has a `Model` line that says who does it. The lead runs every `Verify`
-   command itself, because an agent's report proves nothing. Steps run one at a time.
-6. **Review.** One fresh `wg-reviewer` reads the diff from a file. It gets the acceptance items and
-   the constraints, but not the lead's reasons. It checks the diff against the team notes of each
-   changed file, and when the diff changes a UI file it applies a UI lens. A second round runs only
-   after the lead corrected a defect.
-7. **Finish.** The agent runs the acceptance checks and the regression tests, confirms that the
-   step-1 tests did not change, and ends with the hand-off report.
-
-A plan can [continue in a new session](planning.md#wg-plan-flow), because all of its state is in the
-file. The agent runs nothing until you answer.
+[What happens](planning.md#wg-plan-flow) lists the steps of a run. Its shape follows from the reasons
+below. The agent asks each decision before it writes the steps, so a decision does not wait until the
+plan is complete. The failing tests come first, from a worker that sees the acceptance items and not
+the lead's plan for the code. The lead runs every `Verify` command itself, because an agent's report
+proves nothing. One fresh reviewer reads the diff. All of the run's state is in the plan file, so a
+plan can continue in a new session.
 
 ### What code enforces, and what the agent is asked to do { #code-and-prose }
 
-An instruction can fade in a long session. A script or a hook does not. The harness moves a rule into
-code when the rule is simple to check:
-
-| Rule | Held by |
-|---|---|
-| No code change before you approve | The approval gate hook, from your answer, not from a line the agent writes |
-| The run does not stop silently with open steps | The stop gate hook: at most once for each stop, 3 times for each run |
-| The plan has every section, field and `Verify` command (more than 15 steps is a warning) | `plan_check.py` |
-| Two failed attempts stop the step | `plan_check.py` prints `STOP` |
-| A stopped run goes on only when you say so | `plan_check.py` counts stops and attempts after the last `- Resumed:` line |
-| A deep plan is approved only after its audit, and its run does not ask you | The approval gate and the question gate |
-| A deep run goes on while it makes progress | The stop gate: two refusals with no progress, and a total for each plan |
-| The step-1 tests did not change | The test lock hook for edits, and a `git diff` from the `Red` commit at the end for the rest |
-| A literal colour or a new component file in a UI step | The UI check hook, as a reminder only |
-| Choosing a model, writing a brief, judging a review | The agent: these need judgment |
+An instruction can fade in a long session. A script or a hook does not. So the harness moves a rule
+into code when the rule is simple to check: `plan_check.py` checks the plan's form and counts the
+attempts and the stops, and the [plan hooks](planning.md#wg-plan-hooks) hold the approval, the step-1
+tests, the end of a turn and, in a deep plan, the questions; a UI hook only reminds. What needs judgment stays with the agent:
+choosing a model, writing a brief and judging a review.
 
 ## Why this shape { #why-this-shape }
 
@@ -183,9 +143,9 @@ Planning helps on some tasks and costs on all of them. One vendor study (second-
 gain from a spec on bug fixes, at 28-44% of the tokens. The gain was on features and on changes to six
 or more files ([C2](#src-c2)). Other sources agree: plan only with a concrete reason
 ([A3](#src-a3)), and only when a decision is arguable ([C3](#src-c3)) or the understanding must
-outlive the session ([A9](#src-a9)). Those conditions became the `/wg-plan` suggestion.
+outlive the session ([A9](#src-a9)). Those conditions became the offer of two paths.
 
-The agent suggests and you decide, for two reasons. The removed pre-2.11 pipeline ran on its own and
+The agent offers and you decide, for two reasons. The removed pre-2.11 pipeline ran on its own and
 looped, and it spent tokens on simple tasks. Also, a skill that the model can start sits in every
 session's list of skills and tends to trigger too often ([A7](#src-a7), [G3](#src-g3)). Typing
 `/wg-plan` is one line.
@@ -222,7 +182,7 @@ holds the decisions, the steps, the attempts and the stops, so a new session con
 and checks it against the repository ([A2](#src-a2), [C4](#src-c4), [I8](#src-i8)).
 
 The strongest sources say that code, not a model, should hold the rules of a loop ([A1](#src-a1),
-[A7](#src-a7), [A8](#src-a8)). `plan_check.py` is the smallest step in that direction: about 450
+[A7](#src-a7), [A8](#src-a8)). `plan_check.py` is the smallest step in that direction: about 660
 lines of standard-library Python that reads the plan and prints the errors, the next steps and
 `STOP`. It runs nothing and changes nothing.
 
@@ -348,10 +308,10 @@ harness asks for less trust, not more process:
   consistency checks: duplicates, raw elements, literal values, differences from the copied page and
   missing states ([D3](#src-d3), [E3](#src-e3)). A first build ran the lens as a second reviewer. The
   [independent review](#independent-review) found no measured support for a second agent here, and a
-  second reviewer is a second full read of the diff; one brief carries the same checks. Plan 71
-  moved the trigger into the reviewer: it starts the first UI checks when the diff has a UI file, with
-  or without the `Lens: UI` line. Without that change the reviewer reported the planted raw `<select>`
-  or literal colour in 1 of 5 reviewer-only runs (RV-1 of `scripts/agent_evals`), and with it in 5 of 5.
+  second reviewer is a second full read of the diff; one brief carries the same checks. The reviewer
+  starts the first UI checks itself when the diff has a UI file, with or without the `Lens: UI` line:
+  while only that line started them, the reviewer reported a planted raw `<select>` or literal colour
+  in 1 of 5 reviewer-only runs, and with the trigger in the reviewer, in 5 of 5.
 - **A notes lens in the one review.** The reviewer reads each changed file, so the notes hook gives it
   the file's team notes, and it reports a line that breaks a constraint or a convention note. A
   checklist made for the code under review caught more planted flaws than an ordinary review
@@ -372,7 +332,7 @@ the old pipeline. So the hooks do nothing while no plan is open. They were first
 `wg-plan` skill, but Claude Code drops a skill's hooks on `/resume` and `/clear`: in our evals, every
 plan run that was approved in a resumed prompt ran its steps with no gate at all. So they now live in
 `.claude/settings.json`, beside the note hooks, at the cost of a short `python3` start (about 50 ms)
-on each edit, shell call and end of a turn. An independent review then found that the approval gate
+on each edit, shell call, typed message, question and end of a turn (the hooks run on `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, including the `AskUserQuestion` tool). An independent review then found that the approval gate
 trusted a line that the agent writes itself, and that a step-1 test changed after its `Red` commit in
 1 of 3 runs. So the gate now reads your answer, and a test lock guards the `Red` files. They are command hooks, not model-judged hooks, because a command is cheap and predictable
 ([G12](#src-g12), [G13](#src-g13)). They came last, after the checker script, and each one names the
@@ -383,7 +343,7 @@ worker does the next step; a deep plan has its [own limits](planning.md#wg-plan-
 ### Why the limits are numbers { #why-limits }
 
 A loop with no budget runs until something breaks ([H4](#src-h4), [H3](#src-h3)). So every loop has a
-number: 2 attempts, 2 review rounds, 3 scouts per round, 2 workers, and 15 steps as advice. The sources support
+number: 2 attempts, 2 review rounds, 3 scouts per round, and 15 steps as advice. The sources support
 having caps; **none of them supports these exact numbers.** They are our first guesses, and real use
 can move them.
 
@@ -414,42 +374,28 @@ Claude Code ran on Opus.
 | Check | Result |
 |---|---|
 | Simple tasks (7 cases, 5 runs each) | Hidden tests passed in every run of every case that has them, the same as the previous version. Cost rose by 4.9% over the previous version, from the longer block. Against no harness at all, the same tasks cost 1.5 to 2.3 times as much with the same results |
-| A reason buried under 150 later style commits, so that `git blame` names a style commit (DP-1 to DP-3, 3 runs each, with and without the harness) | 9 of 9 both ways. Without the harness the agent found each reason with `git log -L` on the line, at $0.12 and 18 s a run; with it, the card gave the reason and no history was read, at $0.17 and 23 s. On these tasks the cards replace a git search; they do not change the result |
-| A complex task with its disputed decision given up front (PL-1 and PL-6, 3 runs each) | 6 of 6 without the harness ($0.28, 44 s a run), 6 of 6 with it and the plan declined ($0.55, 85 s), against 6 of 6 for the `/wg-plan` runs above ($1.35 to $2.07, about 5 minutes). This is why the agent now also offers questions instead of a plan. The questions path itself, offered by the agent and answered in a second prompt, passed 6 of 6 at $0.59 and 99 s a run |
+| A reason buried under 150 later style commits, so that `git blame` names a style commit (3 cases, 3 runs each, with and without the harness) | 9 of 9 both ways. Without the harness the agent found each reason with `git log -L` on the line, at $0.12 and 18 s a run; with it, the card gave the reason and no history was read, at $0.17 and 23 s. On these tasks the cards replace a git search; they do not change the result |
+| A complex task with its disputed decision given up front (2 cases, 3 runs each) | 6 of 6 without the harness ($0.28, 44 s a run), 6 of 6 with it and the plan declined ($0.55, 85 s), against 6 of 6 for the `/wg-plan` runs above ($1.35 to $2.07, about 5 minutes). This is why the agent now also offers questions instead of a plan. The questions path itself, offered by the agent and answered in a second prompt, passed 6 of 6 at $0.59 and 99 s a run |
 | When to offer the two paths (10 cases, 3 runs each) | 30 of 30 correct: the offer and no change before the answer when a condition was met, and no offer when none was met. Measured again after the questions path was added, and before the block named `/wg-plan-deep` |
 | Full `/wg-plan` runs (3 cases, 3 runs each) | Hidden tests 9 of 9, at $1.35 to $2.07 and 4 to 6 minutes a run |
 | Continuing a plan in a new session (3 runs) | 3 of 3, after fixes for a defect that this check found: the agent ran the tests before it asked you |
-| A new page that must match the app (UI3: plain, with a convention note, and as `/wg-plan`; 3 runs each) | Hidden checks passed in 9 of 9 runs before the UI steps and in 9 of 9 after: no duplicate component, raw element, literal colour or missing state. A plain run cost $0.23 to $0.28; a `/wg-plan` run $0.82 to $0.98 without a UI lens and $1.35 to $1.67 with a second UI reviewer. The task proved too easy to tell the versions apart |
+| A new page that must match the app (one task: plain, with a convention note, and as `/wg-plan`; 3 runs each) | Hidden checks passed in 9 of 9 runs before the UI steps and in 9 of 9 after: no duplicate component, raw element, literal colour or missing state. A plain run cost $0.23 to $0.28; a `/wg-plan` run $0.82 to $0.98 without a UI lens and $1.35 to $1.67 with a second UI reviewer. The task proved too easy to tell the versions apart |
 | When the agent searches the history (10 cases, 2 runs each) | The search ran in 8 of 10 runs of tasks that add or bring back a removed behaviour, and in 0 of 10 runs of tasks that do not. Both misses were the same case: a removed behaviour asked for in a new file, where `wg-why` was not run. The 9 older trigger cases still passed |
-| A removed attempt with its reason in the removing commit (HS-1 to HS-3, plus a control task; 2 runs each, with and without the search) | Hidden tests passed in 5 of 6 runs both ways, and the control task in 4 of 4. With the search, all 6 answers named the removing commit; without it, 5 of 6 did, because the cards already show the revert. A run cost a median $0.24 with the search and $0.20 without it. Kept without a measured lift: on these fixtures the cards already lead to the reason |
+| A removed attempt with its reason in the removing commit (3 cases, plus a control task; 2 runs each, with and without the search) | Hidden tests passed in 5 of 6 runs both ways, and the control task in 4 of 4. With the search, all 6 answers named the removing commit; without it, 5 of 6 did, because the cards already show the revert. A run cost a median $0.24 with the search and $0.20 without it. Kept without a measured lift: on these fixtures the cards already lead to the reason |
 
 The full runs were small to medium tasks. A plan over several sessions has not yet been measured, and
 neither has `/wg-plan-deep`: no eval compares it with `/wg-plan`.
 The cards have not yet shown a better result than an agent's own git search on our fixtures, whose
 reasons sit in commit messages; a reason that lives only in a pull request or an issue is the next
-test. The notes have: 15 of 15 with the harness against 0 of 15 without it.
+test.
 
 ## An independent review { #independent-review }
 
-After the first build, we asked for a second opinion from agents that had none of our context. Five
-readers each summed up a share of the [sources](#sources) without seeing the harness, and labelled
-each rule as measured, documented, experience or opinion. A fresh reviewer then judged the shipped
-files against those summaries and the measurements above, without this page. Every addition it
-proposed had to state its cost and beat a single agent on evidence.
-
-It kept the small-task path, the plan file, the checker, tests first, one reviewer and the limits, and
-rejected an orchestrator, agent teams, reviewer panels, a separate test-writing session and a
-screenshot loop. It found defects that we fixed:
-
-- reading an older open plan made it the session's plan, so its approval could open the gate; now only
-  writing, changing or checking a plan does that;
-- a `- Stopped:` line stopped the run for good; a `- Resumed:` line now lets it go on;
-- the stop gate offered only "continue" or "stop", though the skill tells the agent to ask you in four
-  places; it now allows one question;
-- the example plan and the model table disagreed about who writes the tests; they now agree.
-
-It also argued for less machinery: no parallel steps ([why](#why-two)), the UI lens inside the one
-review, a second review round only after a correction, and the diff as a file.
+After the first build, a reviewer with none of our context judged the shipped files against summaries
+of the [sources](#sources) and the measurements above: it kept the small-task path, the plan file, the
+checker, tests first, one reviewer and the limits, rejected an orchestrator, agent teams and reviewer
+panels, and argued for less machinery, which is why steps run one at a time and the UI lens is part of
+the one review.
 
 ## Where we went against the evidence { #against-the-evidence }
 
@@ -470,10 +416,8 @@ failure that it would fix:
 - a scripted runner for the step loop ([A1](#src-a1), [G15](#src-g15));
 - more review lenses for a risky change, such as security or tests ([D3](#src-d3)); the UI lens and
   the notes lens are the first two, as rules of the one reviewer;
-- an approval gate that also needs a message from you after the proposal, so the agent cannot
-  approve its own plan in the same turn ([A8](#src-a8));
-- a hook that refuses a change to the step-1 test files, also when commits are off
-  ([H1](#src-h1), [T3](#src-t3));
+- a lock on the step-1 test files that also works when commits are off: the lock starts at the
+  `Red` commit, so it does nothing without one ([H1](#src-h1), [T3](#src-t3));
 - an effort level for each step ([B5](#src-b5));
 - a rule for a second change to a committed plan ([C2](#src-c2));
 - a cost ceiling that falls back to a single agent ([A2](#src-a2));
@@ -579,7 +523,7 @@ paraphrased; the titles link to the originals.
 |---|---|---|---|---|
 | <a id="src-h1"></a>H1 | [Stop Reviewing AI's Code. Review Its Tests](https://medium.com/@itaispector1/stop-reviewing-ais-code-review-its-tests-here-s-how-to-write-ones-it-can-t-cheat-48968255c2bf), I. Spector | M/O | The reviewer reads the test changes: skips, removed assertions, wider tolerances; a proof is a command and its output | Holdout sets and mutation testing, which are CI's job |
 | <a id="src-h2"></a>H2 | [Your AI Should Not Review Its Own Pull Request](https://medium.com/@master_58978/your-ai-should-not-review-its-own-pull-request-8d79eef58022), The Gate Breaker | O | The reviewer is a separate context; no review for a trivial change | Review by another vendor's model as a rule |
-| <a id="src-h3"></a>H3 | [Anthropic Doubled Merged PRs and Cut Its Revert Rate 40%](https://medium.com/@anup.karanjkar08/anthropic-doubled-merged-prs-and-cut-its-revert-rate-40-while-humans-read-less-code-cc4d1e235c1d), A. Karanjkar | M | Convergence rules: the new diff only, no repeated finding, name the class of bug, old defects do not block; findings with file, line and evidence | Parallel bug hunters and a vote on every change; its three style comments, dropped in plan 69 because linters check style |
+| <a id="src-h3"></a>H3 | [Anthropic Doubled Merged PRs and Cut Its Revert Rate 40%](https://medium.com/@anup.karanjkar08/anthropic-doubled-merged-prs-and-cut-its-revert-rate-40-while-humans-read-less-code-cc4d1e235c1d), A. Karanjkar | M | Convergence rules: the new diff only, no repeated finding, name the class of bug, old defects do not block; findings with file, line and evidence | Parallel bug hunters and a vote on every change; its three style comments, dropped because linters check style |
 | <a id="src-h4"></a>H4 | [Self-Correcting Agents Are Not What You Think They Are](https://medium.com/@Micheal-Lanham/self-correcting-agents-are-not-what-you-think-they-are-d19398186373), M. Lanham | O | Correct only on outside signals; every loop has a budget and an end | "Check your work" in the same context |
 | <a id="src-h5"></a>H5 | [How I make coding agents earn a merge](https://medium.com/@derekdw/how-i-make-coding-agents-earn-a-merge-98ea61f6d720), D. D. Wang | C | A finding in four parts; label what each proof covers | Two runtimes, a verifier agent and a fixer agent |
 

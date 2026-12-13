@@ -19,13 +19,7 @@ the repo, so you can commit it and every teammate's editor picks it up.
 You can select both agents for one project, and change the set later in the project's **Settings**.
 
 !!! note "VS Code / Copilot and Codex"
-    Versions before 2.11 also wired VS Code (GitHub Copilot) and OpenAI Codex. That support is
-    withdrawn, and it returns in a later release. A project that still has the wiring WhyGraph wrote
-    for them gets it **removed** the next time you set it up or run **Update agent files**: the MCP
-    entries, the installed files and the block in `AGENTS.md` or `.github/copilot-instructions.md`. A
-    file that you edited, or that git tracks, asks first, and text of yours outside WhyGraph's markers
-    stays. An entry that you wrote by hand is kept. To keep the old wiring, stay on 2.10.0. See
-    [Upgrading](../portal/upgrading.md).
+    VS Code and Codex are not supported; see [Agents that are no longer supported](../portal/agents.md#retired-agents).
 
 ## What to know
 
@@ -39,23 +33,16 @@ The details live on [Connecting agents](../portal/agents.md):
 
 ## Bundled assets
 
-Each agent gets a small set of files that teach it how to use WhyGraph's tools. Re-initializing leaves
-your existing files alone; **Update agent files** in the project's Settings updates the ones you did
-not edit.
+Each agent also gets a small set of files that teach it how to use WhyGraph's tools;
+[What gets written](../portal/agents.md#what-gets-written) lists every file.
 
-| | Claude Code | Cursor |
-|---|---|---|
-| Always-on block | `.claude/CLAUDE.md` | `.cursor/rules/whygraph.mdc` (`alwaysApply: true`) |
-| Skills `wg-why` and `wg-note` | `.claude/skills/` | `.cursor/skills/`, **only when Claude Code is not selected** |
+Both agents get the notes hooks. Claude Code gets them in `.claude/settings.json`; a project with
+Cursor and no Claude Code gets them in `.cursor/hooks.json`, because Cursor runs the Claude Code hooks
+too and a second set would deliver every note twice. See [Cursor hooks](../portal/agents.md#cursor-hooks).
 
-Cursor also reads `.claude/skills/`, so with both agents selected the skills are installed once, for
-Claude Code, and Cursor uses them from there. The block carries the CodeGraph usage guidance (prefer
-the portal's `codegraph_*` tools over grep) and the WhyGraph rules, and the skills are described in
-[Planning a change](planning.md#working-with-an-agent). Your own content in `CLAUDE.md` is preserved;
-the block is added below it.
-
-Claude Code also gets two [hooks](../portal/agents.md#claude-code-hooks) that put the team's
-confirmed notes in front of the agent.
+**Update agent files** in the project's Settings asks first about a file that you edited. The option
+**Overwrite my edits too** replaces those files as well; see
+[Keeping the agent files up to date](../portal/agents.md#agent-files-upgrade).
 
 ## Verify
 

@@ -7,7 +7,8 @@ the portal (see [The CodeGraph endpoint](../reference/mcp.md#the-codegraph-endpo
 into each agent's project file, `whygraph` and `codegraph`, each pointing at its endpoint over HTTP.
 Your agent then has the same [tools, resources and prompts](../reference/mcp.md) it always had; the
 server name is unchanged, so `mcp__whygraph__*` tool names still work, and the graph tools are
-`mcp__codegraph__*`.
+`mcp__codegraph__*`. An agent that is not a coding agent on a developer's machine, such as a hosted
+harness, reads a production project through the [agent endpoint](agent-endpoint.md) instead.
 
 The portal must be running for an agent to reach it - there is no per-session process to launch any
 more.
@@ -32,7 +33,6 @@ pair.
 !!! note "VS Code / Copilot and Codex are no longer supported"
     Initialize offers Claude Code and Cursor only. A project that already has wiring that WhyGraph
     wrote for VS Code or Codex gets it removed; see [Removing or changing agents](#removing-or-changing-agents).
-    Stay on 2.10.0 to keep it. The support returns in a later release.
 
 Each agent also gets its bundled assets, small texts that teach it when to call WhyGraph:
 
@@ -46,29 +46,35 @@ Each agent also gets its bundled assets, small texts that teach it when to call 
 | **`wg-claude-md`.** Writes a short project `CLAUDE.md`, or shortens the one you have, only when you type it | `.claude/skills/wg-claude-md/` (`SKILL.md`, `rules.md`, `claude_md_tool.py`) | - |
 | **Agents** for the two plan skills: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff, `wg-auditor` checks a deep plan | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md`, `wg-auditor.md` | - |
 
-The block tells the agent to prefer the portal's `codegraph_*` tools over grep and not to run the
-`codegraph` command itself, to run `wg-why` before it changes existing code, to keep the behaviour
-that a card or a note protects, and to end a task with a hand-off report. See
-[Planning a change](../guide/planning.md#working-with-an-agent) for what the agent does with them.
+[Planning a change](../guide/planning.md#working-with-an-agent) says what the block and each skill
+tell the agent to do.
 
 Cursor also reads `.claude/skills/`, so **with both agents selected, Cursor gets no `skills/` folder**:
 its copy would show every skill twice. Cursor keeps its own copy when Claude Code is not selected. Your
 own text in `.claude/CLAUDE.md` is kept: the block is added below it, and replaced in place on the next
 update.
 
-### The UI inventory { #ui-inventory }
+### Every file at a glance { #files-at-a-glance }
 
-WhyGraph 2.11.0 and 2.11.1 wrote `.whygraph/ui-inventory.md`, a list of shared UI components from the
-code index, and `wg-why` read it before a UI change. It is removed: its detection fit only a few
-project layouts. The next scan deletes the old file, unless git tracks it. For UI files, `wg-why` now
-tells the agent to search the code for a shared component before it writes a new one, and to ask you
-before it adds a new shared component. Run **Update agent files** to get the new skill text.
+| File | For | Written by |
+|---|---|---|
+| `.mcp.json` | Claude Code | Initialize and Update agent files: the `whygraph` and `codegraph` entries |
+| `.cursor/mcp.json` | Cursor | Initialize and Update agent files: the `whygraph` and `codegraph` entries |
+| `.claude/CLAUDE.md` (the block, between markers) | Claude Code | Initialize and Update agent files |
+| `.cursor/rules/whygraph.mdc` | Cursor | Initialize and Update agent files |
+| `.claude/skills/` and `.claude/agents/` | Claude Code | Initialize and Update agent files |
+| `.cursor/skills/` (`wg-why`, `wg-note`) | Cursor, only when Claude Code is not selected | Initialize and Update agent files |
+| `.claude/settings.json`: 2 [note hooks](#claude-code-hooks) and 5 [plan hooks](../guide/planning.md#wg-plan-hooks) | Claude Code (Cursor runs them too) | Initialize and Update agent files. To switch the plan hooks off, see [Turning a part off](../guide/planning.md#wg-plan-off) |
+| `.cursor/hooks.json`: one `postToolUse` note hook | Cursor, only while Claude Code keeps no hooks | Initialize and Update agent files |
+| `.claude/rules/whygraph-instructions.md` | Claude Code | The [team instructions](#team-instructions) sync: Initialize, Update agent files, a confirm or retire, a session start, every 15 minutes |
+| `<git-common-dir>/whygraph/whygraph-agent-hook` | The hooks of both agents | Initialize and Update agent files, in the git directory, not the working tree |
+| `.gitignore` entries (`whygraph.toml`, `.whygraph/`, `.codegraph/`, `.claude/worktrees/`) | Both | Initialize |
 
 ### Keeping the agent files up to date { #agent-files-upgrade }
 
 The portal records what it installed in `.whygraph/assets.json` (gitignored with the rest of
 `.whygraph/`): the WhyGraph version and a hash of every file it wrote, and, for the block in a shared
-file such as `AGENTS.md`, of the text between the markers. A manifest committed to git is ignored, as
+file such as `.claude/CLAUDE.md`, of the text between the markers. A manifest committed to git is ignored, as
 if there were none (a repository must not be able to name its own files as WhyGraph's). **Update agent
 files** in the project's Settings (and re-initializing) uses it per file:
 
@@ -150,7 +156,7 @@ of the file is yours. Overrides for an agent you did not select are ignored with
 **Rules**
 
 - Only files WhyGraph ships can be overridden. A path that matches none is reported as a probable typo
-  and not installed. To add a file of your own, write it into the agent's folder as before.
+  and not installed. To add a file of your own, write it into the agent's folder.
 - An override cannot contain WhyGraph's block markers (`BEGIN`/`END` comments of a shared file).
 - Limits: 64 KiB per file, 100 entries (folders count), 1 MiB in total, 8 folders deep. Files must be
   UTF-8 text; a line-ending style or a leading byte-order mark is normalized.
@@ -207,7 +213,7 @@ because the file is still the bundled one with your tools added. The rules:
 | More warnings were found than shown | At most 50 are listed |
 
 **Moving an in-place edit into the overrides folder.** Copy your edited file to its overlay path (or, for
-a shared file such as `AGENTS.md`, only the text between the markers), then run **Update agent files**.
+a shared file such as `.claude/CLAUDE.md`, only the text between the markers), then run **Update agent files**.
 Do it before you upgrade when you can: the portal then also shows what WhyGraph changed in that file
 since you wrote the override.
 
@@ -292,7 +298,7 @@ having to ask:
 - **SessionStart** delivers the project-wide notes and one line on how fresh the index is (up to date,
   or how many commits behind HEAD). On a local project it also lists up to 20 files that have notes, so an
   agent that reads through Bash knows which files to open with `Read` first. When the project's
-  [`[plans].dir`](../guide/planning.md#sharing-plans) is not the default `docs/plans`, it also names that
+  [`[plans].dir`](../guide/plans.md#sharing-plans) is not the default `docs/plans`, it also names that
   folder, so that `/wg-plan` writes its plan there.
 - **PostToolUse**, for `Read`, `Edit` and `Write`, delivers the confirmed notes that apply to that
   file, once per session and agent.
@@ -324,7 +330,7 @@ like any other file.
 **Commit-safe.** The entries hold no slug and no port. Each is a short shell command that finds the
 helper from `CLAUDE_PROJECT_DIR`, runs it if it is there, and always exits 0 with a 3 second limit. A
 teammate who clones the repository without WhyGraph sees nothing and no error; with it, the helper
-reads the project's slug and port from the untracked `.whygraph/portal.env` (which also holds a third line, `plans_dir`, that names the [plans folder](../guide/planning.md#sharing-plans); the hook helper ignores it) and asks your local portal
+reads the project's slug and port from the untracked `.whygraph/portal.env` (which also holds a third line, `plans_dir`, that names the [plans folder](../guide/plans.md#sharing-plans); the hook helper ignores it) and asks your local portal
 on `127.0.0.1`. If the portal is down, the helper prints nothing.
 
 **Local mode only.** Production has no hooks. A project [linked to a platform](platform-projects.md)
@@ -333,7 +339,7 @@ database. `SessionStart` delivers the platform's project-wide notes and `PostToo
 pushed file (only its path is sent; an unpushed or untracked file gets none). Only
 [link-trusted](platform-projects.md#notes) notes are delivered, the same budget and once-per-session
 dedupe apply, and the answers are cached for five minutes, so a slow or unreachable platform costs
-the agent nothing. A checkout linked before this release gets the hooks after one **Update agent
+the agent nothing. A checkout linked before 2.11.0 gets the hooks after one **Update agent
 files**.
 
 **Limits.**
@@ -381,29 +387,13 @@ a `Write` sends the whole new file. Tested with Cursor 3.32.
 
 ## Skills and the block { #skills }
 
-Every agent gets the always-on block and two skills, described in
-[Planning a change](../guide/planning.md#working-with-an-agent): `wg-why` reads the rationale card and
-the notes before a change, and the agent ends a task with a hand-off report. Claude Code and Cursor
-list a skill in their slash menus as `/wg-why` and `/wg-note`. Claude Code also gets `/wg-plan` and
-`/wg-plan-deep`, which run only when you type them, and their four agents; see
-[Planning a complex change](../guide/planning.md#wg-plan) and
-[A deep plan that runs alone](../guide/planning.md#wg-plan-deep). Claude Code also gets
-[`/wg-claude-md`](#whygraph-claude-md), which writes or shortens the project's own `CLAUDE.md`.
+[Planning a change](../guide/planning.md#working-with-an-agent) describes the block and the skills
+`/wg-why`, `/wg-note`, `/wg-plan` and `/wg-plan-deep`; [`/wg-claude-md`](#whygraph-claude-md) is below.
 
 ## Writing a decision down { #whygraph-note }
 
-`wg-note` proposes a [project note](../guide/notes.md) from your editor. The agent runs it after you
-correct it on protected behaviour or ask it to remember a rule, and you can call it yourself
-(`/wg-note <what to remember>`). It chooses the kind (`decision`, `constraint`, `gotcha`,
-`convention` or `instruction`) and one anchor (a symbol, a file or lines, an area, or the whole project), calls
-`whygraph_propose_note` once, and tells you the note number. The note then waits for a member to confirm
-it on the project's Notes page; nothing reads it before. On a checkout
-[linked to a platform](platform-projects.md#notes) the note goes to the platform, the review link is a
-platform URL, and a note about code that is not pushed yet is filed on a wider anchor.
-
-After you correct how Claude Code works (not the code), it offers one time to propose a
-[team instruction](../guide/notes.md#team-instructions), and proposes it only after you say yes. A
-project admin confirms it; then every member's Claude Code follows it.
+`wg-note` proposes a [project note](../guide/notes.md) or a team instruction from your editor; see
+[The skill wg-note](../guide/planning.md#wg-note).
 
 ## Team instructions { #team-instructions }
 
@@ -498,26 +488,18 @@ for one decision; it proposes only the ones you select. A rule that moved to a p
 Claude Code only: other agents that read `CLAUDE.md` do not load `.claude/rules/`, and the approval
 question says so.
 
-## Removed in 2.11 { #removed-in-211 }
+## Removed features { #removed-in-211 }
 
 WhyGraph 2.11 replaced the earlier commands and subagents with the block and two skills.
 **Update agent files** deletes the installed copies of the old files, and asks first about one that
-you edited. The sections below keep their old addresses so that a link to one still lands here.
+you edited. Each row keeps the address of its old section.
 
-### Planning a change { #planning }
-
-`/whygraph-plan` and `/whygraph-implement` are gone. See
-[Planning a change](../guide/planning.md#removed-in-211).
-
-### Reviewing a diff { #whygraph-review }
-
-`/whygraph-review` and the `whygraph-reviewer` subagent are gone. To check a change against recorded
-reasons, ask your agent to run `wg-why` on the code that it changed.
-
-### Evaluating an implementation { #whygraph-evaluator }
-
-The `whygraph-evaluator` subagent is gone. The agent's hand-off report says what it verified and what
-it did not.
+| What | Removed in | Use instead |
+|---|---|---|
+| <a id="planning"></a>`/whygraph-plan` and `/whygraph-implement` | 2.11 | [`/wg-plan`](../guide/planning.md#wg-plan) and [`/wg-plan-deep`](../guide/planning.md#wg-plan-deep); see [Planning a change](../guide/planning.md#removed-in-211) for the rest of the old pipeline |
+| <a id="whygraph-review"></a>`/whygraph-review` and the `whygraph-reviewer` subagent | 2.11 | The `wg-reviewer` agent of [`/wg-plan`](../guide/planning.md#wg-plan-flow) reads the diff of a plan run. Outside a plan, ask your agent to run `wg-why` on the code that it changed |
+| <a id="whygraph-evaluator"></a>The `whygraph-evaluator` subagent | 2.11 | Nothing; the agent's hand-off report says what it verified and what it did not |
+| <a id="ui-inventory"></a>The UI inventory, `.whygraph/ui-inventory.md` (written by 2.11.0 and 2.11.1) | 2.12 | Nothing; the file listed shared UI components from the code index, and its detection fit only a few project layouts. The next scan deletes the old file, unless git tracks it. For UI files, `wg-why` tells the agent to search the code for a shared component before it writes a new one, and to ask you before it adds a new shared component. Run **Update agent files** to get the new skill text |
 
 ## Connecting from the Projects page { #connect-your-agent-outside-a-project }
 
@@ -541,8 +523,8 @@ whether an agent is actually connected and what it asks for. What is counted:
   `codegraph_node`, `codegraph_search`, `codegraph_impact`), which the Overview groups as **Code
   exploration**. A call to any other name is refused and never counted;
 - on a production portal, every **data call** a [connected machine](platform-projects.md) makes for one
-  of its agents (evidence, rationale, area history, a commit, a pull request, an issue, the repository
-  overview).
+  of its agents (evidence, rationale, area history, history search, a commit, a pull request, an
+  issue, the repository overview, committed plans and project notes, read or proposed).
 
 A call counts even when the answer came from the cache. Protocol chatter (listing tools, resources or
 prompts), the linked-project **status check** a local portal makes, a call refused by a rate limit,
@@ -550,8 +532,8 @@ and the Explorer and Chat views are not agent activity and are not counted. Call
 production-only [agent endpoint](agent-endpoint.md) are not counted either.
 
 Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. Each row also carries the project, the UTC day, the source (MCP or a connected machine), who made
-the call and through which connection. Never a path, a symbol name, an argument or anything from the
-answer. The names are WhyGraph's own or one of the four
+the call and through which connection. Never a path, a symbol name or anything from the
+answer. A caller can only add to its own rows. The names are WhyGraph's own or one of the four
 CodeGraph tools. The Chat assistant's tool calls are counted the same way, by tool name per project, with source `chat`, no member and no connection, under **Chat tool calls**, and never their arguments; they are not agent calls and stay out of the agent totals. A call is counted when it ends, so a call still running when the portal shuts down is not counted.
 A **tool error** is a call whose tool reported a failure (for example a target it could not find or a
 refused argument); an **internal error** is a call where an exception escaped. A call's duration is
@@ -596,7 +578,6 @@ Migrate switch.
 - **Your text stays.** Only the text between WhyGraph's markers goes. A file with missing, doubled or
   misplaced markers is refused and left as it is, and an edited block asks first.
 - **No migrating.** Asking the API to migrate a retired agent answers `422 agent_retired`.
-- **To keep the wiring,** stay on 2.10.0. Support for both agents is planned for a later release.
 
 ## Manual entry
 
@@ -612,8 +593,8 @@ what is left and reports it, and changes none of it without your word:
 - **A `codegraph` entry of your own** (a stdio command, not the portal's URL) in an agent file is left
   exactly as it is, with a warning. Tick **Replace with the portal's CodeGraph** in the preview to swap
   it for the portal's entry.
-- **CodeGraph's instruction section** (between its `CODEGRAPH_START` markers) in `CLAUDE.md`
-  or `AGENTS.md` is reported and left alone; delete it by hand once
+- **CodeGraph's instruction section** (between its `CODEGRAPH_START` markers) in `.claude/CLAUDE.md`,
+  `AGENTS.md` or `.github/copilot-instructions.md` is reported and left alone; delete it by hand once
   the portal's guidance block is in.
 - **CodeGraph's own git hooks** (the sync hook in `post-commit`, `post-merge` or `post-checkout`) are
   reported and left alone. They are harmless but redundant with the portal's hooks.

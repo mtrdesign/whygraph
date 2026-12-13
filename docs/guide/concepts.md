@@ -1,8 +1,9 @@
 # Concepts
 
-WhyGraph has two core ideas: **evidence** (the raw history behind code) and **rationale** (an
-LLM-synthesized explanation built from that evidence). Understand these two, and the rest of the tool
-follows.
+WhyGraph rests on two core ideas: **evidence** (the raw history behind code) and **rationale** (an
+LLM-synthesized explanation built from that evidence). Two more build on them: [project
+notes](#project-notes) that your team writes, and [search modes](#search-modes) that find history by
+topic.
 
 ## Evidence
 
@@ -12,15 +13,19 @@ and whether that commit is [shipped history or work in
 progress](scanning.md#how-whygraph-sees-branches). WhyGraph collects it during a [scan](scanning.md)
 and links it together, so one lookup returns the whole chain.
 
-You reach evidence two ways, because there are two questions to ask:
+You reach evidence three ways, because there are three questions to ask:
 
 - **`whygraph_evidence_for`** - "which commits authored *these specific lines*?" Line-blame-driven and
   anchored to HEAD. Best when you have a precise range or a symbol.
 - **`whygraph_area_history`** - "which commits ever touched *this file*, or anything that became this
   file?" It walks the rename chain, so it reaches code that's since been deleted, moved, or fully
   rewritten - commits that blame physically can't surface.
+- **`whygraph_search_history`** - "was this tried before?" It takes a topic in behaviour words, when
+  you have no symbol or file yet, and also finds commits that removed a behaviour. See
+  [Search](search.md).
 
-The two reinforce each other. Evidence keeps line-level precision; area history reaches further back.
+They reinforce each other. Evidence keeps line-level precision; area history reaches further back;
+the search starts from a topic.
 
 ## People
 
@@ -50,7 +55,7 @@ are counted, so a squash-merged PR and its recovered originals aren't double-cou
 ## Rationale cards
 
 A rationale card is WhyGraph's answer to "why does this exist?" It takes the evidence bundle, hands it
-to the configured LLM, and gets back a structured card with exactly five fields:
+to the configured LLM, and gets back a structured card with five narrative fields:
 
 - **purpose** - what this code is for.
 - **why** - why it was written this way.
@@ -61,9 +66,10 @@ to the configured LLM, and gets back a structured card with exactly five fields:
 The card comes back with provenance too - `model`, `provider`, `cached_at` - and an `evidence_count`
 summarizing how many commits, PRs, and issues fed it.
 
-!!! note "Five fields, nothing more"
-    A card carries those five narrative fields and nothing else - no extra score or rating. The
-    rationale is the evidence-grounded explanation, full stop.
+!!! note "Five narrative fields, no score"
+    The explanation is those five fields. The card also carries metadata about itself, such as its
+    depth and `coverage`, but no score or rating. The rationale is the evidence-grounded explanation,
+    full stop.
 
 ### How a card is built
 
@@ -102,20 +108,21 @@ when something actually changed.
 
 ## The CodeGraph split
 
-WhyGraph sits on top of CodeGraph and stays out of its lane:
+WhyGraph owns why code exists and when it changed, CodeGraph owns what is connected to what, and the
+portal serves CodeGraph's tools as a second MCP server named `codegraph`; see
+[Composition with CodeGraph](../reference/mcp.md#composition-with-codegraph).
 
-| Layer | Owns |
-|---|---|
-| **CodeGraph** | "what's connected to what" - callers, callees, `find_symbols`, type hierarchy |
-| **WhyGraph** | "why it exists and when it changed" - evidence, rationale, area history |
+## Project notes
 
-When you target a symbol by `qualified_name`, WhyGraph asks CodeGraph to resolve it to a file and line
-range, then layers its own history on top.
+A **note** is a short statement that your team writes down because the code does not show it: a
+decision, a constraint, a gotcha or a convention. Notes anchor to a symbol, a line range, a path, an
+area or the whole project, and a person confirms each one before any model reads it. Confirmed notes
+ride along with the rationale card and reach agents through the Claude Code and Cursor hooks. A **team
+instruction** is the one note an agent obeys rather than reads as data. See [Project notes](notes.md)
+and [Team instructions](notes.md#team-instructions).
 
-**WhyGraph's own MCP server exposes no graph-traversal tools** - five tools, all about history: evidence, rationale, area history, a search of the history by topic, and one write that only proposes a [project note](notes.md) for a person to confirm. To
-walk callers and callees from your editor you do not install anything: the portal runs CodeGraph's own
-MCP server for you and serves it at a second endpoint, `/mcp/<slug>/code`, which your agent sees as a
-second server named `codegraph`. WhyGraph never adds graph tools to its own server. WhyGraph's other
-surfaces traverse the graph by reading CodeGraph directly rather than over MCP: the
-[Explorer](playground.md) draws it, and the [chat assistant](chat.md) can search symbols and query the
-index. The narrow `whygraph` server is a deliberate boundary, not a limitation of the underlying data.
+## Search modes
+
+A history search ranks commits in one of two modes. **Keyword** mode is the default and works on
+words, with no model and no cost. **Semantic** mode also embeds the query and matches by meaning, and
+it never fails a search: when it cannot run, the keyword list answers. See [Search](search.md).

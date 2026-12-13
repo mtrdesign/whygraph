@@ -42,7 +42,7 @@ Two things differ from a `whygraph.toml`:
 - **Only some keys can be set.** The WhyGraph database is always in the portal's data directory (`projects/<org>/<slug>/whygraph.db`) and the
   CodeGraph index always at `<repo>/.codegraph/codegraph.db`. Importing a repository's `whygraph.toml` takes models, the
   `[analyze]` / `[rationale]` / `[chat]` tuning keys, the `[areas]` table, `[plans].dir`, and `[scan].forge`, `remote`, `default_branch`,
-  `hooks` and `serve_codegraph`. It never takes endpoints, database paths, the log file or the [`[search]`](#search) table, drops any setting for the removed
+  `hooks` and `serve_codegraph`. It never takes endpoints, database paths, the log file or the [`[search]`](#search) table (the config loader also knows `log_level`, `whygraph_db`, `codegraph_db` and a `[logging]` table, but the portal forces the database paths and drops the rest of these), drops any setting for the removed
   [`claude-cli` provider](llm-providers.md#claude-cli-removed), and reports what it dropped. Endpoints
   are set in the UI.
 
@@ -85,7 +85,7 @@ serve_codegraph = true        # serve CodeGraph's tools to agents at /mcp/<slug>
 # model = "anthropic/claude-opus-4-7"  # default model for every role, "provider/model"
 
 [analyze]
-# provider = "anthropic"      # which [llm.*] adapter writes per-commit descriptions
+# provider = "anthropic"      # which [llm.*] adapter writes per-commit descriptions (also project purpose, Suggest notes, Suggest with AI)
 # model = "claude-haiku-4-5"  # override the model for analysis only
 max_workers = 4               # parallel LLM calls in the diff-analyzer crawler; also bounds a card's inline describes
 # max_diff_chars = 50000      # diff truncated past this length before prompting
@@ -174,7 +174,7 @@ timeout_sec = 120
 | `[scan]` | The crawl: which source-control forge to pull PRs and issues from, the git remote name, a GitHub token (imported once into the encrypted store), which [auto-rescan hooks](../guide/scanning.md#keep-it-fresh) to install, which branch counts as [shipped history](../guide/scanning.md#how-whygraph-sees-branches), and `serve_codegraph`, whether the portal serves [CodeGraph's tools](mcp.md#the-codegraph-endpoint) to agents (default `true`). |
 | `[plans]` | `dir`, the folder of [committed plans](#plans) the scan indexes (default `docs/plans`; empty turns indexing off). |
 | `[llm]` | `model` - the default `"provider/model"` for every role. See [Choosing models](#choosing-models). |
-| `[analyze]` | The per-commit LLM diff descriptions written during a scan - provider, model, parallelism (`max_workers`), the truncation / per-file thresholds, and an [org-only agent limit](#agent-limits-organization-only). |
+| `[analyze]` | The per-commit LLM diff descriptions written during a scan, the project purpose, and the default model of Suggest notes and Suggest with AI - provider, model, parallelism (`max_workers`), the truncation / per-file thresholds, and an [org-only agent limit](#agent-limits-organization-only). |
 | `[rationale]` | The `whygraph_rationale_brief` card - provider, model, how much of a squash-merged PR is rendered into the prompt, the [depth](#rationale-depth), and an [org-only agent limit](#agent-limits-organization-only). |
 | `[chat]` | The [chat assistant](../guide/chat.md) - default provider and model for new sessions, plus the per-turn tool, generation, and context budgets, the output limit, continuations, the default [effort](../guide/chat.md#effort), and (per project) the default [mode](../guide/chat.md#modes). |
 | `[search]` | How the chat assistant [searches the history](#search): by keyword (the default), or also by meaning with an embedding provider and model. Portal only, never imported. |
@@ -184,7 +184,7 @@ timeout_sec = 120
 ## Plans { #plans }
 
 `[plans].dir` is the repository folder where a team commits its plans (see
-[Sharing plans with your team](../guide/planning.md#sharing-plans)). The scan's Plans phase indexes
+[Sharing plans with your team](../guide/plans.md#sharing-plans)). The scan's Plans phase indexes
 the Markdown files in it, reading `HEAD`'s git objects and never the working tree. WhyGraph never writes a plan into it: you or your agent commit the file.
 
 ```toml
@@ -205,7 +205,8 @@ when read from a `whygraph.toml`):
   allowed.
 - No component may be `.` or `..` or start with `.` or `-`, so the folder cannot be `.git`,
   `.whygraph`, `.codegraph`, `.claude`, `.cursor`, `.github`, `.codex` or `.vscode`. A repository file
-  must not be able to point plan publishing into an agent's configuration.
+  must not be able to point the folder into an agent's configuration: the session-start hook names this
+  folder to the agent, and `/wg-plan` writes its plan there.
 - No component may be a name the scan refuses to read (`secret*`, `credential*`, `id_rsa*`, `*.pem`,
   `*.key`); otherwise nothing in the folder would ever be indexed.
 
@@ -287,7 +288,7 @@ Paths are only compared with the file paths recorded in history; nothing opens t
 
 ## Search { #search }
 
-`[search]` is how the chat assistant's [history search](../guide/chat.md#search-modes) finds a commit.
+`[search]` is how the chat assistant's [history search](../guide/search.md#search-modes) finds a commit.
 The coding agents' MCP tool [`whygraph_search_history`](mcp.md#whygraph_search_history) uses the same
 mode.
 
@@ -322,7 +323,7 @@ model = "text-embedding-3-small"
   version no longer knows loads as `keyword` (or as no provider), with a warning in the log.
 - **A change of `provider`, `model`, or the provider's `base_url` / `host` builds a new vector index.**
   A change of `mode` alone keeps the stored vectors. See
-  [What happens after the switch](../guide/chat.md#semantic-index).
+  [What happens after the switch](../guide/search.md#semantic-index).
 
 `[search]` is not a role like `[analyze]`: it never falls back to `[llm].model`, because a chat model
 cannot embed.
@@ -432,13 +433,9 @@ A 1.x file resolves to exactly the same providers, models, and timeouts it did b
 
 ## Environment variables
 
-The portal and its scans read none of your shell's credential variables: its container is started with
-none of your environment, so provider keys and GitHub tokens are entered under Settings instead, and an
-ambient `GH_TOKEN` / `GITHUB_TOKEN` or `*_API_KEY` no longer applies to anything. A portal started
-outside Docker removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
-`OPENROUTER_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` from its
-environment at start and logs their names: only keys and endpoints stored under Settings are used.
-The variables below are the ones the shim and the portal read.
+The portal and its scans read none of your shell's credential variables, so provider keys and GitHub
+tokens are entered under Settings; see [Keys and tokens](../portal/security.md#keys-and-tokens). The
+variables below are the ones the shim and the portal read.
 
 One variable is internal:
 
@@ -451,6 +448,8 @@ These are read by the Docker shim and the portal rather than by a scan:
 | Variable | Used for |
 |---|---|
 | `WHYGRAPH_IMAGE` | Override the image a single shim invocation runs, including `whygraph up`. |
+| `WHYGRAPH_STOP_GRACE` | Shim only. Seconds `whygraph down`, a recreate and `update` wait for a container to stop before it is killed (default `30`). |
+| `WHYGRAPH_BIN_DIR` | Installer and shim. The folder the `whygraph` shim is written to (default `~/.local/bin`); `whygraph update` reads it to find the shim it replaces. |
 | `WHYGRAPH_PORT` | The portal's port (default `8765`) when `whygraph up --port` has not set one. It is also what Claude Code's agent entry reads, `${WHYGRAPH_PORT:-8765}` - see [Connecting agents](../portal/agents.md#a-non-default-port). |
 | `WHYGRAPH_DATA` | The portal's data directory (default `~/.local/share/whygraph`). |
 | `WHYGRAPH_VERSION` | Pin the version at install time. See [Installation](../getting-started/installation.md). |
@@ -458,7 +457,7 @@ These are read by the Docker shim and the portal rather than by a scan:
 | `WHYGRAPH_SKIP_BACKUP` | Shim only. Set to `1` to let `whygraph up` recreate a running database container without dumping it first, when that dump fails and you accept the risk. See [Backup and restore](../portal/backup.md). |
 
 The portal reads its database from two variables. The shim sets both for its own database container,
-so you only set them to run `whygraph portal` yourself:
+so you only set them to run `whygraph portal` yourself. A third, `WHYGRAPH_DATABASE_WAIT_SEC`, sets how many seconds the portal keeps trying to reach the database at start-up (default `60`):
 
 | Variable | Used for |
 |---|---|
@@ -467,6 +466,18 @@ so you only set them to run `whygraph portal` yourself:
 
 Neither is a `whygraph.toml` key: the portal database is host configuration, not project
 configuration.
+
+Other variables the portal reads:
+
+| Variable | Used for |
+|---|---|
+| `WHYGRAPH_SHARED_FOLDERS` | The shared folders, separated by `:`. The shim sets it from `whygraph up --add-folder`; set it yourself only to run `whygraph portal` natively. Production refuses it (exit code `2`). |
+
+One variable is read by a skill script in the project, not by the portal:
+
+| Variable | Used for |
+|---|---|
+| `WHYGRAPH_PLAN_HOOKS` | Switches the `/wg-plan` hooks: unset means all, `off` means none, or a comma list of `ask`, `edit`, `red`, `stop`, `ui`. See [Turning a part off](../guide/planning.md#wg-plan-off). |
 
 These select and shape the portal's [production mode](../deploy/production.md), and are read once at
 its start. None is a `whygraph.toml` key either.
@@ -493,4 +504,4 @@ its start. None is a `whygraph.toml` key either.
     the scan still runs. Descriptions and cards backfill once a credential is available.
 
     **Chat is the exception.** There's nothing useful to return without a model, so a turn with no
-    usable credential fails immediately with an error naming the variable it needs.
+    usable credential fails immediately with a `no_llm_key` error that names the provider whose key is missing.

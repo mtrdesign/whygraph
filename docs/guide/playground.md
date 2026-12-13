@@ -1,15 +1,17 @@
 # The Explorer
 
 The [portal](../portal/index.md) opens a web view onto everything WhyGraph and CodeGraph have built for
-each project. Open a project and you get two views, switched from the sidebar:
+each project. Open a project and the sidebar lists its pages: **Overview**, **Explorer**, **Notes**,
+**Plans**, **Scans** and **Settings**, then your **Chats**. A [linked project](../portal/platform-projects.md)
+has no Explorer, Notes or Plans page: the platform shows those.
 
 - **Explorer** - browse the code graph, jump to any symbol, and read its rationale, evidence,
   relationships, and history side by side. This page.
 - **Chat** - ask questions in English and let an assistant call WhyGraph's tools to answer them. See
   [The Chat assistant](chat.md).
 
-Both are backed by the same data the MCP tools serve - the web API is just a second transport over the
-exact same functions, so the panel can never drift from what your editor sees.
+The Explorer reads the same data the MCP tools serve. Where it shows what an MCP tool returns, such as a
+rationale card or evidence, it calls the same functions, so it shows what your editor sees.
 
 ## Open it
 
@@ -33,7 +35,8 @@ See [Start the portal](../portal/start.md) for the port, the other host commands
     your own machine. Nothing is exposed beyond its loopback. See the
     [security model](../portal/security.md).
 
-    The Explorer is read-only apart from the explicit **Generate rationale** button. The
+    The Explorer is read-only apart from its explicit buttons: **Generate rationale**, **Generate deeper**,
+    **Complete** and **Add note**, which write a card or a note. The
     [Chat assistant](chat.md) is not: it calls an LLM and stores sessions and messages in the
     project's WhyGraph database.
 

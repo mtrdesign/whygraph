@@ -88,7 +88,7 @@ the checks change:
 - **Headers.** Every response carries `X-Frame-Options: DENY`, a `frame-ancestors 'none'` content
   security policy, `Referrer-Policy: same-origin` and `nosniff`; `/api` responses and any response
   that sets a cookie are `no-store`; over `https` there is HSTS with `includeSubDomains`. A full
-  script content security policy is not part of this release.
+  script content security policy is not set.
 - **Throttling.** Password sign-in failures are limited per account and address, GitHub sign-in starts
   and callbacks, setup and reset per address, adding members per organization (60 an hour, so the
   add form cannot be used to probe which usernames have accounts), and imports per organization (30
@@ -96,7 +96,10 @@ the checks change:
 - **Roles.** Members read and use projects; admins also manage people and per-project settings and
   keys; only owners touch owners and change the organization's settings and organization-level keys.
   Chat sessions are private to the user who started them. See
-  [Members](../deploy/production.md#members).
+  [Members](../deploy/production.md#members). On each project a member also holds a **project role**:
+  **viewer** (reads), **contributor** (also rescans and proposes notes) or **admin** (also changes the
+  project's settings, keys and agent tokens). Owners and admins of the organization are admins of every
+  project. See [Project roles](../deploy/production.md#project-roles).
 - **No user-controlled markup** is rendered on an organization host, because the session cookie is
   shared across them.
 - **A dedicated base host.** The cookie reaches every subdomain, so the base host must belong to
@@ -243,6 +246,11 @@ tokens.
   session cookie gives no access**, so a signed-in browser cannot call it, and it opens no `/api` route. Failed lookups are
   throttled per address without locking out a valid token; a valid token is limited to 120 requests a
   minute and 4 calls at once, and a call is cut after 10 seconds.
+- **Allow file reading gives out whole files.** With that switch on, a token holder reads any file of
+  the project's server copy through `read_file` and `list_dir`, except `.git`, `.whygraph`, `.codegraph`,
+  `whygraph.toml` and `.env*`. Without it, the endpoint serves only history, notes and code structure
+  (symbol names, signatures and docstrings). Switch it on only for a project whose source every token
+  holder may read.
 - **The token is never exposed.** It is in the answer that creates it and nowhere else: not in a list,
   a log line, an audit field or an error. `wga_` tokens are masked like GitHub's and `wgc_` tokens in
   anything a run writes, and a note that contains one is refused.
@@ -260,7 +268,8 @@ tokens.
   project's settings.
 - **"Test key" tests the stored key, never a typed one.** No route accepts a key to test. The test
   makes one free, read-only call with the stored key - the provider's model listing (Anthropic,
-  OpenAI, DeepSeek) or key endpoint (OpenRouter); Ollama has no key to test - follows no redirect,
+  OpenAI, DeepSeek) or key endpoint (OpenRouter, whose model listing answers without a key and so
+  would prove nothing); Ollama has no key to test - follows no redirect,
   stops after 10 seconds, and reduces the answer to one word (works, rejected, rate limited,
   unreachable, unexpected). The provider's body is never returned, so a test cannot read what an
   address serves. Tests are limited to 10 per person and 60 per organization an hour, are not
@@ -286,7 +295,7 @@ tokens.
   `0700` and the portal will not share a folder that contains it. A dump together with `secret.key` is
   as sensitive as the live data directory; `backups/` is `0700` too.
 - **Nothing from your shell environment enters the container.** Keys you export in your shell are not
-  passed to the portal. A portal started outside Docker removes `ANTHROPIC_API_KEY`,
+  passed to the portal, so an ambient `GH_TOKEN`, `GITHUB_TOKEN` or `*_API_KEY` applies to nothing. A portal started outside Docker removes `ANTHROPIC_API_KEY`,
   `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` from its environment at start and logs their names:
   only keys and endpoints stored under Settings are used.
@@ -305,12 +314,8 @@ tokens.
 
 ## What agent activity records
 
-A project's Overview counts the calls agents make: every MCP tool, resource and prompt call, and
-every `/api/v1` data call of a connected machine. Calls on the [agent endpoint](agent-endpoint.md) are not counted. Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. A counter row holds the project, a UTC day, the
-source, who made the call (a person or a connection), the tool's name and those numbers - **never** a
-path, a symbol, an argument or anything a call returned. The names are WhyGraph's own or one of the four
-CodeGraph tools; any other name is never stored. Tool calls the Chat assistant makes are counted the same way (source `chat`, no person or connection, never arguments). A caller can only add to its own rows, and rows are kept 400 days. See [Agent
-activity](agents.md#agent-activity).
+A project's Overview counts agent calls by name, per project and day, and **never** stores an
+argument, a path, a symbol or anything a call returned; see [Agent activity](agents.md#agent-activity).
 
 ## What the GitHub crawl stores
 
@@ -352,7 +357,7 @@ that stays inside the folder is fine. There is no setting to skip the check and 
 scan reports the links (the first five by name), the CodeGraph step fails, and the rest of the scan
 still runs. Replace each link with a regular file or remove it, then scan again.
 
-An index built before this version may hold symbols read through a symbolic link that leaves the
+An index built before 2.1.0 may hold symbols read through a symbolic link that leaves the
 repository; the first scan after upgrading rebuilds it from scratch (once - a stamp beside the index,
 `.codegraph/whygraph-guard`, records that it was rebuilt). Until the links are gone the rebuild is
 refused like any other index build, and the scan after they are removed runs it.
@@ -676,7 +681,7 @@ holds counts only.
 ## Semantic search { #semantic-search }
 
 A project searches its history by keyword unless an admin chooses
-[semantic mode](../guide/chat.md#search-modes). **Keyword search sends nothing.** It runs in the
+[semantic mode](../guide/search.md#search-modes). **Keyword search sends nothing.** It runs in the
 project's own database, needs no key and costs nothing.
 
 Semantic search also finds commits worded differently from the question. For that it sends text to
@@ -741,15 +746,17 @@ its address and the model that made it. Vectors are derived data: a
 ## What the portal writes to your repository
 
 Only when you initialize a project, only what the preview listed, and only after you confirm:
-`.gitignore` entries, git hooks, agent MCP entries and assets, and the two marker files in
-`.whygraph/`. The one file it writes without a preview is the generated
+`.gitignore` entries, git hooks, agent MCP entries and assets, the hook entries in
+`.claude/settings.json` (Claude Code) or `.cursor/hooks.json` (Cursor), and the two marker files in
+`.whygraph/`. **Update agent files** writes the same files again, with the same preview and the same
+confirmations; [Every file at a glance](agents.md#files-at-a-glance) lists them. The one file it writes without a preview is the generated
 [team instructions file](agents.md#team-instructions) for Claude Code, with its line in the
 repository's `info/exclude`; it never changes one it did not write or one git tracks. Agent files you did not name are not touched, unparseable files are refused rather than
 overwritten, tracked files need your confirmation, and a backup is kept under `.whygraph/backups/`.
 
-The portal also **deletes** files, and only files it wrote: when you remove an agent, or when an agent is no longer supported (VS Code and Codex), it removes that agent's MCP entries, its installed files and the block it added to a shared file such as `AGENTS.md`. The preview lists each one. A file you edited, or that git tracks, asks first; text outside WhyGraph's markers is never removed; an entry you wrote by hand is kept; and a symbolic link is never followed.
+The portal also **deletes** files, and only files it wrote: when you remove an agent, or when an agent is no longer supported (VS Code and Codex), it removes that agent's MCP entries, its installed files and the block it added to a shared file such as `.claude/CLAUDE.md`. The preview lists each one. A file you edited, or that git tracks, asks first; text outside WhyGraph's markers is never removed; an entry you wrote by hand is kept; and a symbolic link is never followed.
 
-A scan no longer writes `.whygraph/ui-inventory.md` (2.11.0 and 2.11.1 did). It deletes the old file once, never through a symlink, and never a file git tracks in any letter case.
+A scan writes only CodeGraph's index (`.codegraph/`, which Initialize adds to `.gitignore`) into the repository. It also deletes a leftover `.whygraph/ui-inventory.md`, once, never through a symlink, and never a file git tracks in any letter case.
 
 Adding a project without initializing it writes nothing.
 

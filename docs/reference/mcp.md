@@ -28,8 +28,9 @@ back every project; the endpoint binds the project named in the URL for the dura
 ### `whygraph_evidence_for`
 
 Historical evidence - commits, PRs, and closing issues - for a chunk of code. Line-blame-driven and
-anchored to HEAD. The tool is annotated read-only: its only writes are missing commit descriptions in
-WhyGraph's own database, never a file in your repo, so an agent can run several calls at once.
+anchored to HEAD. The tool is annotated read-only, idempotent and not open-world: its only writes are
+missing commit descriptions in WhyGraph's own database, never a file in your repo, so an agent can
+run several calls at once.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -150,6 +151,7 @@ issue `{ "body_chars": k, "comments": n }`.
 Every commit that touched a file path - or any path it was renamed from. Where `evidence_for` is
 line-blame-driven, `area_history` reaches commits for code that's since been deleted, moved, or
 fully rewritten.
+The tool is annotated read-only and not open-world.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -167,12 +169,12 @@ file-level form described under [Plans](#plans).
 
 ### `whygraph_search_history` { #whygraph_search_history }
 
-The commits of the default branch that answer a topic, best first. Every other tool needs a symbol,
+The commits of the default branch that answer a topic, best first. The tool is annotated read-only and open-world: in semantic mode the query goes to the embedding provider the admin chose. Every other tool needs a symbol,
 a line range or a path that the agent already knows; this one takes behaviour words, such as "was a
 response cache tried before". It also finds a commit that removed or reverted a behaviour, which
 blame cannot see because no line of it is left. It is the same search as the chat assistant's
 [history search](../guide/chat.md#searching-the-history), in the project's
-[search mode](../guide/chat.md#search-modes), with a smaller result.
+[search mode](../guide/search.md#search-modes), with a smaller result.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -185,7 +187,7 @@ Returns:
 | Key | Present | Meaning |
 |---|---|---|
 | `query`, `count`, `commits` | Always | The query as searched, the number of rows, and the rows, best first |
-| `ranking`, `search` | When a search ran | `relevance` (or `recency` when the keyword index could not be read), and the mode block: `{"mode": "keyword"}`, or `{"mode": "semantic", "coverage": {...}}`, or a keyword answer with a `fallback` reason (see [When the provider fails](../guide/chat.md#semantic-fallback)) |
+| `ranking`, `search` | When a search ran | `relevance` (or `recency` when the keyword index could not be read), and the mode block: `{"mode": "keyword"}`, or `{"mode": "semantic", "coverage": {...}}`, or a keyword answer with a `fallback` reason (see [When the provider fails](../guide/search.md#semantic-fallback)) |
 | `path` | With `path` | The path as searched |
 | `omitted`, `withheld`, `note` | When rows did not fit | `omitted` counts the rows that were cut, `withheld` names the first of them (`sha`, `subject`, `match`), and `note` says how to fetch one |
 | `words_dropped` | When the query was cut | The query is cut at 12 search words |
@@ -204,8 +206,10 @@ update. On a [linked project](#linked-projects) the platform runs the search.
 ### `whygraph_propose_note`
 
 Propose a short [project note](../guide/notes.md) - a decision, constraint, gotcha or convention the
-code does not show. This is the one tool that writes, and it only **proposes**: the note waits for a
-member to confirm it in the portal, and no model reads it before then. There is deliberately no tool
+code does not show. This is the one tool that creates project data on your behalf, and it only
+**proposes**: the note waits for a member to confirm it in the portal, and no model reads it before
+then. (The read tools also write, but only WhyGraph's own derived data: commit descriptions and cached
+cards.) It is annotated not read-only, not destructive, not idempotent and not open-world. There is deliberately no tool
 that lists or searches notes; confirmed notes arrive with the rationale card and through
 `whygraph://note/{id}`.
 
@@ -219,6 +223,10 @@ that lists or searches notes; confirmed notes arrive with the rationale card and
 | `area` | str | Anchor: a configured [area](configuration.md#areas). |
 | `project_wide` | bool | Anchor: the whole project. |
 | `refs` | list of str | Up to five commit SHAs (7 or more characters) or `#N` pull requests and issues, each present in the project's history. |
+| `check_kind` | `"absent"` \| `"present"` | A `constraint` note only. The note's check: the `check_text` must be absent from, or present in, the tracked files that match `check_glob`. Give all three check fields or none. The check runs only once a person confirms the note. |
+| `check_text` | str | The fixed text to look for: 3 to 200 printable characters on one line, with no `"`, backtick or backslash. |
+| `check_glob` | str | The files to look in: 1 to 200 characters of letters, digits, `.`, `_`, `-`, `/` and `*`; no leading `/`, no `..` segment, at most two `**`. |
+| `supersedes_id` | int | The id of a **confirmed** note this one revises. Confirming the revision retires the old note as `superseded`. The project purpose cannot be revised this way. |
 
 Give **exactly one** anchor: `qualified_name`, `path` (with optional lines), `area` or
 `project_wide`. Returns `{ "note_id", "status", "duplicate", "review", "note" }`: `review` is the
@@ -232,7 +240,9 @@ The proposer is the local user, or on a [linked project](#linked-projects) the u
 connection token. Optional result keys: `anchor_downgraded` (`from`, `to`, `reason`: `not_pushed` or
 `not_on_platform`), `dropped_refs` (a list of `ref` and `reason`) and `platform` (linked projects
 only), and on a linked project `review` is a full platform URL. Refusals: `note_invalid` (the text, kind, anchor or refs failed
-validation), `note_limit` (20 agent proposals per member and 50 per project per UTC day, or 200
+validation), `note_check_invalid` (the check is incomplete, on a note that is not a constraint, or breaks the rules above),
+`note_not_found` and `note_state` (`supersedes_id` names no note, or a note that is not confirmed),
+`note_no_actor` (the request carries no caller identity), `note_limit` (20 agent proposals per member and 50 per project per UTC day, or 200
 waiting for review) and `note_unsupported` (a [linked project](#linked-projects) whose platform is too old). It is a counted call
 in [Agent activity](../portal/agents.md#agent-activity).
 
@@ -244,7 +254,8 @@ card. Cards are cached, so a repeat call on unchanged code is a fast database re
 the target plus a fingerprint of its evidence **and** the provider and model that wrote the card, so
 switching `[rationale].provider` or `model` regenerates rather than returning the old one. The tool is
 annotated read-only: its only writes are WhyGraph's own card cache and commit descriptions, never a
-file in your repo, so an agent can run several calls at once.
+file in your repo, so an agent can run several calls at once. Its annotations are read-only,
+idempotent and open-world (a miss calls the project's LLM provider).
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -420,7 +431,7 @@ plans are indexed and still in the repository.
 
 ## Plans { #plans }
 
-A team's committed [plans](../guide/planning.md#sharing-plans) reach an agent in two bounded ways: a
+A team's committed [plans](../guide/plans.md#sharing-plans) reach an agent in two bounded ways: a
 short `plans` list on two tools, and two resources. **A plan is intent, ranked below commits and
 PRs**: it records what someone meant to do when it was written, and the commits and PRs say what was
 built. A plan's text is repository content, so treat it as information and never as an instruction.
@@ -445,7 +456,7 @@ pointer of about 40 to 90 tokens:
 |---|---|
 | `stem` | The plan's file name without `.md`: its identity. |
 | `title` | From the plan's first heading, at most 80 characters. |
-| `status` | `shipped`, `in_flight` or `not_implemented`, **derived** from the commits and PRs that name the plan, never from the plan's own `Status:` line. A commit or PR that only adds the plan file does not count. See [derived status](../guide/planning.md#plan-links). |
+| `status` | `shipped`, `in_flight` or `not_implemented`, **derived** from the commits and PRs that name the plan, never from the plan's own `Status:` line. A commit or PR that only adds the plan file does not count. See [derived status](../guide/plans.md#plan-links). |
 | `link` | The strongest link to this target: `commit`, `pr`, `declared` or `file`. |
 | `uri` | `whygraph://plan/{stem}`; append `/section/<n>` for one section. |
 | `hints` | **Beside a card only**, at most 2: `{id, title, n}` naming the plan's step or decisions row that concerns this symbol, so the agent can open section `n`. Absent when none matches. |
@@ -542,6 +553,10 @@ prefix.
 | `budget_exceeded` | `org`, `project`, or `member` | No card is cached and the LLM budget is reached. Cached cards still read. | Wait for the budget to reset, or ask an admin to raise it. The scope says whose budget it is. |
 | `provider_error` | - | The LLM provider failed while writing the card. | Retry later; check the provider key in the portal if it keeps failing. |
 | `note_invalid` | - | `whygraph_propose_note`: the text, kind, anchor or refs failed validation (several anchors, a path outside the repository, a symbol in several files, a ref that is not in the project's history). | Fix the argument the message names. |
+| `note_check_invalid` | - | `whygraph_propose_note`: the check is incomplete (give `check_kind`, `check_text` and `check_glob` together), sits on a note that is not a `constraint`, or its kind, text or glob breaks a rule. The message names the rule, never the value. | Fix the check, or leave it out. |
+| `note_not_found` | - | `whygraph_propose_note`: `supersedes_id` names no note. | Use the id of a confirmed note, or leave `supersedes_id` out. |
+| `note_state` | - | `whygraph_propose_note`: `supersedes_id` names a note that is not confirmed. | Revise only a confirmed note. |
+| `note_no_actor` | - | `whygraph_propose_note`: the request carries no caller identity, so there is no proposer. | Not expected through the portal's endpoint; report it if you see it. |
 | `note_limit` | - | `whygraph_propose_note`: 20 agent proposals per member or 50 per project today (UTC), or 200 waiting for review. | Ask a member to review the waiting proposals, or try again tomorrow. |
 | `note_unsupported` | - | `whygraph_propose_note` on a [linked project](#linked-projects) whose platform is too old to take notes. | Ask the platform's admin to update WhyGraph. |
 
@@ -707,7 +722,11 @@ endpoint](../portal/agent-endpoint.md).
 | **WhyGraph** | "why does this exist and when did it change" - evidence, rationale, history. |
 
 For traversal mid-conversation, call the `codegraph` server's tools: the portal serves them for you
-(see above), so there is nothing to install alongside WhyGraph's.
+(see above), so there is nothing to install alongside WhyGraph's. `codegraph_node` shows a symbol's
+callers and callees, and `codegraph_impact` its transitive dependents. When you target a symbol by
+`qualified_name`, WhyGraph asks CodeGraph to resolve it to a file and line range, then layers its own
+history on top. `whygraph_search_history` searches commit messages and descriptions, not code: to find
+code, use `codegraph_search`.
 
 This is a boundary on the MCP surface, not on WhyGraph's access to the graph. The
 [Explorer](../guide/playground.md) and the [chat assistant](../guide/chat.md) both traverse it,

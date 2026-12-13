@@ -18,9 +18,9 @@ notes back to your machine, or to seed a second portal. To move a **whole** port
 | The purpose card and the runs that drafted it | Commits, file changes, pull requests, issues, tags and the CodeGraph index (the target scans them) |
 | Commit and file **descriptions** | Keys, tokens, passwords and every secret |
 | Rationale cards | Other people's chats, and ratings |
-| Your chats, when you tick **Include my chats** | Scan settings (`[scan]`), hooks, the organization's `[areas]` and every [organization-only limit](projects.md#settings) |
+| Your chats, when you tick **Include my chats** | Scan settings (`[scan]`), hooks, `[plans].dir`, the `[rationale]` `depth` and `max_depth` and every [organization-only limit](projects.md#settings) |
 | A few settings: the models (`llm.model`, `llm.<provider>.model`) and the `[analyze]`, `[rationale]`, `[chat]` and project-level `areas` sections - only when you opt in | Usage and cost records |
-| | The search indexes: the keyword index, the commit vectors of [semantic search](../guide/chat.md#search-modes) and the `[search]` setting |
+| | The search indexes: the keyword index, the commit vectors of [semantic search](../guide/search.md#search-modes) and the `[search]` setting |
 
 **The search indexes are rebuilt, not moved.** The keyword index follows the target's own commits
 and the imported descriptions at once. Vectors are derived data: a bundle never holds them, and the
@@ -128,7 +128,7 @@ are not affected. Importing the same bundle again adds the rest, since the targe
   [team instruction](../guide/notes.md#team-instructions) in the bundle lands **proposed** and is counted
   as `downgraded`, so a project admin of the target confirms it before any agent follows it. One that
   breaks the target's rules (an invisible character, `@`, a tag) is skipped and counted as "team
-  instructions that break the rules here". A portal older than this release refuses a bundle that holds
+  instructions that break the rules here". A portal older than 2.12.0 refuses a bundle that holds
   an instruction.
 - **Chats become yours.** They are added to the importer's chats (on a local portal, to the single
   local user's) and can be continued or deleted like any other. A chat the importer already has is not
@@ -150,7 +150,7 @@ can travel, and on a production portal only those the production allowlist lets 
 settings cannot be applied after the data is committed, the result says `config.applied: false` and
 gives the reason; the data stays imported.
 
-The organization's own `[areas]` (an org-level layer) never travels. A note anchored to an area needs
+Areas are set per project only; the organization defaults hold none. A note anchored to an area needs
 that area to exist on the target; project-level `areas` in the bundle can bring it with them.
 
 ## Remove imported rationale cards

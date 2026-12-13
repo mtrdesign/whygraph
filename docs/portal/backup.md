@@ -4,7 +4,8 @@ The portal's own data - the project list, settings, encrypted keys and tokens, a
 in its Postgres database, in the `whygraph-portal-postgres` container, with the database's files in
 `postgres/` under the data directory (`~/.local/share/whygraph`).
 
-Your projects' evidence, descriptions, rationale cache and chat history are **not** in that database:
+Your projects' evidence, descriptions, rationale cache, notes and team instructions, plans index,
+search indexes (the vectors of semantic search included) and chat history are **not** in that database:
 each project's `whygraph.db` is in the same data directory, under `projects/<org>/<slug>/`. A
 `whygraph backup` dump covers Postgres only (`pg_dump`), so to back up everything, back up the **whole
 data directory** (see [Copying the whole data directory](#copying-the-whole-data-directory)).
@@ -62,7 +63,9 @@ The automatic dumps share the newest-10 retention with the ones you make.
 !!! warning "A dump without its `secret.key` cannot give you your keys back"
     The API keys and GitHub tokens in the database are encrypted with `secret.key`, in the data
     directory. The dump holds only the encrypted form. Restore a dump with a different or a new
-    `secret.key` and every stored key and token is unreadable: you would enter them all again.
+    `secret.key` and every stored key and token is unreadable: you would enter them all again. The
+    same key encrypts the connection tokens of [linked projects](platform-projects.md), so a restore
+    with a new key breaks every link: each one needs a new connection.
 
 Back up `secret.key` once, alongside your dumps; it does not change. Keep the two as safe as the live
 data directory: a dump together with `secret.key` gives anyone who has them your stored keys.

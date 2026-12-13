@@ -65,7 +65,7 @@ encrypted in the portal's own database (see [Security](security.md#connected-por
    but cannot be picked: remove that project first (see [Moving a local project to a
    platform](#moving-a-local-project-to-a-platform)).
 2. **Set up.** The same preview as for a local project: `.gitignore` entries, the git hooks, the
-   MCP entry and bundled files for each agent you select, and the two marker files. No database is
+   two MCP entries (`whygraph` and `codegraph`) and bundled files for each agent you select, and the two marker files. No database is
    created. The agents the checkout already has are ticked; with none ticked, the step warns that
    nothing on this machine would use the link, and **Finish** asks once more. See
    [Connecting agents](agents.md): a linked project uses the same agent files, with the same slug
@@ -88,11 +88,11 @@ read-only grant to an organization cannot.
 | What a pushed commit was for, its pull requests and issues | The platform, from its own database |
 | The rationale card of a symbol | The platform, from its shared cache |
 | Every commit that touched a path | The platform |
-| The committed [plans](../guide/planning.md#sharing-plans) that name this code, their digests and sections | The platform, from the plans it indexed on its default branch |
+| The committed [plans](../guide/plans.md#sharing-plans) that name this code, their digests and sections | The platform, from the plans it indexed on its default branch |
 | Symbols and the CodeGraph index | Your machine, your own index |
 | Graph tools (`codegraph_*`, at `/mcp/<slug>/code`) | Your machine, from your own index; nothing is sent to the platform |
 | Explorer, Chat, the Plans page, models, keys, descriptions | The platform. The local routes refuse and point there |
-| The chat assistant's [history search](../guide/chat.md#search-modes), its mode and its index | The platform. Chat runs there, in the mode the platform project is set to |
+| The chat assistant's [history search](../guide/search.md#search-modes), its mode and its index | The platform. Chat runs there, in the mode the platform project is set to |
 | Your agent's `whygraph_search_history` | The platform, in the same mode, over its server clone |
 
 A linked project **never opens a local WhyGraph database**: it has no `whygraph.db` anywhere (not in the
@@ -140,7 +140,7 @@ them; the portal never fetches for you.
 
 **Note text is the exception.** A note's body, check text, glob and area name are written by you or
 by your agent and are sent as written, so they can describe unpushed work. This includes the agent
-agent skills that propose, such as `wg-note`. Text that looks like a token or an
+skills that propose, such as `wg-note`. Text that looks like a token or an
 AI provider key is refused before anything is sent, and the platform refuses it too. **The words of a
 history search are the second exception**: they are sent as written (at most 500 characters), with
 the same refusal on both sides. In semantic mode the platform sends them on to its embedding
@@ -179,12 +179,12 @@ them (an older platform ignores them). See [Configuration](../reference/configur
 
 ### Plans { #plans }
 
-The platform indexes your team's [committed plans](../guide/planning.md#sharing-plans) in its own
+The platform indexes your team's [committed plans](../guide/plans.md#sharing-plans) in its own
 scan, reading the repository's **default branch** (the folder is the platform's `[plans].dir`), and
 serves them to linked checkouts. So an agent on a linked checkout sees a plan only once it has been
 merged into the default branch and the platform has synced; a plan on your feature branch, or one
 you have not merged, is not there yet. The planning guide has the
-[push flow](../guide/planning.md#pushing-plans). Plans are **intent, ranked below commits and PRs**,
+[push flow](../guide/plans.md#pushing-plans). Plans are **intent, ranked below commits and PRs**,
 and a linked project's `whygraph_area_history` and `whygraph_rationale_brief` carry them as pointers
 just as a local project's do (see [Plans in the MCP reference](../reference/mcp.md#plans)).
 
@@ -241,7 +241,7 @@ and never reaches a linked agent. Pending and retired notes are `not_found`.
 notes and `PostToolUse` the notes for a pushed file the agent touches (the path only is sent), under
 the same size budget and dedupe as a local project. The platform's answers are cached for five
 minutes, and an outage serves the last answer rather than slowing the agent. A checkout linked
-before this release needs **Update agent files** once to get the hooks.
+before 2.11.0 needs **Update agent files** once to get the hooks.
 
 **Older platforms.** A platform advertises the `notes` capability in `GET /api/v1/meta`. Against an
 older one, proposing fails with `note_unsupported` without a request, reads leave `notes` out and set
@@ -268,8 +268,8 @@ resource falls back to its git message. The `platform` block says why.
 ## Statuses
 
 Each linked project shows one status, on its card, its home page and in the `platform` block of every
-tool result. It is updated by the calls your agent makes, and checked once when the portal starts and
-when you open the project list. There is no background polling.
+tool result. It is updated by the calls your agent makes, by the 15-minute read of the team instructions, and checked once when the portal starts and
+when you open the project list.
 
 | Status | Meaning | What to do | Team instructions file |
 |---|---|---|---|
@@ -279,7 +279,7 @@ when you open the project list. There is no background polling.
 | `revoked`, reason `project_access_removed` | You lost access to this project on the platform (it became Restricted, your role was removed or the organization default dropped) | Ask a project admin on the platform for access, or remove it; reconnecting cannot help | Deleted |
 | `removed` | The project, or its organization, was deleted | Remove it from this machine | Deleted |
 | `access_lost` | The platform can no longer read the repository, so its history may be out of date | An admin fixes it on the platform; nothing to do locally | Keeps following |
-| `update_required` | The platform needs a newer WhyGraph than this portal, or the two speak different API versions (the next release moves to API version 2, because a card's constraints and risks now carry their sources) | Update with `whygraph up` | Keeps the last set |
+| `update_required` | The platform needs a newer WhyGraph than this portal, or the two speak different API versions (the API is at version 2, because a card's constraints and risks carry their sources) | Update with `whygraph update` | Keeps the last set |
 
 ### Project roles
 

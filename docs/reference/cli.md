@@ -21,15 +21,15 @@ runs. They manage the portal's two long-lived containers, `whygraph-portal` and 
 
 | Command | What it does |
 |---|---|
-| `whygraph up [--port N] [--add-folder DIR]` | Start the database container, wait up to 60 seconds for it to be healthy, then start the portal container, or recreate the portal when the shared folders, port or image changed. The database is recreated only when it is missing, stopped, or on a different image than the pin, and a running one is dumped first (see `backup`). `--port` is remembered in `~/.config/whygraph/port`; `--add-folder` (repeatable) shares a folder. No-op when both are already running unchanged. |
+| `whygraph up [--port N] [--add-folder DIR]` | Start the database container, wait up to 60 seconds for it to be healthy, then start the portal container, or recreate the portal when the shared folders, port, image, host name or database container changed. The database is recreated only when it is missing, stopped, or on a different image than the pin, and a running one is dumped first (see `backup`). `--port` is remembered in `~/.config/whygraph/port`; `--add-folder` (repeatable) shares a folder. No-op when both are already running unchanged. |
 | `whygraph down` | Stop and remove both containers, the portal first, waiting up to 30 seconds each (`WHYGRAPH_STOP_GRACE` overrides) so a running scan is recorded as interrupted. The database's files stay in the data directory. |
 | `whygraph status` | Each container's state - running, restarting or not created - plus the URL, image, database image and shared folders. Exits non-zero unless **both** are running. |
 | `whygraph logs` | Follow the portal container's logs. For the database: `docker logs whygraph-portal-postgres`. |
 | `whygraph folders [--remove DIR]` | List the shared folders, or remove one and recreate the portal container. |
 | `whygraph backup` | Dump the running portal database (`pg_dump -Fc`, run inside the database container) to `backups/portal-<UTC time>.dump` in the data directory, keeping the newest 10 such dumps; other files there are never touched. Fails if the database is not running. Restore needs the data directory's `secret.key` too. See [Backup and restore](../portal/backup.md). |
-| `whygraph update [--version X.Y.Z] [--check] [--force]` | Update to the newest release, or to `--version`: resolve it, download that release's installer, dump the database, install, and recreate the portal with `up`. `--check` prints the current and latest versions and changes nothing. A release (or one in between) that needs manual steps stops with exit code 2 until `--force`. Downgrades are refused. See [Upgrading](../portal/upgrading.md). |
+| `whygraph update [--version X.Y.Z] [--check] [--force]` | Update to the newest release, or to `--version`: resolve it, download that release's installer, dump the database, install, and recreate the portal with `up` (a portal that was not running is left stopped, and the command prints "Start the portal: whygraph up"). `--check` prints the current and latest versions and changes nothing. A release (or one in between) that needs manual steps stops with exit code 2 until `--force`. Downgrades are refused. See [Upgrading](../portal/upgrading.md). |
 
-Any other argument to these verbs is rejected with exit code 2, as is every refusal: a database
+Any other argument to these verbs is rejected with exit code 2, as is every refusal except `folders --remove` of a folder that is not shared (exit 1): a database
 that does not become ready, a failed pre-recreate dump (`WHYGRAPH_SKIP_BACKUP=1` skips it), a
 database created by another Postgres major version (see
 [the recipe](../portal/upgrading.md#postgres-major)), or a missing `postgres.password` when the
@@ -55,7 +55,7 @@ Explorer and Chat per project and a per-project HTTP MCP endpoint at `/mcp/<slug
 command the Docker runtime runs inside the image.
 
 !!! warning "Development only when run natively"
-    In this release the supported way to run the portal is the Docker runtime, which publishes it on
+    The supported way to run the portal is the Docker runtime, which publishes it on
     `127.0.0.1` only. Run natively, `whygraph portal` is for development: shared folders come only
     from `WHYGRAPH_SHARED_FOLDERS`, and a non-loopback `--host` is refused unless `--dev-expose` is
     given, because local mode has no login. The compose bundle for
@@ -66,7 +66,7 @@ command the Docker runtime runs inside the image.
 |---|---|---|
 | `--host` | `127.0.0.1` | Bind address. Outside the image, anything but a loopback address needs `--dev-expose`. |
 | `--port` | `$WHYGRAPH_PORT` or `8765` | Port to bind. It is also the port the browser and agents use, so the allowed `Host` / `Origin` values and the agent MCP URLs are built from it. |
-| `--data DIR` | `$WHYGRAPH_DATA` or `~/.local/share/whygraph` | Portal data directory: the encryption key, scan run files, cloned repositories, each project's history (`projects/`). Keep it outside every project folder. |
+| `--data DIR` | `$WHYGRAPH_DATA` or `~/.local/share/whygraph` | Portal data directory: the encryption key, scan run files, cloned repositories (production only), each project's history (`projects/`). Keep it outside every project folder. |
 | `--dev-expose` | off | Allow a non-loopback `--host` outside the image. |
 
 The portal keeps its own data in Postgres, named by `WHYGRAPH_DATABASE_URL` (plus an optional
@@ -76,7 +76,7 @@ database, and migrates it.
 
 | Exit code | When |
 |---|---|
-| `2` | `WHYGRAPH_DATABASE_URL` is unset or not a Postgres URL, or the password file cannot be read; another portal already holds the data directory; a refused `--host`; a refused production start (an invalid `WHYGRAPH_BASE_URL` or `WHYGRAPH_TRUSTED_PROXIES`, shared folders set, or a missing or invalid GitHub sign-in setting: no `WHYGRAPH_GITHUB_OAUTH_CLIENT_ID`, an unreadable or empty `WHYGRAPH_GITHUB_OAUTH_CLIENT_SECRET_FILE`, or a bad `WHYGRAPH_GITHUB_URL` / `WHYGRAPH_GITHUB_API_URL`), with the reason on stderr |
+| `2` | `WHYGRAPH_DATABASE_URL` is unset or not a Postgres URL, or the password file cannot be read; another portal already holds the data directory; a refused `--host`; a refused production start (an unsupported `WHYGRAPH_MODE`, a `WHYGRAPH_MODE` that differs from the mode the data directory was set up in, an invalid `WHYGRAPH_BASE_URL` or `WHYGRAPH_TRUSTED_PROXIES`, shared folders set, a missing or invalid GitHub App setting (`WHYGRAPH_GITHUB_APP_*`), or a missing or invalid GitHub sign-in setting: no `WHYGRAPH_GITHUB_OAUTH_CLIENT_ID`, an unreadable or empty `WHYGRAPH_GITHUB_OAUTH_CLIENT_SECRET_FILE`, or a bad `WHYGRAPH_GITHUB_URL` / `WHYGRAPH_GITHUB_API_URL`), with the reason on stderr |
 | `3` | The database stayed unreachable through the start-up wait. Under the shim, Docker's restart policy retries with back-off. |
 
 The portal is a single process. It holds an exclusive lock on its data directory, so a second
@@ -89,7 +89,7 @@ session, so an external database must be reached directly or through a **session
 a transaction-mode pooler such as PgBouncer's makes the lock meaningless. In local mode every `/api` request must carry the
 `X-WhyGraph-Client: 1` header and a loopback `Host`; cross-site requests and foreign `Origin` values
 are rejected. `WHYGRAPH_DEV_ORIGINS` (comma-separated origins, e.g. `http://localhost:5173`) adds
-origins for a local frontend dev server.
+origins for a local frontend dev server; production ignores it with a warning.
 
 More variables select and shape [production mode](../deploy/production.md) - `WHYGRAPH_MODE`,
 `WHYGRAPH_BASE_URL` and `WHYGRAPH_TRUSTED_PROXIES`, the two required GitHub sign-in ones,
@@ -122,28 +122,29 @@ scan. At most two projects scan at once.
 | `hook` | A git hook after a commit, merge, rebase or checkout, and the catch-up check | No, and offline (a Quick rescan) |
 | `push`, `reconcile` | Production mode: a push to the default branch (the GitHub App's webhook), and the hourly check of the default branch on GitHub | No |
 | `forge` | Production mode: GitHub activity on pull requests, issues, milestones or tags. It refreshes only those and the tags, never the commits or the code index | No |
-| `manual` | **Scan now** | Yes (unless turned off for that run) |
+| `sync` | Production mode: **Rescan** on a project's page in the [admin panel](../deploy/administration.md) |
+| `manual` | **Rescan** | Yes (unless turned off for that run) |
 | `describe` | **Describe core** or **Describe all** (the project's describe buttons). Core is the commits behind the most-referenced files; all is every commit. Describe core with **Also describe large commits file by file** unticked leaves those file changes out. Merged requests run as the widest one: a queued core run that a Describe all or a Full rescan joins runs as all | Yes |
 
 The first scan never calls the LLM. Afterwards the project shows how many commits a full scan would
 describe, with which model and a token (and, for known models, cost) estimate, so you choose when
 to spend. One call is outside this table: a project in
-[semantic search mode](../guide/chat.md#search-modes) embeds its new commits after every run that
+[semantic search mode](../guide/search.md#search-modes) embeds its new commits after every run that
 scanned and ended `ok`, except an `initial` or a `forge` run and a run that a budget reduced to
 structure only. In local mode, when the portal starts and every 15 minutes, it also rescans a local
 project whose checkout moved past the last scanned commit while the portal was not running.
 
 In production mode every run of a project first **syncs** its server copy: it fetches the default
 branch with a repository-scoped installation token and checks it out, then scans. A `push` or
-`reconcile` run scans only when the branch moved past the last scanned commit; **Scan now**, `initial` and `describe`
+`reconcile` run scans only when the branch moved past the last scanned commit; **Rescan**, `initial` and `describe`
 always scan. A `forge` run always refreshes the GitHub data, at most once every 5 minutes per project
 (later activity waits and joins one queued run), and never counts as a scan of the branch, so the
 next `push` or `reconcile` run still scans the commits it fetched. The scan gets the token through a `0600` file named by `WHYGRAPH_GITHUB_TOKEN_FILE`,
 rewritten before it expires, never through its environment. `hook` scans exist only in local mode.
 
-Only an allowlist of the portal's environment reaches a scan (`PATH`, `HOME`, locale, `TZ`, the TLS
-bundle and proxy variables); API keys and GitHub tokens come only from the portal's own settings (in
-production, from the GitHub App), and never appear in run files: each run's progress (`runs/<id>.jsonl`) and log (`runs/<id>.log`)
+Only an [allowlist of the portal's environment](../portal/security.md#keys-and-tokens) reaches a scan;
+API keys and GitHub tokens come only from the portal's own settings (in production, from the GitHub
+App), and never appear in run files: each run's progress (`runs/<id>.jsonl`) and log (`runs/<id>.log`)
 under the data directory show a key as its last four characters. Stopping the portal stops running
 scans and records them as `interrupted`.
 
@@ -169,7 +170,7 @@ reader can parse line by line. Logs and errors stay on stderr. The `type` key sa
 
 | `type` | When | Fields |
 |---|---|---|
-| `start` | Always first | `phase_total` - the number of phases this run executes (1 to 5, depending on the run's flags and whether an LLM is configured); `phases` - their titles in order (`["Code index"]` for a code-index-only run), so a reader can name every phase before it begins. Optional: events recorded by older runs lack it |
+| `start` | Always first | `phase_total` - the number of phases this run executes (3 to 6, depending on the run's flags and whether an LLM is configured; 1 for a code-index-only run); `phases` - their titles in order (`["Code index"]` for a code-index-only run), so a reader can name every phase before it begins. Optional: events recorded by older runs lack it |
 | `phase` | Each phase begins | `phase` (1-based), `title` |
 | `task` | A crawler registers, and as it progresses (throttled; a finished task is always sent) | `name` (stable crawler label), `completed`, `total` (`null` while unknown), `description` (current status text) |
 | `result` | Always last | `status` (`ok` or `failed`), `elapsed_sec`, `phase_timings`, `crawlers` (per crawler: `name`, `status`, `summary`, and `error` / `warning` when set), `analyze_skipped` (why the LLM phase was skipped, else `null`) |
@@ -186,7 +187,7 @@ message rather than "no such command".
 | `whygraph init` | Bootstrap the database, write config, wire an agent | Add the repo on the portal's Projects page; it initializes it |
 | `whygraph serve` | The single-repo web panel | The [portal](../portal/index.md), for all your projects |
 | `whygraph-mcp` | The stdio MCP server | The portal's HTTP endpoint at `/mcp/<slug>` |
-| `whygraph scan` | Crawl the repo and describe commits, in a terminal or a CI job | The portal runs every scan: **Scan now** (Full rescan or Quick rescan) on the project's page, or the git hooks |
+| `whygraph scan` | Crawl the repo and describe commits, in a terminal or a CI job | The portal runs every scan: **Rescan** (Quick rescan or Full rescan) on the project's page, or the git hooks |
 | `whygraph analyze` | Describe one commit and print it | Gone; descriptions come from a Full rescan, **Describe core** and **Describe all** |
 
 `whygraph init`, `whygraph serve`, `whygraph scan` and `whygraph-mcp` still exist as **stubs**: each prints a pointer to

@@ -70,7 +70,7 @@ you come from:
 - **From 2.7.1**, `whygraph update`; no database changes. Run **Update agent files** in each project
   to get the new CLAUDE.md command (2.11 removed it again). See [WhyGraph 2.8.0](../releases/2.8.0.md).
 - **From 2.8.0**, `whygraph update`; each project's database is upgraded on first use. Run **Update
-  agent files** in each project to get the plan publish step. See [WhyGraph 2.9.0](../releases/2.9.0.md).
+  agent files** in each project to get the plan publish step (2.11 removed it). See [WhyGraph 2.9.0](../releases/2.9.0.md).
 - **From 2.9.0**, `whygraph update`; each project's database is upgraded on first use. Run **Update
   agent files** in each project so agents pass the new rationale `intent`. The first GitHub scan of
   each project afterwards re-reads every pull request and issue once (review summaries, review
@@ -78,7 +78,7 @@ you come from:
   production platform you can also subscribe the GitHub App to **Issue comment** and **Pull request
   review comment** (see [The GitHub App](../deploy/production.md#the-github-app)); it works without
   them. See [WhyGraph 2.10.0](../releases/2.10.0.md).
-- **From 2.10.0**, the agent harness is rebuilt, so this release is marked as needing manual steps:
+- **From 2.10.0**, the agent harness is rebuilt, so it is marked as needing manual steps:
   `whygraph update` prints the release notes and stops, and you re-run it with `--force` after you have
   read them. There are no database changes. Then open each project's Settings > Agents and run **Update
   agent files**, and confirm what it lists. The old slash commands (planning, implementing, reviewing, writing
@@ -88,7 +88,7 @@ you come from:
   file you edited is kept until you confirm it. **VS Code and Codex are no longer supported**: the same
   update removes the wiring WhyGraph wrote for them, the MCP entries, the installed files and the block
   in `AGENTS.md` or `.github/copilot-instructions.md`, and keeps your own text and any entry you wrote
-  by hand. Stay on 2.10.0 if you need that wiring. In a **shared repository** those files are often
+  by hand. In a **shared repository** those files are often
   tracked by git: the update asks before it removes one, and once you commit the removal, it removes
   the file for every teammate. Old drafts in `.whygraph/plans/` stay in place and are not used any
   more. See the [release notes](../releases/2.11.0.md) and
@@ -96,23 +96,26 @@ you come from:
 - **From 2.11.0**, `whygraph update`; no database changes. For a project set up for Cursor only, run
   **Update agent files** once to add the Cursor notes hooks. See [WhyGraph 2.11.1](../releases/2.11.1.md).
 - **From 2.11.1**, `whygraph update`; no manual steps. The databases migrate at the next start, so
-  take a `whygraph backup` first. Run **Update agent files** once in each project. See
+  take a `whygraph backup` first. Run **Update agent files** once in each project. The first GitHub
+  scan of each project afterwards reads every pull request again, once. See
   [WhyGraph 2.12.0](../releases/2.12.0.md).
 - **From 2.12.0**, `whygraph update`; no manual steps. The portal database migrates at the next start,
-  so take a `whygraph backup` first. Run **Update agent files** once in each project. See
+  so take a `whygraph backup` first. Run **Update agent files** once in each project. A
+  [linked](platform-projects.md) portal gets the history search only from a platform that runs 2.13.0
+  too, so update the platform first. See
   [WhyGraph 2.13.0](../releases/2.13.0.md).
 - **From 2.13.0**, `whygraph update`; no database changes and no manual steps. See
   [WhyGraph 2.14.0](../releases/2.14.0.md).
 - **From 2.14.0**, `whygraph update`; no database changes and no manual steps. See
   [WhyGraph 2.14.1](../releases/2.14.1.md).
-- **Agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
+- **Since 2.1.0, agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you
   have not edited update silently and edited ones are listed first (a project set up before the
   manifest existed asks about each file once). See [Keeping the agent files up to date](agents.md#agent-files-upgrade).
-- **If you installed CodeGraph on your host**, the portal now serves its tools, so you can remove the
+- **If you installed CodeGraph on your host** (the portal has served its tools since 2.1.0), you can remove the
   global install with `codegraph uninstall --keep-cli`. See
   [If you installed CodeGraph yourself](agents.md#own-codegraph).
-- **The first scan of each project after upgrading rebuilds its code index** once, in full, so that
+- **The first scan of each project after upgrading to 2.1.0 rebuilds its code index** once, in full, so that
   symbols read through a symbolic link that leaves the repository are dropped. See the
   [security model](security.md#symbolic-links).
 - **A release that moves the pinned Postgres major version** needs a dump and a restore. See
@@ -230,7 +233,7 @@ directory and never reads the in-repo file, so a project starts with empty histo
 | `whygraph serve` | Removed. The portal is the web panel, for all your projects at once. |
 | `whygraph analyze` | Removed. Per-commit descriptions come from a Full rescan, **Describe core** and **Describe all**. |
 | `whygraph-mcp` (stdio server) | Removed. Agents connect over HTTP to `/mcp/<slug>` on the portal. The `whygraph-mcp` command remains only to print a message. |
-| `whygraph scan` | Removed. The portal runs every scan (**Scan now**, the git hooks); there is no headless scan. |
+| `whygraph scan` | Removed. The portal runs every scan (**Rescan**, the git hooks); there is no headless scan. |
 | Hooks ran a local scan | Hooks ask the running portal to scan. They need the portal running; commits made while it was down are caught up when it next starts. |
 | API keys and GitHub tokens from your shell environment | **No longer reach WhyGraph** in the portal. Enter them under Settings. |
 
@@ -256,14 +259,15 @@ portal and exit with status `2`, so an old habit, a stale script or a 1.x agent 
       database the portal creates and later migrates is backed up in
       `projects/<org>/<slug>/backups/` in the data directory;
     - 1.x git hooks are recognized and replaced by the portal's versions;
-    - `whygraph` entries in agent config files are listed, with a choice per file to **migrate** the
-      entry to HTTP (the default) or **remove** it.
+    - a `whygraph` entry of Claude Code or Cursor in an agent config file is listed, with a choice per
+      file to **migrate** the entry to HTTP (the default) or **remove** it; the entry of an agent that
+      is no longer supported (VS Code, Codex) is removed, and asking to migrate it answers
+      `422 agent_retired`.
 4. **Enter your keys** under Settings. Provider keys and tokens that were in the repo's `whygraph.toml`
    are moved into the portal's encrypted store when the file is imported; ones that were only in your
    shell environment are not found and must be entered by hand.
 5. **Reconfigure the agents.** The portal rewrites the config as HTTP. Claude Code will ask you to
-   approve the server; Codex needs the project marked as trusted. See
-   [Connecting agents](agents.md).
+   approve the server. See [Connecting agents](agents.md).
 
 ### Credentials from your shell environment
 

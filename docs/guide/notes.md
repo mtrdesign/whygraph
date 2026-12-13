@@ -57,7 +57,7 @@ scan.
 
 ```text
 proposed --Confirm--> confirmed --Retire (outdated / wrong)--> retired
-    \--Discard (rejected)--> retired
+    \--Discard (rejected)--> retired        \--Confirm a revision--> retired (superseded)
 ```
 
 1. **Propose.** A member adds a note in the UI, or the Chat assistant or an MCP agent proposes one.
@@ -80,6 +80,7 @@ proposed --Confirm--> confirmed --Retire (outdated / wrong)--> retired
 |---|---|
 | Viewer | Read notes, including proposals. |
 | Contributor, project admin, and the single local user | Add a note, confirm, mark still true, revise and retire. Only a project admin (or the single local user) confirms, reconfirms or retires a [team instruction](#team-instructions). |
+| Project admin, and the single local user | Press **Suggest notes** ([Suggested notes](#suggested-notes)) and **Generate** the [project purpose](#project-purpose); both can spend on the `[analyze]` model. |
 
 A note is visible to **everyone who can open the project**, proposals included. That is different from
 Chat sessions, which are private to their owner: do not put a secret in a note, and do not ask the
@@ -202,7 +203,8 @@ rules as any other note: it is a proposal until it is confirmed, and no model re
   `purpose` kind and the `analysis` source.
 - **Where it shows up.** Once confirmed, the purpose is a project-wide note: the Chat assistant
   reads it with `find_notes` (see [Chat](chat.md#team-notes)), and on a local portal it also reaches
-  MCP agents and the Claude Code session hook. On a production portal it reaches Chat only. A [linked project](../portal/platform-projects.md#notes) reads the platform's confirmed purpose through the Claude Code session hook.
+  MCP agents and the Claude Code session hook. On a production portal it reaches Chat and the
+  [agent endpoint](../portal/agent-endpoint.md), whose `find_notes` serves it too. A [linked project](../portal/platform-projects.md#notes) reads the platform's confirmed purpose through the Claude Code session hook.
 
 ## Suggested notes { #suggested-notes }
 
@@ -297,11 +299,9 @@ the confirm form shows the proposal's check: keep it, change it, or choose **No 
 
 ### Where a check runs
 
-- **In the portal.** A confirmed note with a check shows a tag: `holds`, `broken`, or `unknown` when
-  the check could not be run. The portal searches git-tracked files only, up to 500 of them. The Notes
-  list fetches the tag for each checked note on screen, so notes without a check cost nothing.
-
-Only the portal runs a check. Earlier versions also ran it inside the plan tool; that tool is gone.
+Only the portal runs a check. A confirmed note with a check shows a tag: `holds`, `broken`, or
+`unknown` when the check could not be run. The portal searches git-tracked files only, up to 500 of
+them, and fetches the tag for each checked note on screen, so notes without a check cost nothing.
 
 ### When a check breaks
 

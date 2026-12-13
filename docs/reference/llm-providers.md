@@ -1,10 +1,10 @@
 # LLM providers
 
-WhyGraph calls an LLM in three places. All three default to `[llm].model`, and each can override it:
+WhyGraph calls an LLM in three roles. Each defaults to `[llm].model` and can override it:
 
 | Role | Config | What it does |
 |---|---|---|
-| Analysis | `[analyze]` | Writes a per-commit description of the diff during a scan. |
+| Analysis | `[analyze]` | Writes a per-commit description of the diff during a scan. It also drafts the [project purpose](../guide/notes.md#project-purpose), runs [Suggest notes](../guide/notes.md#suggested-notes), and is the default model of **Suggest with AI** in Settings > Areas. |
 | Rationale | `[rationale]` | Writes the five-section rationale card, for MCP, the Explorer, and chat. |
 | Chat | `[chat]` | Drives the [chat assistant](../guide/chat.md). |
 
@@ -150,7 +150,7 @@ provider reported, and a cost. What a provider reports decides how that cost is 
 |---|---|---|
 | `anthropic` | Input (cache reads and cache writes included), output, and the cache read and write counts | **Estimated** from the price table |
 | `openai` | Input, output, cached input, and reasoning tokens when the model reports them | **Estimated** from the price table |
-| `deepseek` | Input, output, cache hits, and reasoning tokens when reported | **Estimated** from the bundled table for `deepseek-flash` and `deepseek-v4-pro`, at DeepSeek's **peak** rates: off-peak is half price, so an off-peak call is estimated at up to twice what it cost. An override can set another rate |
+| `deepseek` | Input, output, cache hits, and reasoning tokens when reported | **Estimated** from the bundled table for `deepseek-flash`, `deepseek-v4-flash`, `deepseek-v4-flash-vision-exp` and `deepseek-v4-pro`, at DeepSeek's **peak** rates: off-peak is half price, so an off-peak call is estimated at up to twice what it cost. An override can set another rate |
 | `openrouter` | Input, output, cache reads and writes, reasoning tokens | **Provider-reported**: the `cost` OpenRouter charged. On a BYOK request OpenRouter's own charge excludes the upstream provider's, so WhyGraph adds the upstream inference cost to it |
 | `ollama` | Input and output tokens only | **Unpriced**: a local model has no bill |
 

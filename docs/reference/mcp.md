@@ -28,8 +28,9 @@ back every project; the endpoint binds the project named in the URL for the dura
 ### `whygraph_evidence_for`
 
 Historical evidence - commits, PRs, and closing issues - for a chunk of code. Line-blame-driven and
-anchored to HEAD. The tool is annotated read-only: its only writes are missing commit descriptions in
-WhyGraph's own database, never a file in your repo, so an agent can run several calls at once.
+anchored to HEAD. The tool is annotated read-only, idempotent and not open-world: its only writes are
+missing commit descriptions in WhyGraph's own database, never a file in your repo, so an agent can
+run several calls at once.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -150,6 +151,7 @@ issue `{ "body_chars": k, "comments": n }`.
 Every commit that touched a file path - or any path it was renamed from. Where `evidence_for` is
 line-blame-driven, `area_history` reaches commits for code that's since been deleted, moved, or
 fully rewritten.
+The tool is annotated read-only and not open-world.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -167,7 +169,7 @@ file-level form described under [Plans](#plans).
 
 ### `whygraph_search_history` { #whygraph_search_history }
 
-The commits of the default branch that answer a topic, best first. Every other tool needs a symbol,
+The commits of the default branch that answer a topic, best first. The tool is annotated read-only and open-world: in semantic mode the query goes to the embedding provider the admin chose. Every other tool needs a symbol,
 a line range or a path that the agent already knows; this one takes behaviour words, such as "was a
 response cache tried before". It also finds a commit that removed or reverted a behaviour, which
 blame cannot see because no line of it is left. It is the same search as the chat assistant's
@@ -204,8 +206,10 @@ update. On a [linked project](#linked-projects) the platform runs the search.
 ### `whygraph_propose_note`
 
 Propose a short [project note](../guide/notes.md) - a decision, constraint, gotcha or convention the
-code does not show. This is the one tool that writes, and it only **proposes**: the note waits for a
-member to confirm it in the portal, and no model reads it before then. There is deliberately no tool
+code does not show. This is the one tool that creates project data on your behalf, and it only
+**proposes**: the note waits for a member to confirm it in the portal, and no model reads it before
+then. (The read tools also write, but only WhyGraph's own derived data: commit descriptions and cached
+cards.) It is annotated not read-only, not destructive, not idempotent and not open-world. There is deliberately no tool
 that lists or searches notes; confirmed notes arrive with the rationale card and through
 `whygraph://note/{id}`.
 
@@ -219,6 +223,10 @@ that lists or searches notes; confirmed notes arrive with the rationale card and
 | `area` | str | Anchor: a configured [area](configuration.md#areas). |
 | `project_wide` | bool | Anchor: the whole project. |
 | `refs` | list of str | Up to five commit SHAs (7 or more characters) or `#N` pull requests and issues, each present in the project's history. |
+| `check_kind` | `"absent"` \| `"present"` | A `constraint` note only. The note's check: the `check_text` must be absent from, or present in, the tracked files that match `check_glob`. Give all three check fields or none. The check runs only once a person confirms the note. |
+| `check_text` | str | The fixed text to look for: 3 to 200 printable characters on one line, with no `"`, backtick or backslash. |
+| `check_glob` | str | The files to look in: 1 to 200 characters of letters, digits, `.`, `_`, `-`, `/` and `*`; no leading `/`, no `..` segment, at most two `**`. |
+| `supersedes_id` | int | The id of a **confirmed** note this one revises. Confirming the revision retires the old note as `superseded`. The project purpose cannot be revised this way. |
 
 Give **exactly one** anchor: `qualified_name`, `path` (with optional lines), `area` or
 `project_wide`. Returns `{ "note_id", "status", "duplicate", "review", "note" }`: `review` is the
@@ -232,7 +240,9 @@ The proposer is the local user, or on a [linked project](#linked-projects) the u
 connection token. Optional result keys: `anchor_downgraded` (`from`, `to`, `reason`: `not_pushed` or
 `not_on_platform`), `dropped_refs` (a list of `ref` and `reason`) and `platform` (linked projects
 only), and on a linked project `review` is a full platform URL. Refusals: `note_invalid` (the text, kind, anchor or refs failed
-validation), `note_limit` (20 agent proposals per member and 50 per project per UTC day, or 200
+validation), `note_check_invalid` (the check is incomplete, on a note that is not a constraint, or breaks the rules above),
+`note_not_found` and `note_state` (`supersedes_id` names no note, or a note that is not confirmed),
+`note_no_actor` (the request carries no caller identity), `note_limit` (20 agent proposals per member and 50 per project per UTC day, or 200
 waiting for review) and `note_unsupported` (a [linked project](#linked-projects) whose platform is too old). It is a counted call
 in [Agent activity](../portal/agents.md#agent-activity).
 
@@ -244,7 +254,8 @@ card. Cards are cached, so a repeat call on unchanged code is a fast database re
 the target plus a fingerprint of its evidence **and** the provider and model that wrote the card, so
 switching `[rationale].provider` or `model` regenerates rather than returning the old one. The tool is
 annotated read-only: its only writes are WhyGraph's own card cache and commit descriptions, never a
-file in your repo, so an agent can run several calls at once.
+file in your repo, so an agent can run several calls at once. Its annotations are read-only,
+idempotent and open-world (a miss calls the project's LLM provider).
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -542,6 +553,10 @@ prefix.
 | `budget_exceeded` | `org`, `project`, or `member` | No card is cached and the LLM budget is reached. Cached cards still read. | Wait for the budget to reset, or ask an admin to raise it. The scope says whose budget it is. |
 | `provider_error` | - | The LLM provider failed while writing the card. | Retry later; check the provider key in the portal if it keeps failing. |
 | `note_invalid` | - | `whygraph_propose_note`: the text, kind, anchor or refs failed validation (several anchors, a path outside the repository, a symbol in several files, a ref that is not in the project's history). | Fix the argument the message names. |
+| `note_check_invalid` | - | `whygraph_propose_note`: the check is incomplete (give `check_kind`, `check_text` and `check_glob` together), sits on a note that is not a `constraint`, or its kind, text or glob breaks a rule. The message names the rule, never the value. | Fix the check, or leave it out. |
+| `note_not_found` | - | `whygraph_propose_note`: `supersedes_id` names no note. | Use the id of a confirmed note, or leave `supersedes_id` out. |
+| `note_state` | - | `whygraph_propose_note`: `supersedes_id` names a note that is not confirmed. | Revise only a confirmed note. |
+| `note_no_actor` | - | `whygraph_propose_note`: the request carries no caller identity, so there is no proposer. | Not expected through the portal's endpoint; report it if you see it. |
 | `note_limit` | - | `whygraph_propose_note`: 20 agent proposals per member or 50 per project today (UTC), or 200 waiting for review. | Ask a member to review the waiting proposals, or try again tomorrow. |
 | `note_unsupported` | - | `whygraph_propose_note` on a [linked project](#linked-projects) whose platform is too old to take notes. | Ask the platform's admin to update WhyGraph. |
 

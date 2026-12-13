@@ -122,10 +122,10 @@ preset, not a restriction: every mode can use all twenty-three tools, and a mode
 assistant reaches for first and how it words the answer. Each mode also has its own starter questions
 for an empty chat.
 
-| Mode | For |
-|---|---|
-| **Engineer** | Code-first answers: symbols, files and lines, and why the code is the way it is. |
-| **Lead** | The state of the work: what shipped, what is in flight or stuck, and who knows each area. |
+| Mode | For | Reaches for first |
+|---|---|---|
+| **Engineer** | Code-first answers: symbols, files and lines, and why the code is the way it is. | `get_area_outline`, `get_symbol`, `find_changes`, `get_rationale`, `find_notes` |
+| **Lead** | The state of the work: what shipped, what is in flight or stuck, and who knows each area. See [Areas, open work and owners](#areas-open-work-and-owners). | `list_recent_activity`, `get_work_in_flight`, `find_changes`, `get_area_owners`, `run_project_stats`, `render_chart`, `get_rationale`, `find_notes`; it keeps `get_symbol` and `read_file` for an explicit request |
 
 You can switch a chat's mode at any time; it applies from the next reply, and each reply records the
 mode it was written in. Changing it starts a fresh prompt cache for that reply, as changing the effort
@@ -208,12 +208,6 @@ rated. Rating needs no key, works while another reply is being written and does 
 the session list. Ratings and notes stay in the project's own database; they are never in a log, the
 usage ledger or the audit log, and only the person who started the chat reads them back.
 
-For the developer of a local WhyGraph, `scripts/chat_signals.py` ranks the turns of a project's database
-by these ratings and by what happened to them (regenerated, edited, continued, stopped, errored,
-tool errors). It opens the database read-only and refuses a database with more than one chat owner
-unless `--owner` is given. Its output holds your questions: do not commit it until each question is
-rewritten.
-
 ### Stop
 
 Choose **Stop** while a reply is being written to end it at once. The text written so far stays in
@@ -227,6 +221,9 @@ message as soon as the stopped reply has ended. A chat runs one reply at a time.
 
 Twenty-three tools across six sources. You never call these directly; they are listed so you know what
 the assistant can and cannot reach.
+
+A production portal's [agent endpoint](../portal/agent-endpoint.md) serves 19 of these tools to outside
+agents (21 when file reading is on for the project).
 
 <div class="grid cards" markdown>
 
@@ -352,6 +349,8 @@ open the project.
 
 ### Areas, open work and owners
 
+These tools serve [Lead mode](#modes) first, and every mode can call them.
+
 If the project configures [areas](../reference/configuration.md#areas), the assistant sees them and
 can narrow `find_changes` with `area` (or a path, not both) and `since_days`;
 `list_recent_activity` also takes `since_days`.
@@ -434,7 +433,7 @@ Tuned under `[chat]` - imported from a repository's `whygraph.toml` when you add
 | `max_tokens` | unset | Output one model call may write, 2048-128000 tokens. Unset means 32000 on Anthropic and the provider's own default elsewhere. |
 | `max_continuations` | `1` | Automatic continuations (0-3) of a reply cut off by the output limit. |
 
-Two behaviours worth knowing:
+Four behaviours worth knowing:
 
 - **Repeated calls are flagged.** From the third identical tool call in one turn (same tool, same
   arguments) the call still runs, and its result tells the model how many times it asked.
@@ -442,7 +441,7 @@ Two behaviours worth knowing:
   files, commits, pull requests), they run in parallel and the cards fill in in the model's order.
   Rationale cards, evidence, area history and statistics still run one at a time.
 - **A failing tool never ends a turn.** Errors come back to the model as results, so it can correct
-  course and try something else. Individual results are truncated at 30 000 characters with an
+  course and try something else. Individual results are truncated at 30,000 characters with an
   explicit marker.
 - **Rationale generated inside chat uses your `[rationale]` provider**, not the chat session's. That
   keeps the cache key identical to what the Explorer and the MCP tools produce, so a card generated
@@ -451,7 +450,9 @@ Two behaviours worth knowing:
 When history outgrows `context_token_budget`, WhyGraph first elides stale tool results, then drops
 whole turns from the top - never splitting a tool call from its result.
 
-### How a turn ends
+### How a turn ends { #how-a-turn-ends }
+
+<a id="when-a-turn-fails"></a>
 
 Most turns end with a reply. These cases are handled for you:
 
@@ -464,24 +465,19 @@ Most turns end with a reply. These cases are handled for you:
 - In a long turn, the bodies of older tool results are shortened to fit `context_token_budget`, and
   the reply says "Older tool results in this turn were shortened to fit the context."
 - When the provider declines to answer, the reply says "The provider declined to answer."
-- A reply that ends without any text says "The model ended its turn without a reply." and offers
-  **Regenerate**.
-
-The keys `max_tokens` and `max_continuations` come from a repository's `whygraph.toml` on import, or
-from the API, the same way as `max_tool_rounds`. Only **Effort** and, in a project, **Mode** have a field in Settings.
-
-### When a turn fails
+- A reply that ends without any text (after tool cards, or with nothing at all) says "The model ended
+  its turn without a reply." and offers **Regenerate**, instead of showing *Thinking...* forever.
+- A reply cut off by the output limit or declined by the provider never runs a half-written tool call.
+- A dropped connection or a silence longer than `stream_timeout_sec` shows as the provider being
+  unreachable, and when the provider answered with an error the message ends with its request id
+  ("request id: ..."), which you can quote to its support.
 
 A failed reply stays in the transcript with its reason, and the next question works normally: the
 model never sees an empty, failed or stopped reply again, nor a tool call whose result never arrived,
-so one bad turn cannot break the rest of the chat. A reply that ends without any text (after tool
-cards, or with nothing at all) says "The model ended its turn without a reply." instead of showing
-*Thinking…* forever. A reply cut off by the output limit or declined by the provider never runs a
-half-written tool call.
+so one bad turn cannot break the rest of the chat.
 
-A dropped connection or a silence longer than `stream_timeout_sec` shows as the provider being
-unreachable, and when the provider answered with an error the message ends with its request id
-("request id: ..."), which you can quote to its support.
+The keys `max_tokens` and `max_continuations` come from a repository's `whygraph.toml` on import, or
+from the API, the same way as `max_tool_rounds`. Only **Effort** and, in a project, **Mode** have a field in Settings.
 
 ### Reasoning models
 

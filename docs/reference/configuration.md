@@ -85,7 +85,7 @@ serve_codegraph = true        # serve CodeGraph's tools to agents at /mcp/<slug>
 # model = "anthropic/claude-opus-4-7"  # default model for every role, "provider/model"
 
 [analyze]
-# provider = "anthropic"      # which [llm.*] adapter writes per-commit descriptions
+# provider = "anthropic"      # which [llm.*] adapter writes per-commit descriptions (also project purpose, Suggest notes, Suggest with AI)
 # model = "claude-haiku-4-5"  # override the model for analysis only
 max_workers = 4               # parallel LLM calls in the diff-analyzer crawler; also bounds a card's inline describes
 # max_diff_chars = 50000      # diff truncated past this length before prompting
@@ -174,7 +174,7 @@ timeout_sec = 120
 | `[scan]` | The crawl: which source-control forge to pull PRs and issues from, the git remote name, a GitHub token (imported once into the encrypted store), which [auto-rescan hooks](../guide/scanning.md#keep-it-fresh) to install, which branch counts as [shipped history](../guide/scanning.md#how-whygraph-sees-branches), and `serve_codegraph`, whether the portal serves [CodeGraph's tools](mcp.md#the-codegraph-endpoint) to agents (default `true`). |
 | `[plans]` | `dir`, the folder of [committed plans](#plans) the scan indexes (default `docs/plans`; empty turns indexing off). |
 | `[llm]` | `model` - the default `"provider/model"` for every role. See [Choosing models](#choosing-models). |
-| `[analyze]` | The per-commit LLM diff descriptions written during a scan - provider, model, parallelism (`max_workers`), the truncation / per-file thresholds, and an [org-only agent limit](#agent-limits-organization-only). |
+| `[analyze]` | The per-commit LLM diff descriptions written during a scan, the project purpose and Suggest notes calls, and the default model of Suggest with AI - provider, model, parallelism (`max_workers`), the truncation / per-file thresholds, and an [org-only agent limit](#agent-limits-organization-only). |
 | `[rationale]` | The `whygraph_rationale_brief` card - provider, model, how much of a squash-merged PR is rendered into the prompt, the [depth](#rationale-depth), and an [org-only agent limit](#agent-limits-organization-only). |
 | `[chat]` | The [chat assistant](../guide/chat.md) - default provider and model for new sessions, plus the per-turn tool, generation, and context budgets, the output limit, continuations, the default [effort](../guide/chat.md#effort), and (per project) the default [mode](../guide/chat.md#modes). |
 | `[search]` | How the chat assistant [searches the history](#search): by keyword (the default), or also by meaning with an embedding provider and model. Portal only, never imported. |

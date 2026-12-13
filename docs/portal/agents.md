@@ -292,7 +292,7 @@ having to ask:
 - **SessionStart** delivers the project-wide notes and one line on how fresh the index is (up to date,
   or how many commits behind HEAD). On a local project it also lists up to 20 files that have notes, so an
   agent that reads through Bash knows which files to open with `Read` first. When the project's
-  [`[plans].dir`](../guide/planning.md#sharing-plans) is not the default `docs/plans`, it also names that
+  [`[plans].dir`](../guide/plans.md#sharing-plans) is not the default `docs/plans`, it also names that
   folder, so that `/wg-plan` writes its plan there.
 - **PostToolUse**, for `Read`, `Edit` and `Write`, delivers the confirmed notes that apply to that
   file, once per session and agent.
@@ -324,7 +324,7 @@ like any other file.
 **Commit-safe.** The entries hold no slug and no port. Each is a short shell command that finds the
 helper from `CLAUDE_PROJECT_DIR`, runs it if it is there, and always exits 0 with a 3 second limit. A
 teammate who clones the repository without WhyGraph sees nothing and no error; with it, the helper
-reads the project's slug and port from the untracked `.whygraph/portal.env` (which also holds a third line, `plans_dir`, that names the [plans folder](../guide/planning.md#sharing-plans); the hook helper ignores it) and asks your local portal
+reads the project's slug and port from the untracked `.whygraph/portal.env` (which also holds a third line, `plans_dir`, that names the [plans folder](../guide/plans.md#sharing-plans); the hook helper ignores it) and asks your local portal
 on `127.0.0.1`. If the portal is down, the helper prints nothing.
 
 **Local mode only.** Production has no hooks. A project [linked to a platform](platform-projects.md)

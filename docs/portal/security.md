@@ -676,7 +676,7 @@ holds counts only.
 ## Semantic search { #semantic-search }
 
 A project searches its history by keyword unless an admin chooses
-[semantic mode](../guide/chat.md#search-modes). **Keyword search sends nothing.** It runs in the
+[semantic mode](../guide/search.md#search-modes). **Keyword search sends nothing.** It runs in the
 project's own database, needs no key and costs nothing.
 
 Semantic search also finds commits worded differently from the question. For that it sends text to

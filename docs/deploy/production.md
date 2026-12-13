@@ -387,7 +387,7 @@ is this:
   lifts itself. When both apply, the role is what the notice says.
 - **Semantic search is off until someone chooses it.** An owner can make it the organization's
   default and a project admin can choose it for a project
-  ([Search modes](../guide/chat.md#search-modes)). The portal process then calls the embedding
+  ([Search modes](../guide/search.md#search-modes)). The portal process then calls the embedding
   provider (OpenAI, OpenRouter or Ollama), which is one more outbound destination if your deployment
   restricts them; an Ollama host must be reachable from the portal container. The calls are metered
   as **Search embeddings**, as **System** when a push started the index update, and the budgets

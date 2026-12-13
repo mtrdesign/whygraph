@@ -210,7 +210,7 @@ Only with **Allow file reading**:
 - **It never spends.** No call reaches an AI provider or an embedding provider. A rationale card is
   returned only when it already exists, and otherwise `get_rationale` answers `not_generated`; use
   `get_evidence` or `get_area_history` then. Commits are not described on demand. Search is **by
-  keyword**, also when the project uses [semantic search](../guide/chat.md#search-modes).
+  keyword**, also when the project uses [semantic search](../guide/search.md#search-modes).
 - **It does not count calls** in the [usage ledger](usage.md) or the project's
   [agent activity](agents.md#agent-activity). A token shows its last use.
 

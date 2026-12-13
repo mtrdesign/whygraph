@@ -88,11 +88,11 @@ read-only grant to an organization cannot.
 | What a pushed commit was for, its pull requests and issues | The platform, from its own database |
 | The rationale card of a symbol | The platform, from its shared cache |
 | Every commit that touched a path | The platform |
-| The committed [plans](../guide/planning.md#sharing-plans) that name this code, their digests and sections | The platform, from the plans it indexed on its default branch |
+| The committed [plans](../guide/plans.md#sharing-plans) that name this code, their digests and sections | The platform, from the plans it indexed on its default branch |
 | Symbols and the CodeGraph index | Your machine, your own index |
 | Graph tools (`codegraph_*`, at `/mcp/<slug>/code`) | Your machine, from your own index; nothing is sent to the platform |
 | Explorer, Chat, the Plans page, models, keys, descriptions | The platform. The local routes refuse and point there |
-| The chat assistant's [history search](../guide/chat.md#search-modes), its mode and its index | The platform. Chat runs there, in the mode the platform project is set to |
+| The chat assistant's [history search](../guide/search.md#search-modes), its mode and its index | The platform. Chat runs there, in the mode the platform project is set to |
 | Your agent's `whygraph_search_history` | The platform, in the same mode, over its server clone |
 
 A linked project **never opens a local WhyGraph database**: it has no `whygraph.db` anywhere (not in the
@@ -179,12 +179,12 @@ them (an older platform ignores them). See [Configuration](../reference/configur
 
 ### Plans { #plans }
 
-The platform indexes your team's [committed plans](../guide/planning.md#sharing-plans) in its own
+The platform indexes your team's [committed plans](../guide/plans.md#sharing-plans) in its own
 scan, reading the repository's **default branch** (the folder is the platform's `[plans].dir`), and
 serves them to linked checkouts. So an agent on a linked checkout sees a plan only once it has been
 merged into the default branch and the platform has synced; a plan on your feature branch, or one
 you have not merged, is not there yet. The planning guide has the
-[push flow](../guide/planning.md#pushing-plans). Plans are **intent, ranked below commits and PRs**,
+[push flow](../guide/plans.md#pushing-plans). Plans are **intent, ranked below commits and PRs**,
 and a linked project's `whygraph_area_history` and `whygraph_rationale_brief` carry them as pointers
 just as a local project's do (see [Plans in the MCP reference](../reference/mcp.md#plans)).
 

@@ -154,7 +154,7 @@ and the top budget is called the **Portal budget** (the **Organization budget** 
 
 ## Search embeddings { #search-embeddings }
 
-A project in [semantic search mode](../guide/chat.md#search-modes) calls an embedding provider. Every
+A project in [semantic search mode](../guide/search.md#search-modes) calls an embedding provider. Every
 such call is a row with the task `embed`, shown as **Search embeddings** in the task filter, on the
 Calls tab and on the project's Overview.
 

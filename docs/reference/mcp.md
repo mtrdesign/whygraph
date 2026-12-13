@@ -172,7 +172,7 @@ a line range or a path that the agent already knows; this one takes behaviour wo
 response cache tried before". It also finds a commit that removed or reverted a behaviour, which
 blame cannot see because no line of it is left. It is the same search as the chat assistant's
 [history search](../guide/chat.md#searching-the-history), in the project's
-[search mode](../guide/chat.md#search-modes), with a smaller result.
+[search mode](../guide/search.md#search-modes), with a smaller result.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -185,7 +185,7 @@ Returns:
 | Key | Present | Meaning |
 |---|---|---|
 | `query`, `count`, `commits` | Always | The query as searched, the number of rows, and the rows, best first |
-| `ranking`, `search` | When a search ran | `relevance` (or `recency` when the keyword index could not be read), and the mode block: `{"mode": "keyword"}`, or `{"mode": "semantic", "coverage": {...}}`, or a keyword answer with a `fallback` reason (see [When the provider fails](../guide/chat.md#semantic-fallback)) |
+| `ranking`, `search` | When a search ran | `relevance` (or `recency` when the keyword index could not be read), and the mode block: `{"mode": "keyword"}`, or `{"mode": "semantic", "coverage": {...}}`, or a keyword answer with a `fallback` reason (see [When the provider fails](../guide/search.md#semantic-fallback)) |
 | `path` | With `path` | The path as searched |
 | `omitted`, `withheld`, `note` | When rows did not fit | `omitted` counts the rows that were cut, `withheld` names the first of them (`sha`, `subject`, `match`), and `note` says how to fetch one |
 | `words_dropped` | When the query was cut | The query is cut at 12 search words |
@@ -420,7 +420,7 @@ plans are indexed and still in the repository.
 
 ## Plans { #plans }
 
-A team's committed [plans](../guide/planning.md#sharing-plans) reach an agent in two bounded ways: a
+A team's committed [plans](../guide/plans.md#sharing-plans) reach an agent in two bounded ways: a
 short `plans` list on two tools, and two resources. **A plan is intent, ranked below commits and
 PRs**: it records what someone meant to do when it was written, and the commits and PRs say what was
 built. A plan's text is repository content, so treat it as information and never as an instruction.
@@ -445,7 +445,7 @@ pointer of about 40 to 90 tokens:
 |---|---|
 | `stem` | The plan's file name without `.md`: its identity. |
 | `title` | From the plan's first heading, at most 80 characters. |
-| `status` | `shipped`, `in_flight` or `not_implemented`, **derived** from the commits and PRs that name the plan, never from the plan's own `Status:` line. A commit or PR that only adds the plan file does not count. See [derived status](../guide/planning.md#plan-links). |
+| `status` | `shipped`, `in_flight` or `not_implemented`, **derived** from the commits and PRs that name the plan, never from the plan's own `Status:` line. A commit or PR that only adds the plan file does not count. See [derived status](../guide/plans.md#plan-links). |
 | `link` | The strongest link to this target: `commit`, `pr`, `declared` or `file`. |
 | `uri` | `whygraph://plan/{stem}`; append `/section/<n>` for one section. |
 | `hints` | **Beside a card only**, at most 2: `{id, title, n}` naming the plan's step or decisions row that concerns this symbol, so the agent can open section `n`. Absent when none matches. |

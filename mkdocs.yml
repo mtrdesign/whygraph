@@ -106,9 +106,11 @@ nav:
       - Wiring your editor: guide/editors.md
       - Using WhyGraph (MCP): guide/mcp-usage.md
       - Planning a change: guide/planning.md
+      - Sharing plans: guide/plans.md
       - How the harness is designed: guide/harness-design.md
       - The Explorer: guide/playground.md
       - The Chat assistant: guide/chat.md
+      - Searching the history: guide/search.md
       - Project notes: guide/notes.md
       - Developing WhyGraph: guide/developing.md
   - Docker & Self-Hosting:

@@ -65,7 +65,7 @@ file:
 - Two small marker files, `.whygraph/portal.json` and `.whygraph/portal.env`, record that the
   portal manages this project. They are gitignored. `portal.env` holds the project's slug and port
   and a `plans_dir=` line that follows `[plans].dir` (empty when plan indexing is off; see
-  [Sharing plans](../guide/planning.md#sharing-plans)).
+  [Sharing plans](../guide/plans.md#sharing-plans)).
 
 A file that is tracked by git is shown as a diff and needs an explicit confirmation before it is
 touched. A file the portal cannot parse safely (JSONC with comments, TOML with comments) is **refused**
@@ -151,11 +151,11 @@ section. The section ids are `general`, `models`, `search`, `github`, `scanning`
 |---|---|
 | **General** | The display name (the URL name never changes) and where the project comes from |
 | **Models and keys** | One key card per provider; a default model with optional overrides for per-commit descriptions, rationale cards and chat; a base URL for OpenAI-compatible gateways and the Ollama host. Changing an endpoint clears the key stored for it - a key must not follow you to a different server. Each model field suggests the provider's model ids, listed with the stored key; any id can still be typed. |
-| **Search** | How the Chat assistant searches the history: **Keyword (BM25)**, the default, or **Semantic (RAG)** with an embedding provider and model. It shows the state of that provider's key and how much of the history is indexed, with **Update index**. Not shown for linked projects (the platform owns the setting). See [Search modes](../guide/chat.md#search-modes) |
+| **Search** | How the Chat assistant searches the history: **Keyword (BM25)**, the default, or **Semantic (RAG)** with an embedding provider and model. It shows the state of that provider's key and how much of the history is indexed, with **Update index**. Not shown for linked projects (the platform owns the setting). See [Search modes](../guide/search.md#search-modes) |
 | **GitHub** | Whether to crawl pull requests and issues at all, and (locally) the GitHub token card |
 | **Git hooks** | Which of `post-commit`, `post-merge`, `post-rewrite` and `post-checkout` refresh the project (local folders only) |
 | **Scanning** | One switch, **Serve CodeGraph tools to agents** (`[scan].serve_codegraph`, on by default; local folders and linked projects). Off, the project's `/mcp/<slug>/code` endpoint answers every call with a "turned off" error and the Overview says so. It stops nothing that is running: the CodeGraph server is shared by every project |
-| **Plans** | Whether to index the [plans your team commits](../guide/planning.md#sharing-plans) and which folder to read them from (`[plans].dir`, default `docs/plans`). Switch **Index committed plans** off to stop indexing; leave **Plans folder** empty to use the default. Shown for local and production projects, not for linked ones (the platform owns the setting) |
+| **Plans** | Whether to index the [plans your team commits](../guide/plans.md#sharing-plans) and which folder to read them from (`[plans].dir`, default `docs/plans`). Switch **Index committed plans** off to stop indexing; leave **Plans folder** empty to use the default. Shown for local and production projects, not for linked ones (the platform owns the setting) |
 | **Areas** | Named parts of the codebase (path and label lists) the Chat assistant can filter by, with **Suggest from the tree** (free) and **Suggest with AI** (one model call) to propose some from recent commits; per project only (not in the portal defaults) and not shown for linked projects. See [Areas](../reference/configuration.md#areas) |
 | **Usage** | This month's spend on the project and, for owners and admins, its monthly budget |
 | **Agents** | The coding agents connected to the project, and **Update agent files** (unedited files update silently, edited ones wait for your say, and **Overwrite my edits too** replaces those as well; a line shows the installed version of the agent files against the current one; see [Keeping the agent files up to date](agents.md#agent-files-upgrade)) |

@@ -20,7 +20,7 @@ notes back to your machine, or to seed a second portal. To move a **whole** port
 | Rationale cards | Other people's chats, and ratings |
 | Your chats, when you tick **Include my chats** | Scan settings (`[scan]`), hooks, the organization's `[areas]` and every [organization-only limit](projects.md#settings) |
 | A few settings: the models (`llm.model`, `llm.<provider>.model`) and the `[analyze]`, `[rationale]`, `[chat]` and project-level `areas` sections - only when you opt in | Usage and cost records |
-| | The search indexes: the keyword index, the commit vectors of [semantic search](../guide/chat.md#search-modes) and the `[search]` setting |
+| | The search indexes: the keyword index, the commit vectors of [semantic search](../guide/search.md#search-modes) and the `[search]` setting |
 
 **The search indexes are rebuilt, not moved.** The keyword index follows the target's own commits
 and the imported descriptions at once. Vectors are derived data: a bundle never holds them, and the

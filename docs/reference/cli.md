@@ -128,7 +128,7 @@ scan. At most two projects scan at once.
 The first scan never calls the LLM. Afterwards the project shows how many commits a full scan would
 describe, with which model and a token (and, for known models, cost) estimate, so you choose when
 to spend. One call is outside this table: a project in
-[semantic search mode](../guide/chat.md#search-modes) embeds its new commits after every run that
+[semantic search mode](../guide/search.md#search-modes) embeds its new commits after every run that
 scanned and ended `ok`, except an `initial` or a `forge` run and a run that a budget reduced to
 structure only. In local mode, when the portal starts and every 15 minutes, it also rescans a local
 project whose checkout moved past the last scanned commit while the portal was not running.

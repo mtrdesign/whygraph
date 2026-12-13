@@ -87,7 +87,7 @@ proposal for you.
 
 ### Plans { #plans }
 
-When your team commits its [plans](planning.md#sharing-plans), `whygraph_rationale_brief` and
+When your team commits its [plans](plans.md#sharing-plans), `whygraph_rationale_brief` and
 `whygraph_area_history` may carry a short `plans` list. Each item points at a plan that was built
 under this code (beside a card) or that names this file (in area history), with its derived `status`.
 **A plan is intent, ranked below commits and PRs**: it says what someone meant to do. The commits, PRs

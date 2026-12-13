@@ -85,7 +85,7 @@ actually run this time, so a Quick rescan shows "Phase 1 of 3" through "Phase 3 
    the next scan tries again.
 3. **Author identity** - resolves commit addresses into one row per human. Local-only, no network and
    no token, so it runs on every scan including the offline git-hook path.
-4. **Plans** - indexes the [committed plans](planning.md#sharing-plans) under `[plans].dir` (default
+4. **Plans** - indexes the [committed plans](plans.md#sharing-plans) under `[plans].dir` (default
    `docs/plans`): it reads each plan's Markdown from `HEAD`'s git objects, never the working tree,
    and stores its title, objective, a short decision digest and an outline of its sections, with no
    model call. It then links plans to code from `WhyGraph-Plan:` lines in commit messages and PR
@@ -149,7 +149,7 @@ A scan keeps the keyword index of the [history search](chat.md#searching-the-his
 writes commits. The first scan, a scan that you start and a describe run also check the index at
 their end and rebuild it if it is damaged. That costs nothing.
 
-A project in [semantic search mode](chat.md#search-modes) also embeds its new and changed commits
+A project in [semantic search mode](search.md#search-modes) also embeds its new and changed commits
 after every scan that ended `ok`, a Quick rescan and a git hook scan included. This is not a scan
 phase: it runs in the portal after the run is recorded, and the run's page does not wait for it. It
 is the one provider call that a scan without descriptions can lead to. It is recorded as **System**
@@ -171,7 +171,7 @@ In the portal, **Scan now** offers two kinds of run:
 
 | Run | What it does |
 |---|---|
-| **Quick rescan** | Git history, the committed [plans](planning.md#sharing-plans), the CodeGraph index and, when a GitHub token is set, the pull requests and issues. No LLM call, so it costs nothing in tokens. The git hooks ask for a quick scan that never fetches from GitHub, and without a token the scan skips pull requests and issues and says so on the scan page. While core commits are still being found, the first passes can be slower (they run the "Core commits" phase), then it is fast again; the hooks ask for the quick scan without that phase. |
+| **Quick rescan** | Git history, the committed [plans](plans.md#sharing-plans), the CodeGraph index and, when a GitHub token is set, the pull requests and issues. No LLM call, so it costs nothing in tokens. The git hooks ask for a quick scan that never fetches from GitHub, and without a token the scan skips pull requests and issues and says so on the scan page. While core commits are still being found, the first passes can be slower (they run the "Core commits" phase), then it is fast again; the hooks ask for the quick scan without that phase. |
 | **Full rescan** | Everything a Quick rescan does, plus the LLM description of each commit. The GitHub crawl (after the first one, only what changed since) and squash-merge recovery need a GitHub token, as above. |
 
 !!! tip "Lazy backfill"
@@ -202,7 +202,7 @@ The hooks run a shared helper that lives in the git directory, at `.git/whygraph
 linked worktree, the main repository's git directory), never in the working tree - a checkout or pull
 cannot replace it. Repositories set up by an earlier build had it at `.whygraph/hooks/whygraph-scan`;
 the next set-up or hooks change moves it. The helper finds the portal through
-`.whygraph/portal.env`, a small file of `key=value` lines it **parses and never sources** (it reads only `slug` and `port`; the third line, `plans_dir`, names the [plans folder](planning.md#sharing-plans) and is not read by the hooks), and ignores
+`.whygraph/portal.env`, a small file of `key=value` lines it **parses and never sources** (it reads only `slug` and `port`; the third line, `plans_dir`, names the [plans folder](plans.md#sharing-plans) and is not read by the hooks), and ignores
 if git tracks it (in any letter case) or it is a symbolic link. It never writes through a symbolic link either. An existing hook of your own is appended to behind a
 sentinel guard, never overwritten. `post-checkout` skips the two cases that can't have changed
 anything - a file checkout (`git checkout -- somefile`) and `git switch -c` at the current commit.

@@ -184,7 +184,7 @@ timeout_sec = 120
 ## Plans { #plans }
 
 `[plans].dir` is the repository folder where a team commits its plans (see
-[Sharing plans with your team](../guide/planning.md#sharing-plans)). The scan's Plans phase indexes
+[Sharing plans with your team](../guide/plans.md#sharing-plans)). The scan's Plans phase indexes
 the Markdown files in it, reading `HEAD`'s git objects and never the working tree. WhyGraph never writes a plan into it: you or your agent commit the file.
 
 ```toml
@@ -287,7 +287,7 @@ Paths are only compared with the file paths recorded in history; nothing opens t
 
 ## Search { #search }
 
-`[search]` is how the chat assistant's [history search](../guide/chat.md#search-modes) finds a commit.
+`[search]` is how the chat assistant's [history search](../guide/search.md#search-modes) finds a commit.
 The coding agents' MCP tool [`whygraph_search_history`](mcp.md#whygraph_search_history) uses the same
 mode.
 
@@ -322,7 +322,7 @@ model = "text-embedding-3-small"
   version no longer knows loads as `keyword` (or as no provider), with a warning in the log.
 - **A change of `provider`, `model`, or the provider's `base_url` / `host` builds a new vector index.**
   A change of `mode` alone keeps the stored vectors. See
-  [What happens after the switch](../guide/chat.md#semantic-index).
+  [What happens after the switch](../guide/search.md#semantic-index).
 
 `[search]` is not a role like `[analyze]`: it never falls back to `[llm].model`, because a chat model
 cannot embed.

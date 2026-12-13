@@ -124,7 +124,7 @@ Timeouts default higher than the hosted providers because local inference is slo
 
 ## Embeddings for semantic search { #embeddings }
 
-A project in [semantic search mode](../guide/chat.md#search-modes) embeds its commits and each
+A project in [semantic search mode](../guide/search.md#search-modes) embeds its commits and each
 search with the provider and model of [`[search]`](configuration.md#search). Anthropic and DeepSeek
 offer no embeddings API, so a project that uses one of them for its other roles needs an OpenAI or
 OpenRouter key, or Ollama, for this.
@@ -187,7 +187,7 @@ It depends on the role:
   surfaces an error naming the environment variable it needs.
 - **Search embeddings** degrade gracefully. A search answers by keyword and its result says why
   (`no_key`, `timeout`, `provider_error`); see
-  [When the provider fails](../guide/chat.md#semantic-fallback).
+  [When the provider fails](../guide/search.md#semantic-fallback).
 
 ## Adding a provider
 

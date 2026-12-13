@@ -193,6 +193,7 @@ def _seed(session: Any) -> None:
             deferred_shas="abc1234 def5678",
             depth=2,
             context_shas="1234abc",
+            ring0_shas="abc1234 def5678",
             coverage='{"line_commits": 3, "trimmed": []}',
         )
     )
@@ -254,6 +255,7 @@ def test_descriptions_skip_stubs_and_rationale_drops_import_id(
     # Plan 62 section 13.5: the depth and the context it rendered travel.
     assert (cards[0].depth, cards[0].context_shas) == (2, "1234abc")
     assert cards[0].coverage == {"line_commits": 3, "trimmed": []}
+    assert cards[0].ring0_shas == "abc1234 def5678"
     assert "import_id" not in tb.RationaleRecord.model_fields
 
 

@@ -180,6 +180,35 @@ def ring0_fingerprint(evidence: Sequence[CommitEvidence]) -> str:
     return _fingerprint([i for i in evidence if i.source in LINE_LEVEL_SOURCES])
 
 
+def trusted_ring0(ring0_shas: str, fingerprint: str) -> frozenset[str] | None:
+    """The stored Ring 0 SHAs of a row, only when they hash to its fingerprint.
+
+    The trust invariant of plan 81 section 4.4: a stored list is used only
+    when ``sha256("\\n".join(sorted(shas)))`` equals ``evidence_fingerprint``,
+    so a forged or stale column never changes a read.
+
+    Parameters
+    ----------
+    ring0_shas : str
+        The row's space-joined ``ring0_shas``.
+    fingerprint : str
+        The row's ``evidence_fingerprint``.
+
+    Returns
+    -------
+    frozenset[str] or None
+        The SHAs, or ``None`` when the value is empty or does not hash to
+        ``fingerprint``.
+    """
+    shas = ring0_shas.split()
+    if not shas:
+        return None
+    payload = "\n".join(sorted(shas))
+    if hashlib.sha256(payload.encode("utf-8")).hexdigest() != fingerprint:
+        return None
+    return frozenset(shas)
+
+
 def _model_key(config_model: str | None) -> str:
     """Translate a (possibly absent) configured model into a cache-key token."""
     return config_model if config_model else _DEFAULT_MODEL_TAG
@@ -366,6 +395,10 @@ class CachedCard:
         legacy row.
     context_shas : str
         Space-joined SHAs of the context commits the card rendered.
+    ring0_shas : str
+        Space-joined sorted SHAs of the line-level (Ring 0) commits the
+        fingerprint hashes; empty on a legacy row. Read it only through
+        :func:`trusted_ring0`.
     context_stale : bool
         Set by :func:`lookup_cached` on a hit: 1 or 2 context commits
         committed after the card was built (:meth:`context_newer`).
@@ -381,6 +414,7 @@ class CachedCard:
     deferred_shas: str = ""
     depth: int | None = None
     context_shas: str = ""
+    ring0_shas: str = ""
     context_stale: bool = False
 
     @classmethod
@@ -396,6 +430,7 @@ class CachedCard:
             deferred_shas=row.deferred_shas,
             depth=row.depth,
             context_shas=row.context_shas or "",
+            ring0_shas=row.ring0_shas or "",
         )
 
     @property
@@ -886,6 +921,9 @@ def store_cached(
         "deferred_shas": deferred_shas,
         "depth": depth,
         "context_shas": context_shas,
+        "ring0_shas": " ".join(
+            sorted(i.commit.sha for i in evidence if i.source in LINE_LEVEL_SOURCES)
+        ),
         "coverage": None if coverage is None else json.dumps(coverage.as_dict()),
     }
     pk = ("path", "line_start", "line_end", "provider", "model")
@@ -1450,6 +1488,12 @@ def _check_rationale(
     deferred_shas = _import_deferred(record.get("deferred_shas"))
     depth = _import_depth(record.get("depth"))
     context_shas = _import_deferred(record.get("context_shas"), "context_shas")
+    ring0_shas = _import_deferred(record.get("ring0_shas"), "ring0_shas")
+    if depth is None:
+        ring0_shas = ""
+    elif ring0_shas:
+        trusted = trusted_ring0(ring0_shas, fingerprint)
+        ring0_shas = " ".join(sorted(trusted)) if trusted is not None else ""
     coverage = _import_coverage(record.get("coverage"))
     # Format errors above win over skips; the skips follow.
     if path is None:
@@ -1481,6 +1525,7 @@ def _check_rationale(
         "deferred_shas": deferred_shas,
         "depth": depth,
         "context_shas": context_shas,
+        "ring0_shas": ring0_shas,
         "coverage": coverage,
     }
 

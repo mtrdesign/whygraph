@@ -1,5 +1,6 @@
 """Tests for the project transfer import (plan 42)."""
 
+import hashlib
 import json
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -126,6 +127,35 @@ def test_rationale_depth_and_context_travel_and_a_missing_key_is_legacy(project)
         assert (b.depth, b.context_shas, b.coverage) == (None, "", None)
 
 
+def _ring0_fp(shas: list[str]) -> str:
+    return hashlib.sha256("\n".join(sorted(shas)).encode("utf-8")).hexdigest()
+
+
+def test_rationale_ring0_shas_kept_only_when_they_hash_to_the_fingerprint(project):
+    """Plan 81 section 4.4: the trust invariant runs at import."""
+    shas = ["b" * 40, "a" * 40]
+    fp = _ring0_fp(shas)
+    cards = [
+        _card(
+            line_start=1, depth=1, evidence_fingerprint=fp, ring0_shas=" ".join(shas)
+        ),
+        _card(line_start=2, depth=1, ring0_shas=" ".join(shas)),  # forged
+        _card(
+            line_start=3, evidence_fingerprint=fp, ring0_shas=" ".join(shas)
+        ),  # legacy
+        _card(line_start=4, depth=1, evidence_fingerprint=fp),  # absent key
+    ]
+    assert _rows(cards).inserted == 4
+    with get_session() as session:
+        got = [
+            session.get(
+                RationaleCache, ("src/a.py", n, 10, "openai", "default")
+            ).ring0_shas
+            for n in (1, 2, 3, 4)
+        ]
+    assert got == [f"{'a' * 40} {'b' * 40}", "", "", ""]
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -134,6 +164,7 @@ def test_rationale_depth_and_context_travel_and_a_missing_key_is_legacy(project)
         {"depth": True},
         {"depth": "high"},
         {"context_shas": "not a sha!"},
+        {"ring0_shas": "not a sha!"},
         {"coverage": ["x"]},
         {"coverage": {"line_commits": -1}},
         {"coverage": {"trimmed": ["Not Allowed"]}},

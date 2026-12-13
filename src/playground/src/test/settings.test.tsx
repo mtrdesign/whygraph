@@ -53,6 +53,17 @@ function searchIndex(over: Json = {}): Json {
   };
 }
 
+/** `GET .../areas/ai/estimate`: a priced OpenRouter model. */
+function aiEstimate(over: Json = {}): Json {
+  return {
+    model: { provider: "openrouter", model: "anthropic/claude-sonnet-5.5" },
+    tokens: { input: 14000, output: 3000, input_range: { low: 10000, high: 18000 }, output_range: { low: 2000, high: 4000 } },
+    cost: { usd: 0.04, low: 0.03, high: 0.05, currency: "USD", prices_as_of: "2026-12-01" },
+    missing_key: null,
+    ...over,
+  };
+}
+
 function project(over: Json = {}): Json {
   return {
     slug: "alpha",
@@ -188,6 +199,7 @@ beforeEach(() => {
     }),
     "GET /api/portal/defaults": () => ({ config: {}, secrets: secrets(), no_provider_key: false, read_only: false }),
     "GET /api/projects/alpha/search-index": () => searchIndex(),
+    "GET /api/projects/alpha/areas/ai/estimate": () => aiEstimate(),
     "GET /api/projects/alpha/agent-endpoint": () => ({
       enabled: false,
       files: false,
@@ -420,7 +432,7 @@ describe("SectionForm", () => {
     const user = userEvent.setup();
     mount("/p/alpha/settings");
     await screen.findByTestId("config-form");
-    await user.click(within(region("Areas")).getByRole("button", { name: "Suggest from the tree" }));
+    await user.click(within(region("Areas")).getByRole("button", { name: "Suggest from the tree (free)" }));
     await waitFor(() => expect(within(region("Areas")).getAllByLabelText("Name")).toHaveLength(2));
     expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(0);
     await user.click(within(region("Areas")).getByRole("button", { name: "Save" }));
@@ -432,6 +444,126 @@ describe("SectionForm", () => {
     await user.click(within(region("Areas")).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(2));
     expect(calls("PUT", "/api/projects/alpha/config")[1].body).toEqual({ config: {} });
+  });
+
+  it("Areas AI: the picker defaults to the estimate's pick, a stored pick wins", async () => {
+    localStorage.clear();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const areas = within(region("Areas"));
+    await waitFor(() => expect(areas.getByLabelText("Suggest areas model")).toHaveValue("anthropic/claude-sonnet-5.5"));
+    expect(areas.getByRole("combobox", { name: "Suggest areas provider" })).toHaveTextContent("OpenRouter");
+    expect(await areas.findByTestId("areas-ai-estimate")).toHaveTextContent("About $0.04 (≈ 14k tokens in, 3k out)");
+    cleanup();
+    localStorage.setItem("whygraph:areas-ai:alpha", JSON.stringify({ provider: "openai", model: "gpt-x" }));
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const again = within(region("Areas"));
+    expect(again.getByRole("combobox", { name: "Suggest areas provider" })).toHaveTextContent("OpenAI");
+    expect(again.getByLabelText("Suggest areas model")).toHaveValue("gpt-x");
+    localStorage.clear();
+  });
+
+  it("Areas AI: changing the picker never dirties the section or reaches the config", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const areas = within(region("Areas"));
+    await waitFor(() => expect(areas.getByLabelText("Suggest areas model")).toHaveValue("anthropic/claude-sonnet-5.5"));
+    await pick(user, "Suggest areas provider", "OpenAI");
+    await user.type(areas.getByLabelText("Suggest areas model"), "gpt-x");
+    expect(areas.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(0);
+  });
+
+  it("Areas AI: a provider change fills that provider's default model", async () => {
+    localStorage.clear();
+    handlers["GET /api/projects/alpha/areas/ai/estimate"] = (_body, url) => {
+      const provider = url.searchParams.get("provider");
+      const model = url.searchParams.get("model");
+      if (provider === "openai") return aiEstimate({ model: { provider: "openai", model: model || "gpt-default" } });
+      return aiEstimate();
+    };
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const areas = within(region("Areas"));
+    await waitFor(() => expect(areas.getByLabelText("Suggest areas model")).toHaveValue("anthropic/claude-sonnet-5.5"));
+    await pick(user, "Suggest areas provider", "OpenAI");
+    await waitFor(() => expect(areas.getByLabelText("Suggest areas model")).toHaveValue("gpt-default"));
+  });
+
+  it("Areas AI: a missing key disables the button and says which key", async () => {
+    localStorage.clear();
+    handlers["GET /api/projects/alpha/areas/ai/estimate"] = () => aiEstimate({ missing_key: "openrouter" });
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const areas = within(region("Areas"));
+    expect(await areas.findByText("Add a key for OpenRouter under Models.")).toBeInTheDocument();
+    expect(areas.getByRole("button", { name: "Suggest with AI" })).toBeDisabled();
+  });
+
+  it("Areas AI: a hidden cost shows the model without a price", async () => {
+    localStorage.clear();
+    handlers["GET /api/projects/alpha/areas/ai/estimate"] = () => aiEstimate({ tokens: null, cost: null, cost_hidden: true });
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const line = await within(region("Areas")).findByText(/^Uses OpenRouter \/ anthropic\/claude-sonnet-5\.5/);
+    expect(line).not.toHaveTextContent("$");
+    expect(line).not.toHaveTextContent("tokens");
+  });
+
+  it("Areas AI: a run appends only new names, reports what was added and dropped, remembers the pick", async () => {
+    localStorage.clear();
+    handlers["GET /api/projects/alpha/config"] = () => ({
+      config: { areas: { docs: { paths: ["docs/"] } } },
+      secrets: secrets(),
+      import: IMPORT,
+      read_only: false,
+    });
+    handlers["POST /api/projects/alpha/areas/ai"] = () => ({
+      suggestions: [
+        { name: "docs", paths: ["docs/"], labels: [], description: "" },
+        { name: "chat", paths: ["src/chat/"], labels: ["Chat"], description: "Chat" },
+      ],
+      dropped: { areas: 0, paths: 2, labels: 1, descriptions: 0 },
+      model: { provider: "openrouter", model: "anthropic/claude-sonnet-5.5" },
+      tokens_in: 100,
+      tokens_out: 20,
+    });
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const areas = within(region("Areas"));
+    await waitFor(() => expect(areas.getByLabelText("Suggest areas model")).toHaveValue("anthropic/claude-sonnet-5.5"));
+    await user.click(areas.getByRole("button", { name: "Suggest with AI" }));
+    expect(await areas.findByText("Added 1 area. Review it, then save.")).toBeInTheDocument();
+    expect(areas.getByText("3 paths or labels were not found in the history and were left out.")).toBeInTheDocument();
+    expect(areas.getAllByLabelText("Name")).toHaveLength(2);
+    expect(calls("POST", "/api/projects/alpha/areas/ai")[0].body).toEqual({
+      provider: "openrouter",
+      model: "anthropic/claude-sonnet-5.5",
+    });
+    expect(JSON.parse(localStorage.getItem("whygraph:areas-ai:alpha") ?? "null")).toEqual({
+      provider: "openrouter",
+      model: "anthropic/claude-sonnet-5.5",
+    });
+    expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(0);
+    localStorage.clear();
+  });
+
+  it("Areas AI: area_suggest_invalid renders its message", async () => {
+    localStorage.clear();
+    handlers["POST /api/projects/alpha/areas/ai"] = () =>
+      json({ error: "bad", code: "area_suggest_invalid" }, 422);
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    await screen.findByTestId("config-form");
+    const areas = within(region("Areas"));
+    await waitFor(() => expect(areas.getByLabelText("Suggest areas model")).toHaveValue("anthropic/claude-sonnet-5.5"));
+    await user.click(areas.getByRole("button", { name: "Suggest with AI" }));
+    expect(await areas.findByRole("alert")).toHaveTextContent(/couldn't be used/);
   });
 
   it("Areas: a row without a path is refused before anything is sent; no section at the global scope", async () => {

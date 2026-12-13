@@ -103,6 +103,8 @@ you come from:
   [WhyGraph 2.13.0](../releases/2.13.0.md).
 - **From 2.13.0**, `whygraph update`; no database changes and no manual steps. See
   [WhyGraph 2.14.0](../releases/2.14.0.md).
+- **From 2.14.0**, `whygraph update`; no database changes and no manual steps. See
+  [WhyGraph 2.14.1](../releases/2.14.1.md).
 - **Agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you
   have not edited update silently and edited ones are listed first (a project set up before the

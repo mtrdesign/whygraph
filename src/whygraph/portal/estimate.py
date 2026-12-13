@@ -711,6 +711,60 @@ def suggest_estimate(
     return body
 
 
+AREA_SUGGEST_INPUT_TOKENS = 14_000
+"""A suggested-areas run's input: 48 KB of input plus the prompt (plan 78)."""
+
+AREA_SUGGEST_OUTPUT_TOKENS = 3_000
+"""A suggested-areas run's output: 12 areas of JSON, with headroom."""
+
+
+def area_suggest_estimate(
+    config: Config,
+    *,
+    provider: str | None,
+    model: str | None,
+    overrides: PriceOverrides = NO_OVERRIDES,
+) -> dict:
+    """What one **Suggest with AI** areas run would cost, at most (plan 78).
+
+    One call of :data:`AREA_SUGGEST_INPUT_TOKENS` in and
+    :data:`AREA_SUGGEST_OUTPUT_TOKENS` out on the chosen model, priced as
+    :func:`suggest_estimate` does.
+
+    Parameters
+    ----------
+    config : Config
+        The project's resolved config (custom endpoints).
+    provider, model : str or None
+        The model to price; ``None`` when none is set.
+    overrides : PriceOverrides, optional
+        The project's org price overrides.
+
+    Returns
+    -------
+    dict
+        ``model``, ``tokens`` and ``cost`` as :func:`render_estimate`;
+        ``missing_key`` and ``cost_hidden`` are added by the caller.
+    """
+    tokens = TokenEstimate(
+        commits=0,
+        large_commits=0,
+        synthesis_calls=0,
+        input_tokens=AREA_SUGGEST_INPUT_TOKENS,
+        output_tokens=AREA_SUGGEST_OUTPUT_TOKENS,
+    )
+    body = render_estimate(
+        tokens,
+        provider=provider,
+        model=model,
+        overrides=overrides,
+        custom_endpoint=has_custom_endpoint(config, provider),
+    )
+    for key in ("commits", "upper_bound", "large_commits"):
+        body.pop(key, None)
+    return body
+
+
 def compact_estimate(body: dict, missing_key: str | None) -> dict:
     """The compact estimate a full run stores in ``summary.estimate``.
 

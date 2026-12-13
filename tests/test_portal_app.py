@@ -1681,6 +1681,8 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     (f"{_P}/agent-hooks/session-start", "POST"): _READ,
     (f"{_P}/agent-hooks/post-tool", "POST"): _READ,
     (f"{_P}/areas/suggest", "GET"): _CONFIGURE,
+    (f"{_P}/areas/ai/estimate", "GET"): _CONFIGURE,
+    (f"{_P}/areas/ai", "POST"): _CONFIGURE,
     (f"{_P}/chat/providers", "GET"): _CHAT,
     (f"{_P}/chat/modes", "GET"): _CHAT,
     (f"{_P}/chat/models", "GET"): _CHAT,

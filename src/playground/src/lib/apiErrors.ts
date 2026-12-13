@@ -484,6 +484,20 @@ export const MESSAGES: Record<string, Resolver> = {
     action: RETRY,
   },
 
+  // Suggested areas (plan 78)
+  area_suggest_in_progress: {
+    tone: "warn",
+    message: "Area suggestions are already running for this project. Try again in a minute.",
+  },
+  area_suggest_no_input: {
+    tone: "warn",
+    message: "There is no recent commit history to suggest areas from. Run a scan first.",
+  },
+  area_suggest_invalid: {
+    message: "The model's answer couldn't be used, so no areas were added. Try again, or pick another model.",
+    action: RETRY,
+  },
+
   // Suggested notes (plan 72)
   suggest_in_progress: {
     tone: "warn",

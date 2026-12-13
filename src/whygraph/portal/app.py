@@ -179,6 +179,7 @@ from .routes import (
     public_router,
 )
 from .runner import ScanRunner
+from .area_suggest_routes import area_suggest_router
 from .suggest_routes import suggest_read_router, suggest_write_router
 from .security import (
     DEV_ORIGINS_ENV,
@@ -477,6 +478,21 @@ def create_portal_app(
                 )
             ],
         )
+    # Suggest areas with AI (plan 78): one model call, charged to the caller;
+    # a project admin's (project.configure), as the Areas save is.
+    app.include_router(
+        area_suggest_router,
+        prefix="/api/projects/{slug}/areas/ai",
+        dependencies=[
+            Depends(
+                project_db_access(
+                    Action.PROJECT_CONFIGURE,
+                    guard=linked_guard("Areas"),
+                    usage_source="explorer",
+                )
+            )
+        ],
+    )
     # The search index (plan 75 section 5.8), both modes: the read needs
     # project.read, "Update index" project.configure. The sync binds its own
     # usage sink on its own thread, so the mount binds none. A linked

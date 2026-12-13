@@ -730,6 +730,8 @@ class PortalState:
         self.purpose_generate = Throttle(30, 60 * 60)
         # Suggested-note runs (plan 72): per member and per project.
         self.note_suggest = Throttle(30, 60 * 60)
+        # Suggest areas with AI (plan 78): per member and per project.
+        self.area_suggest = Throttle(30, 60 * 60)
         # Project transfer (plan 42 D5): bundle exports and imports.
         self.transfer_export = Throttle(10, 60 * 60)
         self.transfer_import = Throttle(20, 60 * 60)

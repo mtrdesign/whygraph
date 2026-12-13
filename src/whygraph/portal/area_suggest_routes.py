@@ -284,7 +284,7 @@ def _run(
         )
     with _mapped():
         confirmed = notes.purpose_notes()["confirmed"]
-    purpose = confirmed.body if confirmed is not None else None
+    purpose = confirmed.get("body") if confirmed is not None else None
     existing = tuple(config.areas)
     try:
         with project_session() as session:

@@ -3,7 +3,8 @@
 A plan can be any markdown file that you or your agent write: a design note, a step list, the outcome
 of a planning session. To share it, **put it in the repository's plans folder**, `docs/plans` by
 default (the [`[plans].dir`](../reference/configuration.md#plans) key), and commit it with your change
-like any other file. WhyGraph never writes a plan for you, and it never runs `git add` or `git commit`.
+like any other file. Sharing never writes or commits a plan for you: you commit it, or
+[`/wg-plan`](planning.md#wg-plan) commits it with its steps when you agree to commits.
 
 Once a plan is committed, each scan indexes it from `HEAD`'s git objects, never from the working tree.
 Agents then see it as a pointer beside the history they already fetch, and people can read it on the

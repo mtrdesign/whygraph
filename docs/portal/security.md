@@ -756,7 +756,7 @@ overwritten, tracked files need your confirmation, and a backup is kept under `.
 
 The portal also **deletes** files, and only files it wrote: when you remove an agent, or when an agent is no longer supported (VS Code and Codex), it removes that agent's MCP entries, its installed files and the block it added to a shared file such as `.claude/CLAUDE.md`. The preview lists each one. A file you edited, or that git tracks, asks first; text outside WhyGraph's markers is never removed; an entry you wrote by hand is kept; and a symbolic link is never followed.
 
-A scan writes nothing into the repository. It only deletes a leftover `.whygraph/ui-inventory.md`, once, never through a symlink, and never a file git tracks in any letter case.
+A scan writes only CodeGraph's index (`.codegraph/`, which Initialize adds to `.gitignore`) into the repository. It also deletes a leftover `.whygraph/ui-inventory.md`, once, never through a symlink, and never a file git tracks in any letter case.
 
 Adding a project without initializing it writes nothing.
 

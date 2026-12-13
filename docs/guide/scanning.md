@@ -49,7 +49,7 @@ the address, so a filtered view can be bookmarked or shared; **Clear filters** r
 ## What a scan does
 
 A scan runs up to six ordered phases. The run's page numbers them against the phases that will
-actually run this time, so a Quick rescan shows "Phase 1 of 3" through "Phase 3 of 5" rather than gaps.
+actually run this time, so a Quick rescan counts 3 to 5 phases ("Phase 1 of 4", and so on) rather than showing gaps.
 
 1. **Structural crawl** - the git crawler and, when a remote provider is enabled, the GitHub crawler,
    running concurrently. Records commits and the files each one touched, links PRs and issues to

@@ -142,9 +142,9 @@ always scan. A `forge` run always refreshes the GitHub data, at most once every 
 next `push` or `reconcile` run still scans the commits it fetched. The scan gets the token through a `0600` file named by `WHYGRAPH_GITHUB_TOKEN_FILE`,
 rewritten before it expires, never through its environment. `hook` scans exist only in local mode.
 
-Only an allowlist of the portal's environment reaches a scan (`PATH`, `HOME`, locale, `TZ`, the TLS
-bundle and proxy variables); API keys and GitHub tokens come only from the portal's own settings (in
-production, from the GitHub App), and never appear in run files: each run's progress (`runs/<id>.jsonl`) and log (`runs/<id>.log`)
+Only an [allowlist of the portal's environment](../portal/security.md#keys-and-tokens) reaches a scan;
+API keys and GitHub tokens come only from the portal's own settings (in production, from the GitHub
+App), and never appear in run files: each run's progress (`runs/<id>.jsonl`) and log (`runs/<id>.log`)
 under the data directory show a key as its last four characters. Stopping the portal stops running
 scans and records them as `interrupted`.
 

@@ -357,7 +357,7 @@ that stays inside the folder is fine. There is no setting to skip the check and 
 scan reports the links (the first five by name), the CodeGraph step fails, and the rest of the scan
 still runs. Replace each link with a regular file or remove it, then scan again.
 
-An index built before this version may hold symbols read through a symbolic link that leaves the
+An index built before 2.1.0 may hold symbols read through a symbolic link that leaves the
 repository; the first scan after upgrading rebuilds it from scratch (once - a stamp beside the index,
 `.codegraph/whygraph-guard`, records that it was rebuilt). Until the links are gone the rebuild is
 refused like any other index build, and the scan after they are removed runs it.

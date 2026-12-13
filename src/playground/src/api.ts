@@ -2926,6 +2926,9 @@ export interface SuggestRun {
   cost_usd?: number | null;
 }
 
+/** The cost estimate of a Suggest notes run (same shape as `AreasAiEstimate`). */
+export type SuggestEstimate = SuggestState["estimate"];
+
 /** `GET .../note-suggestions` and the `POST` answer (`portal/suggest_routes.py`). */
 export interface SuggestState {
   running: boolean;
@@ -3065,7 +3068,16 @@ export function projectApi(slug: string) {
     getPurpose: () => get<PurposeState>(`${base}/purpose`),
     generatePurpose: () => send<PurposeState>("POST", `${base}/purpose`),
     getNoteSuggestions: () => get<SuggestState>(`${base}/note-suggestions`),
-    suggestNotes: () => send<SuggestState>("POST", `${base}/note-suggestions`),
+    suggestNotes: (body?: { provider: string; model: string }) =>
+      send<SuggestState>("POST", `${base}/note-suggestions`, body),
+    // Cost estimate of a Suggest notes run; without a pick the server uses the project's `[analyze]` model.
+    noteSuggestEstimate: (provider?: string, model?: string) => {
+      const q = new URLSearchParams();
+      if (provider) q.set("provider", provider);
+      if (model) q.set("model", model);
+      const qs = q.toString();
+      return get<SuggestEstimate>(`${base}/note-suggestions/estimate${qs ? `?${qs}` : ""}`);
+    },
     notesSummary: () => get<NotesSummary>(`${base}/notes/summary`),
     getInstructions: () => get<TeamInstructions>(`${base}/instructions`),
     notesForTarget: (qualified_name: string) =>

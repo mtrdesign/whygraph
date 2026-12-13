@@ -827,6 +827,8 @@ def test_state_file_sharing_comes_from_start_up(
 
 
 def test_setup_flow(client: TestClient, env: SimpleNamespace) -> None:
+    from whygraph.core.mounts import mount_fstype
+
     state = client.get("/api/portal/state").json()
     # Checks are off in tests: the block is null until the loop ticks, then
     # the disabled block; either way, never an enabled one.
@@ -846,7 +848,8 @@ def test_setup_flow(client: TestClient, env: SimpleNamespace) -> None:
         # The machine name the platform link page prefills (M2e section 4.8)
         "hostname": default_client_name(),
         # The first shared folder's filesystem, probed once at start-up
-        "file_sharing": None,
+        # (``ext4`` and the like on Linux, ``None`` elsewhere)
+        "file_sharing": mount_fstype(env.shared),
         # Counts only: no `codegraph` on the test PATH
         "codegraph": {"available": False, "live": 0},
     }
@@ -1668,6 +1671,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     # Suggested notes (plan 72): a run is project.scan_full
     (f"{_P}/note-suggestions", "GET"): _READ,
     (f"{_P}/note-suggestions", "POST"): "project.scan_full",
+    (f"{_P}/note-suggestions/estimate", "GET"): "project.scan_full",
     # The search index (plan 75 section 5.8): "Update index" is a project admin's
     (f"{_P}/search-index", "GET"): _READ,
     (f"{_P}/search-index/rebuild", "POST"): _CONFIGURE,

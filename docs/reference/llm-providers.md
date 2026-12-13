@@ -4,7 +4,7 @@ WhyGraph calls an LLM in three roles. Each defaults to `[llm].model` and can ove
 
 | Role | Config | What it does |
 |---|---|---|
-| Analysis | `[analyze]` | Writes a per-commit description of the diff during a scan. It also drafts the [project purpose](../guide/notes.md#project-purpose), runs [Suggest notes](../guide/notes.md#suggested-notes), and is the default model of **Suggest with AI** in Settings > Areas. |
+| Analysis | `[analyze]` | Writes a per-commit description of the diff during a scan. It also drafts the [project purpose](../guide/notes.md#project-purpose), and is the default model of [Suggest notes](../guide/notes.md#suggested-notes) and of **Suggest with AI** in Settings > Areas, where the admin can pick another one. |
 | Rationale | `[rationale]` | Writes the five-section rationale card, for MCP, the Explorer, and chat. |
 | Chat | `[chat]` | Drives the [chat assistant](../guide/chat.md). |
 

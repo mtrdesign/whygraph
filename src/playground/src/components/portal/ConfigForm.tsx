@@ -10,7 +10,6 @@ import {
   portalKey,
   projectApi,
   projectKey,
-  type AreasAiEstimate,
   type AreasAiResponse,
   type AreasSuggestResponse,
   type ConfigDict,
@@ -77,6 +76,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { DEFAULT_CEILING, DEFAULT_DEPTH, isLevel } from "../../lib/rationaleDepth";
 import { costPhrase } from "../../lib/scanFormat";
+import { useAiModelPick } from "../../lib/useAiModelPick";
 import { Field } from "./Field";
 import { ModelIdInput } from "./ModelIdInput";
 import { OrgCeilingField, RationaleDepthFields } from "./RationaleDepthSection";
@@ -1388,20 +1388,6 @@ function SearchSection({
   );
 }
 
-const AREAS_AI_KEY = "whygraph:areas-ai:";
-
-function readAreasAiPick(slug: string): { provider: string; model: string } | null {
-  try {
-    const raw = JSON.parse(localStorage.getItem(AREAS_AI_KEY + slug) ?? "null") as { provider?: unknown; model?: unknown } | null;
-    if (raw && typeof raw.provider === "string" && typeof raw.model === "string" && PROVIDERS.includes(raw.provider)) {
-      return { provider: raw.provider, model: raw.model };
-    }
-  } catch {
-    // Invalid JSON or no storage: fall back to the server's pick.
-  }
-  return null;
-}
-
 const tokensK = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 /**
@@ -1410,47 +1396,16 @@ const tokensK = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(
  * for them and the AI run.
  */
 function useAreasAi(slug: string, canList: boolean) {
-  const [stored] = useState(() => readAreasAiPick(slug));
-  const [pick, setPick] = useState<{ provider: string; model: string } | null>(stored);
-  const [debounced, setDebounced] = useState(stored?.model ?? "");
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(pick?.model ?? ""), 400);
-    return () => clearTimeout(t);
-  }, [pick?.model]);
-  const estimateQuery = useQuery<AreasAiEstimate>({
-    queryKey: projectKey(slug, "areas-ai-estimate", pick?.provider ?? "", debounced),
-    queryFn: () => projectApi(slug).areasAiEstimate(pick?.provider, debounced),
-    staleTime: 60 * 1000,
-    retry: false,
-  });
-  const estimate = estimateQuery.data;
-  const provider = pick?.provider ?? estimate?.model.provider ?? PROVIDERS[0];
-  const model = pick ? pick.model : (estimate?.model.model ?? "");
-  // After a provider change, fill the model once with that provider's default,
-  // which the estimate asked without a model returns.
-  const [fillModel, setFillModel] = useState(false);
-  useEffect(() => {
-    if (!fillModel || !pick || pick.model || debounced !== "") return;
-    if (estimate?.model.provider !== pick.provider) return;
-    setFillModel(false);
-    if (estimate.model.model) setPick({ provider: pick.provider, model: estimate.model.model });
-  }, [fillModel, pick, debounced, estimate]);
-  const listing = useQuery<ModelListResponse>({
-    queryKey: projectKey(slug, "models", provider),
-    queryFn: () => projectApi(slug).models(provider),
-    enabled: canList && KEYED_PROVIDERS.includes(provider),
-    staleTime: 10 * 60 * 1000,
-    retry: false,
+  const { provider, model, setProvider, setModel, models, estimate, remember } = useAiModelPick({
+    slug,
+    storageKey: "whygraph:areas-ai:",
+    estimateKey: "areas-ai-estimate",
+    fetchEstimate: (p, m) => projectApi(slug).areasAiEstimate(p, m),
+    canList,
   });
   const run = useMutation({
     mutationFn: () => projectApi(slug).areasAiSuggest({ provider, model: model.trim() }),
-    onSuccess: () => {
-      try {
-        localStorage.setItem(AREAS_AI_KEY + slug, JSON.stringify({ provider, model: model.trim() }));
-      } catch {
-        // No storage: the pick is simply not remembered.
-      }
-    },
+    onSuccess: remember,
   });
   let estimateText = "";
   if (estimate) {
@@ -1466,22 +1421,7 @@ function useAreasAi(slug: string, canList: boolean) {
       }
     }
   }
-  return {
-    provider,
-    model,
-    setProvider: (next: string) => {
-      setPick({ provider: next, model: next === provider ? model : "" });
-      setFillModel(next !== provider);
-    },
-    setModel: (next: string) => {
-      setFillModel(false);
-      setPick({ provider, model: next });
-    },
-    models: canList && KEYED_PROVIDERS.includes(provider) ? listing.data?.models : undefined,
-    estimate,
-    estimateText,
-    run,
-  };
+  return { provider, model, setProvider, setModel, models, estimate, estimateText, run };
 }
 
 /**

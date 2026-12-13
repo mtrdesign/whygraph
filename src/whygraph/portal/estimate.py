@@ -666,18 +666,25 @@ SUGGEST_OUTPUT_TOKENS = 15_000
 
 
 def suggest_estimate(
-    config: Config, *, overrides: PriceOverrides = NO_OVERRIDES
+    config: Config,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    overrides: PriceOverrides = NO_OVERRIDES,
 ) -> dict:
     """What one **Suggest notes** run would cost, at most (plan 72 section 5.9).
 
     The two calls added up as :data:`SUGGEST_INPUT_TOKENS` in and
     :data:`SUGGEST_OUTPUT_TOKENS` out on the ``[analyze]`` model, priced as
-    :func:`purpose_estimate` does.
+    :func:`purpose_estimate` does. With ``provider`` or ``model`` given
+    (plan 79), the chosen model is priced instead.
 
     Parameters
     ----------
     config : Config
         The project's resolved config (the analyze model).
+    provider, model : str, optional
+        The model to price; with both ``None``, the ``[analyze]`` model.
     overrides : PriceOverrides, optional
         The project's org price overrides.
 
@@ -687,11 +694,12 @@ def suggest_estimate(
         ``model``, ``tokens`` and ``cost`` as :func:`render_estimate`;
         ``missing_key`` and ``cost_hidden`` are added by the caller.
     """
-    try:
-        choice = config.model_for("analyze")
-        provider, model = choice.provider, choice.model
-    except ConfigError:
-        provider = model = None
+    if provider is None and model is None:
+        try:
+            choice = config.model_for("analyze")
+            provider, model = choice.provider, choice.model
+        except ConfigError:
+            provider = model = None
     tokens = TokenEstimate(
         commits=0,
         large_commits=0,

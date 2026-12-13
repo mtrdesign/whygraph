@@ -5,7 +5,9 @@ routers with ``linked_guard("Suggested notes")``:
 
 - :data:`suggest_read_router` (``project.read``): ``GET`` - the card's state;
 - :data:`suggest_write_router` (``project.scan_full``, usage source
-  ``explorer``): ``POST`` - one run.
+  ``explorer``): ``POST`` - one run, on the provider and model the body
+  names (plan 79; the ``[analyze]`` model when it names none), and
+  ``GET /estimate`` - what a run on a chosen model would cost.
 
 A run is two bounded, non-retrying model calls (extract, then judge) in the
 portal process, in the request's worker thread. It copies
@@ -31,6 +33,7 @@ import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
 from sqlalchemy import delete
 from sqlmodel import col, select
 
@@ -62,12 +65,13 @@ from whygraph.serve.errors import ServeError, WhyGraphError
 from whygraph.services.git import Repository
 from whygraph.services.llm import LlmError
 
+from .area_suggest_routes import _check_model, _check_provider, _estimate_choice
 from .authz import Action, OrgAccess, project_allowed
 from .deps import BoundProject, bound_project, current_org, portal_state
 from .estimate import suggest_estimate
 from .notes_routes import _mapped, _uid
 from .purpose_routes import _audit, _now, _run_cost, _show_cost
-from .routes import _missing_key
+from .routes import _missing_key, _provider_key_missing
 from .runner import ProjectBusy
 
 suggest_read_router = APIRouter()
@@ -101,6 +105,13 @@ _RUNNING_LOCK = threading.Lock()
 
 _SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT)
 """The portal-wide cap on runs in flight."""
+
+
+class SuggestBody(BaseModel):
+    """The ``POST`` body: the model the user chose; both empty means the ``[analyze]`` model."""
+
+    provider: str = ""
+    model: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -360,6 +371,7 @@ def _check_budget(
             project,
             run_id=run_id,
             status="blocked",
+            provider=run.get("provider"),
             model=run.get("model"),
             count=0,
             **tokens,
@@ -373,9 +385,61 @@ def _check_budget(
     )
 
 
+@suggest_write_router.get("/estimate")
+def suggest_estimate_for(
+    request: Request, provider: str | None = None, model: str | None = None
+) -> dict:
+    """What one run would cost, at most, on a chosen model (plan 79).
+
+    Parameters
+    ----------
+    provider, model : str, optional
+        The model to price. Without either, the project's resolved
+        ``[analyze]`` model. With only ``provider``, that provider's default
+        model.
+
+    Returns
+    -------
+    dict
+        The ``scan-estimate``-shaped body with ``missing_key`` (the provider
+        name when it has no stored key, else ``None``); ``cost`` / ``tokens``
+        ``None`` and ``cost_hidden`` without ``project.usage``.
+
+    Raises
+    ------
+    ServeError
+        ``422 bad_provider`` / ``422 bad_model``.
+    """
+    project = bound_project(request)
+    config = project.ctx.config
+    provider, model = _estimate_choice(config, provider, model)
+    body = suggest_estimate(
+        config,
+        provider=provider,
+        model=model,
+        overrides=portal_state(request).prices.for_org(project.org_id),
+    )
+    body["missing_key"] = (
+        provider if provider and _provider_key_missing(config, provider) else None
+    )
+    if not _show_cost(project):
+        body.update(cost=None, tokens=None, cost_hidden=True)
+    return body
+
+
 @suggest_write_router.post("")
-def suggest_notes(request: Request, access: OrgAccess = Depends(current_org)) -> dict:
+def suggest_notes(
+    request: Request,
+    body: SuggestBody | None = None,
+    access: OrgAccess = Depends(current_org),
+) -> dict:
     """Run **Suggest notes**: up to two model calls, up to ten proposed notes (plan 72).
+
+    Parameters
+    ----------
+    body : SuggestBody, optional
+        The provider and model to use for both calls. Empty or missing: the
+        project's ``[analyze]`` model.
 
     Returns
     -------
@@ -386,7 +450,8 @@ def suggest_notes(request: Request, access: OrgAccess = Depends(current_org)) ->
     Raises
     ------
     ServeError
-        ``429 throttled``; ``409 suggest_in_progress`` (one at a time per
+        ``422 bad_provider`` / ``422 bad_model``; ``429 throttled``;
+        ``409 suggest_in_progress`` (one at a time per
         project); ``409 busy`` (two runs already going portal-wide for
         :data:`SLOT_WAIT_SEC`, or the project is being removed);
         ``409 no_llm_key``; ``409 suggestions_pending`` (ten waiting);
@@ -398,6 +463,11 @@ def suggest_notes(request: Request, access: OrgAccess = Depends(current_org)) ->
     """
     project = bound_project(request)
     state = portal_state(request)
+    provider: str | None = None
+    model: str | None = None
+    if body is not None and (body.provider or body.model):
+        provider = _check_provider(body.provider)
+        model = _check_model(body.model)
     _throttle(request, project, access)
     if not _claim(project.id):
         raise ServeError(
@@ -414,29 +484,47 @@ def suggest_notes(request: Request, access: OrgAccess = Depends(current_org)) ->
             )
         try:
             with state.runner.claim_project(project.id):
-                unchanged = _run(request, access, project)
+                unchanged = _run(request, access, project, provider, model)
         except ProjectBusy as exc:
             raise ServeError(409, str(exc), code="busy") from exc
         finally:
             _SLOTS.release()
     finally:
         _release(project.id)
-    body = _body(request, project)
-    body["unchanged"] = unchanged
-    return body
+    answer = _body(request, project)
+    answer["unchanged"] = unchanged
+    return answer
 
 
-def _run(request: Request, access: OrgAccess, project: BoundProject) -> bool:
-    """The guarded part of a run; ``True`` when no source was left to read."""
+def _run(
+    request: Request,
+    access: OrgAccess,
+    project: BoundProject,
+    provider: str | None,
+    model: str | None,
+) -> bool:
+    """The guarded part of a run; ``True`` when no source was left to read.
+
+    ``provider`` and ``model`` are the validated choice, or ``None`` for the
+    ``[analyze]`` model.
+    """
     uid = _uid(request)
     config = project.ctx.config
     run: dict[str, Any] = {"requested_by": uid or "", "prompt_version": PROMPT_VERSION}
     _check_budget(request, access, project, _now(), run)
-    missing = _missing_key(config, ("analyze",))
-    if missing is not None:
+    if provider is None or model is None:
+        try:
+            # What was asked for: the read list is keyed on it (plan 5.7).
+            provider, model = config.model_for("analyze")
+        except ConfigError as exc:
+            raise ServeError(
+                502, "no model is set for the analyze task", code="provider_error"
+            ) from exc
+    run["provider"], run["model"] = provider, model
+    if _provider_key_missing(config, provider):
         raise ServeError(
             409,
-            f"no stored key for the analyze provider ({missing})",
+            f"no stored key for the {provider} provider",
             code="no_llm_key",
         )
     with _mapped():
@@ -446,13 +534,6 @@ def _run(request: Request, access: OrgAccess, project: BoundProject) -> bool:
                 f"{PENDING_MAX} suggested notes are waiting for review",
                 code="suggestions_pending",
             )
-        try:
-            # What was asked for: the read list is keyed on it (plan 5.7).
-            run["provider"], run["model"] = config.model_for("analyze")
-        except ConfigError as exc:
-            raise ServeError(
-                502, "no model is set for the analyze task", code="provider_error"
-            ) from exc
         used = notes.suggestion_fingerprints()
         read = notes.read_fingerprints(run["provider"], run["model"], PROMPT_VERSION)
     git = Repository(project.root)
@@ -484,7 +565,7 @@ def _run(request: Request, access: OrgAccess, project: BoundProject) -> bool:
     started_at = _now()
     spent = _Spent()
     try:
-        extraction = extract(sent, found, config=config)
+        extraction = extract(sent, found, config=config, provider=provider, model=model)
         spent.add(extraction.tokens_in, extraction.tokens_out)
         rules = extraction.rules
         instructions_cut = False
@@ -493,7 +574,9 @@ def _run(request: Request, access: OrgAccess, project: BoundProject) -> bool:
             with project_session() as session:
                 context = judge_context(rules, sent, found, session, git)
             instructions_cut = context.instructions_cut
-            judgement = judge(rules, context, config=config)
+            judgement = judge(
+                rules, context, config=config, provider=provider, model=model
+            )
             spent.add(judgement.tokens_in, judgement.tokens_out)
         proposed = cap(rules, found.tree)
         lost = [r for r in rules if r.passed and not r.proposed]
@@ -543,6 +626,7 @@ def _run(request: Request, access: OrgAccess, project: BoundProject) -> bool:
         project,
         run_id=run_id,
         status="ok",
+        provider=run["provider"],
         model=run["model"],
         count=len(views),
         **spent.fields(),
@@ -573,6 +657,7 @@ def _failed(
         project,
         run_id=run_id,
         status="failed",
+        provider=run.get("provider"),
         model=run.get("model"),
         count=0,
         **spent.fields(),

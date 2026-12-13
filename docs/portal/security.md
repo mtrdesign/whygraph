@@ -653,6 +653,26 @@ person could write text that steers a draft, and an admin who confirms without r
 front of agents. The controls are the quote next to the text, the short checked body, the limit of ten,
 the second confirmer for a wide note, and the audit event `notes_suggested` (ids and counts only).
 
+## Suggested areas { #suggested-areas }
+
+**Suggest with AI** in Settings > Areas makes one model call, on a provider and model the person picks,
+under the same checks as other model calls: the permission to change project settings, the budget hard
+stop, a stored key for that provider, a rate limit and no retries. It is refused on a linked project.
+
+**What is sent.** Commit counts per directory, label counts, and the titles of pull requests whose author
+the scan trusts (see [Suggested notes](#suggested-notes)). From the repository, only files committed at
+`HEAD` are read, never the working tree: the first paragraph of a directory's README, a Python package
+docstring, the description in `package.json` or `Cargo.toml`, a Go `doc.go`, `.github/labeler.yml`, and
+`CODEOWNERS`. Of `CODEOWNERS` only the lines owned by a team are sent, as the path and the team names;
+user names and emails are removed. Every text passes the same secret scrubbing as the project purpose,
+and all of it is sent inside a random fence as data. The project purpose note is sent only when a person
+confirmed it.
+
+**What is kept.** Nothing is saved by the run. Code drops every returned path that matches no recorded
+file change, every label that no pull request or issue carries, and every description with a link, markup
+or a hidden character. The rest fills the form, and a person saves it. The audit event `areas_suggested`
+holds counts only.
+
 ## Semantic search { #semantic-search }
 
 A project searches its history by keyword unless an admin chooses

@@ -25,6 +25,9 @@ One row per **successful provider round trip**:
 - each [Suggest notes](../guide/notes.md#suggested-notes) run: one or two rows, task `analyze`, subject
   `note-suggestions`, source `explorer`, under the same rules. The budget is checked again before the
   second call;
+- each [Suggest with AI](../reference/configuration.md#areas) run in Settings > Areas: one row, task
+  `analyze`, subject `area-suggestions`, source `explorer`. It is one call with no retries, and the
+  budget hard stop refuses it before anything is sent;
 - each [search embedding](#search-embeddings) call of a project in semantic search mode: one row for
   each batch of commits that is indexed, and one for each search. Task `embed`.
 

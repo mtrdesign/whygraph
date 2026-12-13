@@ -228,9 +228,30 @@ right code. Each `[areas.<name>]` table holds a `description`, a list of `paths`
 `labels`. The chat assistant sees the areas in its project overview, can pass `area` to
 [`find_changes`, `get_work_in_flight` and `get_area_owners`](../guide/chat.md#what-it-can-look-at), and
 the portal's Overview lists them. Areas are optional; with none configured those tools work on paths
-alone. In the portal you edit them under [Settings > Areas](../portal/projects.md#settings), where
-**Suggest areas** proposes some from where the last year's commits landed (nothing is saved until you
-save the section). Areas are set per project, never in the portal defaults, and a linked project has no Areas section (the platform owns its settings).
+alone. In the portal you edit them under [Settings > Areas](../portal/projects.md#settings), which has
+two buttons. Nothing is saved until you save the section. Areas are set per project, never in the
+portal defaults, and a linked project has no Areas section (the platform owns its settings).
+
+- **Suggest from the tree** is free: no key, no spend. It proposes directories from where the last 365
+  days of commits landed, and fills **labels** from PR labels. A label goes to the one suggested area
+  where at least 60 % of its PRs (at least 3 PRs) change files. Labels such as `bug` that spread across
+  areas, a short list of generic labels, and labels with a `status`, `type`, `priority`, `kind`, `size`
+  or `triage` prefix (`Type: Bug`, `kind/bug`) are never suggested.
+- **Suggest with AI** makes one LLM call, with no retries. A provider and model picker sits beside the
+  button, with the estimated cost (a fixed guess, so only about). It defaults to the project's
+  `[analyze]` model; your choice is remembered in this browser per project and is never saved to the
+  project config. The model may group, merge and rename directories into product areas, each with a
+  one-line description and labels, at most 12 areas. It reads commit counts per directory, the tree
+  suggestion, PR label counts, titles of PRs by trusted authors only, a short text per directory from
+  the files committed at `HEAD` (never the working tree) (the first paragraph of a README, a Python package docstring,
+  the description in `package.json` or `Cargo.toml`, Go `doc.go`) with secrets removed,
+  `.github/labeler.yml`, the team-owned lines of `CODEOWNERS` (individual users and emails are
+  removed), the confirmed [project purpose](../guide/notes.md#project-purpose) note when there is one
+  (never a pending proposal), and the existing area names. Every returned path must match a recorded
+  file path and every label a stored PR or issue label, or it is left out; the page says how many were
+  left out. Results only add new rows: a name already in the form is skipped and existing rows are
+  never changed. It needs a key for the chosen provider and the permission to change project settings,
+  and it passes the budget hard stop. Each run is one [usage](../portal/usage.md) row.
 
 ```toml
 [areas.billing]

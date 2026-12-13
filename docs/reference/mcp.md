@@ -707,7 +707,11 @@ endpoint](../portal/agent-endpoint.md).
 | **WhyGraph** | "why does this exist and when did it change" - evidence, rationale, history. |
 
 For traversal mid-conversation, call the `codegraph` server's tools: the portal serves them for you
-(see above), so there is nothing to install alongside WhyGraph's.
+(see above), so there is nothing to install alongside WhyGraph's. `codegraph_node` shows a symbol's
+callers and callees, and `codegraph_impact` its transitive dependents. When you target a symbol by
+`qualified_name`, WhyGraph asks CodeGraph to resolve it to a file and line range, then layers its own
+history on top. `whygraph_search_history` searches commit messages and descriptions, not code: to find
+code, use `codegraph_search`.
 
 This is a boundary on the MCP surface, not on WhyGraph's access to the graph. The
 [Explorer](../guide/playground.md) and the [chat assistant](../guide/chat.md) both traverse it,

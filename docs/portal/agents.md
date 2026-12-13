@@ -45,10 +45,8 @@ Each agent also gets its bundled assets, small texts that teach it when to call 
 | **`wg-claude-md`.** Writes a short project `CLAUDE.md`, or shortens the one you have, only when you type it | `.claude/skills/wg-claude-md/` (`SKILL.md`, `rules.md`, `claude_md_tool.py`) | - |
 | **Agents** for the two plan skills: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff, `wg-auditor` checks a deep plan | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md`, `wg-auditor.md` | - |
 
-The block tells the agent to prefer the portal's `codegraph_*` tools over grep and not to run the
-`codegraph` command itself, to run `wg-why` before it changes existing code, to keep the behaviour
-that a card or a note protects, and to end a task with a hand-off report. See
-[Planning a change](../guide/planning.md#working-with-an-agent) for what the agent does with them.
+[Planning a change](../guide/planning.md#working-with-an-agent) says what the block and each skill
+tell the agent to do.
 
 Cursor also reads `.claude/skills/`, so **with both agents selected, Cursor gets no `skills/` folder**:
 its copy would show every skill twice. Cursor keeps its own copy when Claude Code is not selected. Your
@@ -372,29 +370,13 @@ a `Write` sends the whole new file. Tested with Cursor 3.32.
 
 ## Skills and the block { #skills }
 
-Every agent gets the always-on block and two skills, described in
-[Planning a change](../guide/planning.md#working-with-an-agent): `wg-why` reads the rationale card and
-the notes before a change, and the agent ends a task with a hand-off report. Claude Code and Cursor
-list a skill in their slash menus as `/wg-why` and `/wg-note`. Claude Code also gets `/wg-plan` and
-`/wg-plan-deep`, which run only when you type them, and their four agents; see
-[Planning a complex change](../guide/planning.md#wg-plan) and
-[A deep plan that runs alone](../guide/planning.md#wg-plan-deep). Claude Code also gets
-[`/wg-claude-md`](#whygraph-claude-md), which writes or shortens the project's own `CLAUDE.md`.
+[Planning a change](../guide/planning.md#working-with-an-agent) describes the block and the skills
+`/wg-why`, `/wg-note`, `/wg-plan` and `/wg-plan-deep`; [`/wg-claude-md`](#whygraph-claude-md) is below.
 
 ## Writing a decision down { #whygraph-note }
 
-`wg-note` proposes a [project note](../guide/notes.md) from your editor. The agent runs it after you
-correct it on protected behaviour or ask it to remember a rule, and you can call it yourself
-(`/wg-note <what to remember>`). It chooses the kind (`decision`, `constraint`, `gotcha`,
-`convention` or `instruction`) and one anchor (a symbol, a file or lines, an area, or the whole project), calls
-`whygraph_propose_note` once, and tells you the note number. The note then waits for a member to confirm
-it on the project's Notes page; nothing reads it before. On a checkout
-[linked to a platform](platform-projects.md#notes) the note goes to the platform, the review link is a
-platform URL, and a note about code that is not pushed yet is filed on a wider anchor.
-
-After you correct how Claude Code works (not the code), it offers one time to propose a
-[team instruction](../guide/notes.md#team-instructions), and proposes it only after you say yes. A
-project admin confirms it; then every member's Claude Code follows it.
+`wg-note` proposes a [project note](../guide/notes.md) or a team instruction from your editor; see
+[The skill wg-note](../guide/planning.md#wg-note).
 
 ## Team instructions { #team-instructions }
 
@@ -534,7 +516,7 @@ production-only [agent endpoint](agent-endpoint.md) are not counted either.
 
 Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. Each row also carries the project, the UTC day, the source (MCP or a connected machine), who made
 the call and through which connection. Never a path, a symbol name, an argument or anything from the
-answer. The names are WhyGraph's own or one of the four
+answer. A caller can only add to its own rows. The names are WhyGraph's own or one of the four
 CodeGraph tools. The Chat assistant's tool calls are counted the same way, by tool name per project, with source `chat`, no member and no connection, under **Chat tool calls**, and never their arguments; they are not agent calls and stay out of the agent totals. A call is counted when it ends, so a call still running when the portal shuts down is not counted.
 A **tool error** is a call whose tool reported a failure (for example a target it could not find or a
 refused argument); an **internal error** is a call where an exception escaped. A call's duration is

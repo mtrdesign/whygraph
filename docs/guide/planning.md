@@ -36,7 +36,8 @@ the paths.
 
 The block tells the agent to:
 
-- use **CodeGraph**, not grep, to find code, and to call `codegraph_explore` once for each question;
+- use **CodeGraph**, not grep, to find code, to call `codegraph_explore` once for each question, and
+  not to run the `codegraph` command itself;
 - run `wg-why` before it changes existing code, and to use `Read` and `Edit` for source files, not
   `Bash`, so that the notes for a file reach the agent;
 - keep **protected behaviour**: a constraint or a risk on a card, and a confirmed note. When the task
@@ -109,10 +110,16 @@ steps. For a new UI file, which has no card, it does only these:
 
 `wg-note` proposes one [project note](notes.md) through `whygraph_propose_note`. The agent uses it
 when you correct it on protected behaviour, or when you say "remember that", "from now on" or "never do
-this" about the code. It proposes only a rule that you stated or confirmed, never a guess of the agent.
+this" about the code. You can also call it yourself, for example `/wg-note <what to remember>`.
+It proposes only a rule that you stated or confirmed, never a guess of the agent.
 A personal preference ("I prefer short answers") stays in the agent's own memory, not in a note. A note holds a fact about the code that other team
-members need, never a personal preference, code or a secret. The note waits in the portal until a
-member confirms it. Until then, no agent reads it.
+members need, never a personal preference, code or a secret. The note waits on the project's Notes page until
+a member confirms it. Until then, no agent reads it.
+
+The skill chooses the kind (`decision`, `constraint`, `gotcha`, `convention` or `instruction`) and one
+anchor (a symbol, a file or lines, an area, or the whole project), calls `whygraph_propose_note` one
+time, and tells you the note number. On a checkout [linked to a platform](../portal/platform-projects.md#notes) the note goes to the platform, the
+review link is a platform URL, and a note about code that is not pushed yet is filed on a wider anchor.
 
 `wg-note` also proposes a [team instruction](notes.md#team-instructions) (kind `instruction`): a rule
 for how all the team's agents work, such as "write each report as a short list". The agent first makes
@@ -176,7 +183,9 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
    up to 4 at a time, each with 2 to 4 options and its default first; your answers become rows of
    "Resolved decisions". Then it shows the path, a verdict (BUILD, SIMPLIFY or DROP) and one line for
    each step, and one dialog asks for your approval and whether it can commit each step. A plan of more
-   than 15 steps adds the option "Move steps to Follow-ups", which names the steps it would move. It changes
+   than 15 steps adds the option "Move steps to Follow-ups", which names the steps it would move. With
+   "Change the plan" the agent makes your change, checks the plan again and asks again. A decision that
+   you leave without an answer stays under "Open questions" with the agent's default. It changes
    no code before your answer. In a headless run (`claude -p`) it asks the same questions in text. You can change the plan file first: a `Model` line or a step.
 4. **The agent does the steps** in order. Step 1 is the failing tests of the acceptance items, written
    before any code; after each step it runs that step's `Verify` command, and with commits allowed it
@@ -251,7 +260,7 @@ The notes of a file reach the reviewer only through the hook, so the lens needs 
 | Limit | Value |
 |---|---|
 | Steps in one plan | About 15, as advice. A task gets one plan; for more steps the approval dialog lets you keep them or move some under "Follow-ups" (verdict SIMPLIFY) |
-| Attempts at a step | 2, then the agent stops and asks you |
+| Attempts at a step | 2, then `plan_check.py` prints `STOP` and the agent stops and asks you |
 | `wg-scout` agents | 3 in one round, 2 rounds |
 | Review rounds | 2; the second only after a correction |
 

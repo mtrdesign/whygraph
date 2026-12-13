@@ -62,10 +62,10 @@ made it. A later price change never rewrites old months.
 
 A model with no price is **unpriced**. That includes Ollama and any model that is not in the
 table. DeepSeek models are priced at DeepSeek's **peak** rates, so an off-peak call is estimated at
-up to twice what it cost; an override can set a different rate. **A provider whose
-`base_url` or `host` you changed is never priced from the bundled table**, because the other end may
-be a different service with other rates; only your own [price override](#prices-and-overrides)
-applies. The Usage & cost page and the Budgets tab say how many calls were unpriced, and unpriced
+up to twice what it cost; an override can set a different rate. <a id="custom-endpoint-pricing"></a>**A provider whose
+`base_url` or `host` you changed** (an OpenAI-compatible gateway, an Ollama daemon, a proxy) **is never
+priced from the bundled table**, because the other end may be a different service with other rates;
+only your own [price override](#prices-and-overrides) applies. The Usage & cost page and the Budgets tab say how many calls were unpriced, and unpriced
 calls never count toward a budget. See
 [What each provider reports](../reference/llm-providers.md#what-each-provider-reports).
 
@@ -167,8 +167,8 @@ An embedding row has input tokens only: there is no output, cache or reasoning f
 table prices OpenAI's `text-embedding-3-small` and `text-embedding-3-large`, and
 `openai/text-embedding-3-small` on OpenRouter; when OpenRouter's answer carries its own cost, that
 cost is used. Ollama and every
-other model are **unpriced** unless you add a [price override](#prices-and-overrides), and a changed
-`base_url` or `host` is never priced from the bundled table, as for every other call.
+other model are **unpriced** unless you add a [price override](#prices-and-overrides), and the
+[custom-endpoint rule](#custom-endpoint-pricing) applies as for every other call.
 
 **Budgets apply.** An embedding call counts against the organization's and the project's budget, and
 against the member's when a member is charged. A System row counts against the organization's and

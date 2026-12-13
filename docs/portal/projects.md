@@ -346,7 +346,7 @@ Each kind of call shows its calls, its tool-error rate and its mean time per cal
 (a connected machine's data call) shows a dash for both, because those calls are not timed. The mean
 covers timed calls only, so days from before the upgrade do not pull it down. A red "internal errors in
 30 days" line appears when any call ended in an unexpected exception; a tool-reported error stays
-neutral. Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message.
+neutral.
 
 A **Chat tool calls** list shows how often the Chat assistant used each tool, with the same cells:
 counted by tool name, per project, with no member. It is not part of the agent totals.

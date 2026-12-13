@@ -260,7 +260,8 @@ tokens.
   project's settings.
 - **"Test key" tests the stored key, never a typed one.** No route accepts a key to test. The test
   makes one free, read-only call with the stored key - the provider's model listing (Anthropic,
-  OpenAI, DeepSeek) or key endpoint (OpenRouter); Ollama has no key to test - follows no redirect,
+  OpenAI, DeepSeek) or key endpoint (OpenRouter, whose model listing answers without a key and so
+  would prove nothing); Ollama has no key to test - follows no redirect,
   stops after 10 seconds, and reduces the answer to one word (works, rejected, rate limited,
   unreachable, unexpected). The provider's body is never returned, so a test cannot read what an
   address serves. Tests are limited to 10 per person and 60 per organization an hour, are not
@@ -286,7 +287,7 @@ tokens.
   `0700` and the portal will not share a folder that contains it. A dump together with `secret.key` is
   as sensitive as the live data directory; `backups/` is `0700` too.
 - **Nothing from your shell environment enters the container.** Keys you export in your shell are not
-  passed to the portal. A portal started outside Docker removes `ANTHROPIC_API_KEY`,
+  passed to the portal, so an ambient `GH_TOKEN`, `GITHUB_TOKEN` or `*_API_KEY` applies to nothing. A portal started outside Docker removes `ANTHROPIC_API_KEY`,
   `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` from its environment at start and logs their names:
   only keys and endpoints stored under Settings are used.
@@ -305,12 +306,8 @@ tokens.
 
 ## What agent activity records
 
-A project's Overview counts the calls agents make: every MCP tool, resource and prompt call, and
-every `/api/v1` data call of a connected machine. Calls on the [agent endpoint](agent-endpoint.md) are not counted. Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. A counter row holds the project, a UTC day, the
-source, who made the call (a person or a connection), the tool's name and those numbers - **never** a
-path, a symbol, an argument or anything a call returned. The names are WhyGraph's own or one of the four
-CodeGraph tools; any other name is never stored. Tool calls the Chat assistant makes are counted the same way (source `chat`, no person or connection, never arguments). A caller can only add to its own rows, and rows are kept 400 days. See [Agent
-activity](agents.md#agent-activity).
+A project's Overview counts agent calls by name, per project and day, and **never** stores an
+argument, a path, a symbol or anything a call returned; see [Agent activity](agents.md#agent-activity).
 
 ## What the GitHub crawl stores
 

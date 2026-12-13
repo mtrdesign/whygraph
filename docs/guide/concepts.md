@@ -102,20 +102,6 @@ when something actually changed.
 
 ## The CodeGraph split
 
-WhyGraph sits on top of CodeGraph and stays out of its lane:
-
-| Layer | Owns |
-|---|---|
-| **CodeGraph** | "what's connected to what" - callers, callees, `find_symbols`, type hierarchy |
-| **WhyGraph** | "why it exists and when it changed" - evidence, rationale, area history |
-
-When you target a symbol by `qualified_name`, WhyGraph asks CodeGraph to resolve it to a file and line
-range, then layers its own history on top.
-
-**WhyGraph's own MCP server exposes no graph-traversal tools** - five tools, all about history: evidence, rationale, area history, a search of the history by topic, and one write that only proposes a [project note](notes.md) for a person to confirm. To
-walk callers and callees from your editor you do not install anything: the portal runs CodeGraph's own
-MCP server for you and serves it at a second endpoint, `/mcp/<slug>/code`, which your agent sees as a
-second server named `codegraph`. WhyGraph never adds graph tools to its own server. WhyGraph's other
-surfaces traverse the graph by reading CodeGraph directly rather than over MCP: the
-[Explorer](playground.md) draws it, and the [chat assistant](chat.md) can search symbols and query the
-index. The narrow `whygraph` server is a deliberate boundary, not a limitation of the underlying data.
+WhyGraph owns why code exists and when it changed, CodeGraph owns what is connected to what, and the
+portal serves CodeGraph's tools as a second MCP server named `codegraph`; see
+[Composition with CodeGraph](../reference/mcp.md#composition-with-codegraph).

@@ -142,15 +142,9 @@ See [Linked projects](../reference/mcp.md#linked-projects) for every value.
 
 ## What WhyGraph won't do
 
-The `whygraph` server has **no graph-traversal tools** - no callers, no callees, no symbol search.
-That's CodeGraph's job, on purpose, and you do not install it: the portal runs CodeGraph's own MCP
-server for you and serves it as a second server named `codegraph`, with four read-only tools
-(`codegraph_explore`, `codegraph_search`, `codegraph_node`, `codegraph_impact`). When your assistant
-needs "who calls this?", it asks `codegraph`; `codegraph_node` shows a symbol's callers and callees,
-and `codegraph_impact` the transitive dependents. WhyGraph stays focused on why the code exists and how
-it got here. The tools are listed under [The CodeGraph endpoint](../reference/mcp.md#the-codegraph-endpoint).
-`whygraph_search_history` searches commit messages and descriptions, not code: to find code, use
-`codegraph_search`.
+The `whygraph` server has **no graph-traversal tools** - for callers, callees and symbol search your
+agent asks the second server, `codegraph`, which the portal serves for you; see
+[Composition with CodeGraph](../reference/mcp.md#composition-with-codegraph).
 
 ## Freshness { #freshness }
 

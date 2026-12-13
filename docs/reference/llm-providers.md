@@ -59,13 +59,10 @@ provider, with `provider = "..."` or a `"provider/model"` value. The full preced
     `[llm.<provider>]`.
 
 In the portal, keys are entered under Settings and stored encrypted; they are write-only in the UI and
-never written into your repository. Each provider has a key card there: project admins (and owners, on
-the defaults) see when the key was last used and can **Test** it. A test asks the provider whether the
-stored key works without spending tokens - Anthropic's, OpenAI's and DeepSeek's model listings, and
-OpenRouter's key endpoint (its model listing needs no key, so it would prove nothing); a custom base
-URL is tested at that URL. `ollama` has no key to test. Tests are limited to 10 per person and 60 per
-organization an hour. A key in an imported `whygraph.toml` is moved into the encrypted store
-and never read again. **Variables in your shell do not reach the portal.**
+never written into your repository. Each provider has a key card there with a **Test** button; see
+[Keys and tokens](../portal/security.md#keys-and-tokens) for what a test does. A key in an imported `whygraph.toml` is moved into the encrypted store
+and never read again. **Variables in your shell do not reach the portal**
+([why](../portal/security.md#keys-and-tokens)).
 
 See [Configuration](configuration.md) for every key.
 
@@ -170,9 +167,8 @@ Three rules sit on top of that:
 - **A model with no price is `unpriced`.** Its tokens still count, its cost does not, and it is
   not counted toward [budgets](../portal/usage.md#budgets-and-the-hard-stop). An organization can add a
   price for it on the Usage & cost page's Prices tab.
-- **A custom endpoint is never priced from the bundled table.** If a provider's `base_url` or `host`
-  is changed (an OpenAI-compatible gateway, an Ollama daemon, a proxy), the other end may be a
-  different service with different rates, so only an organization's own price override applies. An
+- **A custom endpoint is never priced from the bundled table**; see
+  [Usage & cost](../portal/usage.md#custom-endpoint-pricing). An
   OpenRouter id such as `anthropic/claude-sonnet-4` is priced by the model behind it when no cost was
   reported.
 

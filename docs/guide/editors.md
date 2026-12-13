@@ -33,23 +33,8 @@ The details live on [Connecting agents](../portal/agents.md):
 
 ## Bundled assets
 
-Each agent gets a small set of files that teach it how to use WhyGraph's tools. Re-initializing leaves
-your existing files alone; **Update agent files** in the project's Settings updates the ones you did
-not edit.
-
-| | Claude Code | Cursor |
-|---|---|---|
-| Always-on block | `.claude/CLAUDE.md` | `.cursor/rules/whygraph.mdc` (`alwaysApply: true`) |
-| Skills `wg-why` and `wg-note` | `.claude/skills/` | `.cursor/skills/`, **only when Claude Code is not selected** |
-
-Cursor also reads `.claude/skills/`, so with both agents selected the skills are installed once, for
-Claude Code, and Cursor uses them from there. The block carries the CodeGraph usage guidance (prefer
-the portal's `codegraph_*` tools over grep) and the WhyGraph rules, and the skills are described in
-[Planning a change](planning.md#working-with-an-agent). Your own content in `CLAUDE.md` is preserved;
-the block is added below it.
-
-Claude Code also gets two [hooks](../portal/agents.md#claude-code-hooks) that put the team's
-confirmed notes in front of the agent.
+Each agent also gets a small set of files that teach it how to use WhyGraph's tools;
+[What gets written](../portal/agents.md#what-gets-written) lists every file.
 
 ## Verify
 

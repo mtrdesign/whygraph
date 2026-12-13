@@ -329,7 +329,7 @@ _SPECS: tuple[ToolSpec, ...] = (
                     "type": "string",
                     "description": (
                         "A configured area name from the overview's areas. "
-                        "Not with `path`."
+                        "Not with `path`; without configured areas, use `path`."
                     ),
                 },
                 "since_days": {
@@ -457,7 +457,10 @@ _SPECS: tuple[ToolSpec, ...] = (
             "properties": {
                 "area": {
                     "type": "string",
-                    "description": "A configured area name from the overview's areas.",
+                    "description": (
+                        "A configured area name from the overview's areas. "
+                        "Leave it out when the overview lists none."
+                    ),
                 },
                 "stale_days": {
                     "type": "integer",
@@ -504,7 +507,7 @@ _SPECS: tuple[ToolSpec, ...] = (
                     "type": "string",
                     "description": (
                         "A configured area name from the overview's areas. "
-                        "Not with `path`."
+                        "Not with `path`; without configured areas, use `path`."
                     ),
                 },
                 "path": {

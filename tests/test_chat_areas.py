@@ -87,7 +87,19 @@ def test_resolve_area_message_lists_names(monkeypatch) -> None:
     with pytest.raises(WhyGraphError) as exc:
         areas.resolve_area("nope")
     assert "auth, checkout" in str(exc.value)
-    assert "overview" in str(exc.value)
+    assert "pass `path` instead" in str(exc.value)
+    assert exc.value.code is None
+
+
+def test_resolve_area_without_areas_points_at_path(monkeypatch) -> None:
+    _set_areas(monkeypatch)
+    with pytest.raises(WhyGraphError) as exc:
+        areas.resolve_area("billing")
+    msg = str(exc.value)
+    assert "this project has no areas" in msg
+    assert "Pass `path` instead" in msg
+    assert "get_area_outline" in msg and "search_symbols" in msg
+    assert "Do not ask the user to configure areas." in msg
     assert exc.value.code is None
 
 
@@ -280,3 +292,119 @@ def test_suggest_caps_at_twelve_and_ignores_top_level_files():
     suggestions = suggest_areas(_suggest_session(commits))
     _check_valid(suggestions)
     assert len(suggestions) == 12
+
+
+def _add_prs(session, prs):
+    """Insert one PR per ``(labels, files)``, created now."""
+    from datetime import datetime, timezone
+
+    from whygraph.db.models import PullRequest
+
+    now = datetime.now(timezone.utc).isoformat()
+    for i, (labels, files) in enumerate(prs, start=1):
+        session.add(
+            PullRequest(
+                number=i,
+                title=f"pr {i}",
+                state="merged",
+                created_at=now,
+                updated_at=now,
+                head_sha="h",
+                base_ref="main",
+                html_url=f"https://example.com/{i}",
+                labels=json.dumps(labels),
+                files=json.dumps(files),
+                fetched_at=now,
+            )
+        )
+    session.commit()
+
+
+_SUGGESTED = [
+    {"name": "billing", "paths": ["src/billing/"], "labels": [], "description": ""},
+    {"name": "auth", "paths": ["src/auth/"], "labels": [], "description": ""},
+    {"name": "web", "paths": ["src/web/"], "labels": [], "description": ""},
+]
+
+
+def test_label_skipped_prefixes_and_list() -> None:
+    for label in (
+        "Type: Bug",
+        "kind/feature",
+        "priority/high",
+        "status: wip",
+        "Dependencies",
+    ):
+        assert areas.label_skipped(label), label
+    for label in ("area/billing", "billing", "component: web"):
+        assert not areas.label_skipped(label), label
+
+
+def test_suggest_labels_dominant_label_goes_to_area() -> None:
+    session = _suggest_session([])
+    prs = [(["billing"], ["src/billing/a.py"])] * 4 + [(["billing"], ["src/web/a.py"])]
+    _add_prs(session, prs)
+    assert areas.suggest_labels(session, _SUGGESTED) == {
+        "billing": ["billing"],
+        "auth": [],
+        "web": [],
+    }
+
+
+def test_suggest_labels_even_spread_and_few_prs_give_none() -> None:
+    session = _suggest_session([])
+    spread = [
+        (["misc"], ["src/billing/a.py"]),
+        (["misc"], ["src/auth/a.py"]),
+        (["misc"], ["src/web/a.py"]),
+    ]
+    two = [(["rare"], ["src/billing/a.py"])] * 2
+    _add_prs(session, spread + two)
+    assert areas.suggest_labels(session, _SUGGESTED) == {
+        "billing": [],
+        "auth": [],
+        "web": [],
+    }
+
+
+def test_suggest_labels_skips_generic_and_prefixed_labels() -> None:
+    session = _suggest_session([])
+    labels = [
+        "documentation",
+        "Type: Bug",
+        "kind/feature",
+        "priority/high",
+        "area/billing",
+    ]
+    _add_prs(session, [(labels, ["src/billing/a.py"])] * 3)
+    assert areas.suggest_labels(session, _SUGGESTED)["billing"] == ["area/billing"]
+
+
+def test_suggest_labels_ignores_empty_files_and_no_prs() -> None:
+    session = _suggest_session([])
+    assert areas.suggest_labels(session, _SUGGESTED) == {
+        "billing": [],
+        "auth": [],
+        "web": [],
+    }
+    _add_prs(session, [(["billing"], [])] * 5)
+    assert areas.pr_label_files(session) == []
+    assert areas.suggest_labels(session, _SUGGESTED)["billing"] == []
+
+
+def test_label_shares_is_case_insensitive_and_pure() -> None:
+    prs = [(["Billing"], ["src/billing/a.py"]), (["billing"], ["src/web/a.py"])]
+    shares = areas.label_shares(
+        prs, [("billing", ["src/billing/"]), ("web", ["src/web"])]
+    )
+    assert shares == {"Billing": (2, {"billing": 0.5, "web": 0.5})}
+
+
+def test_suggest_areas_fills_labels_and_stays_valid() -> None:
+    commits = [(f"c{i}", [f"src/{d}/x.py"]) for i, d in enumerate("bbbbaaaa")]
+    session = _suggest_session(commits)
+    _add_prs(session, [(["billing"], ["src/b/x.py"])] * 3)
+    suggestions = areas.suggest_areas(session)
+    _check_valid(suggestions)
+    by_name = {e["name"]: e["labels"] for e in suggestions}
+    assert by_name == {"b": ["billing"], "a": []}

@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, projectApi, projectKey, type SuggestRun, type SuggestState } from "../../api";
+import { ApiError, projectApi, projectKey, type SuggestEstimate, type SuggestRun } from "../../api";
 import { errorMessage } from "../../lib/apiErrors";
 import { providerLabel } from "../../lib/labels";
 import { formatUsd } from "../../lib/format";
 import { plural } from "../../lib/plural";
+import { PROVIDERS } from "../../lib/configForm";
 import { costPhrase, modelLabel } from "../../lib/scanFormat";
+import { useAiModelPick } from "../../lib/useAiModelPick";
 import { ErrorState } from "../state/ErrorState";
+import { nativeSelect } from "../portal/Field";
+import { ModelIdInput } from "../portal/ModelIdInput";
 import { DisabledReason } from "../state/DisabledReason";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -25,7 +29,7 @@ export function sourcesRead(sources: SuggestRun["sources"]): number {
 }
 
 /** "(about $0.40 on Anthropic, claude-sonnet-4-5)"; empty for a caller without `project.usage`. */
-function costText(estimate: SuggestState["estimate"]): string {
+function costText(estimate: SuggestEstimate): string {
   const model = estimate.model.provider ? modelLabel(providerLabel(estimate.model.provider), estimate.model.model) : null;
   const cost = estimate.cost && !estimate.cost_hidden ? costPhrase(estimate.cost.usd) : null;
   if (cost && model) return `${cost} on ${model}`;
@@ -47,12 +51,24 @@ export function SuggestNotesCard({ slug }: { slug: string }) {
     retry: false,
     refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
   });
+  const canSuggest = suggestions.data?.can_suggest ?? false;
+  const fallback = suggestions.data?.estimate.model;
+  const pick = useAiModelPick<SuggestEstimate>({
+    slug,
+    storageKey: "whygraph:notes-ai:",
+    estimateKey: "notes-ai-estimate",
+    fetchEstimate: (p, m) => projectApi(slug).noteSuggestEstimate(p, m),
+    canList: canSuggest,
+    fallback: fallback ? { provider: fallback.provider, model: fallback.model } : undefined,
+    enabled: canSuggest,
+  });
   // The suggestions key sits under the notes key: one refetch of it, and `running` is then false, so no loop.
   const refreshNotes = () => void client.invalidateQueries({ queryKey: projectKey(slug, "notes") });
   const start = useMutation({
-    mutationFn: () => projectApi(slug).suggestNotes(),
+    mutationFn: () => projectApi(slug).suggestNotes({ provider: pick.provider, model: pick.model.trim() }),
     onMutate: () => setUnchanged(false),
     onSuccess: (data) => {
+      pick.remember();
       client.setQueryData(suggestKey(slug), data);
       setUnchanged(data.unchanged === true);
     },
@@ -80,16 +96,22 @@ export function SuggestNotesCard({ slug }: { slug: string }) {
     );
   }
 
-  const { pending, can_suggest, has_github_data, stale_prs, estimate, last_run } = suggestions.data;
+  const { pending, can_suggest, has_github_data, stale_prs, last_run } = suggestions.data;
+  // The picked model's estimate once loaded; until then the one that came with the state (no flash).
+  const estimate = pick.estimate ?? suggestions.data.estimate;
   const busy = running || start.isPending;
   const missingKey = estimate.missing_key;
   const cost = costText(estimate);
+  const switched =
+    last_run?.status === "ok" && (last_run.provider !== pick.provider || last_run.model !== pick.model.trim());
   const failed = !busy && !!last_run?.error_code;
   const state = busy ? "running" : failed ? "failed" : last_run ? "done" : "none";
 
   const reason = busy
     ? "Already reading the history"
-    : missingKey
+    : !pick.model.trim()
+      ? "Enter a model id"
+      : missingKey
       ? `Add the ${missingKey} key in the project's model settings first`
       : pending >= PENDING_LIMIT
         ? `${pending} suggestions wait for review. Review them first`
@@ -158,14 +180,46 @@ export function SuggestNotesCard({ slug }: { slug: string }) {
 
       {can_suggest ? (
         !busy && (
-          <div className="flex flex-wrap items-center gap-2">
-            {reason ? <DisabledReason reason={reason}>{button}</DisabledReason> : button}
-            {cost && !reason && (
-              <span className="text-xs text-muted-foreground" data-testid="suggest-cost">
-                ({cost})
-              </span>
+          <>
+            <div className="flex flex-wrap gap-2">
+              <select
+                aria-label="Suggest notes provider"
+                className={nativeSelect("w-full sm:w-44")}
+                value={pick.provider}
+                onChange={(e) => pick.setProvider(e.target.value)}
+              >
+                {PROVIDERS.map((prov) => (
+                  <option key={prov} value={prov}>
+                    {providerLabel(prov)}
+                  </option>
+                ))}
+              </select>
+              <ModelIdInput
+                fieldProps={{ id: "notes-ai-model", "aria-invalid": false, "aria-describedby": undefined }}
+                value={pick.model}
+                onChange={pick.setModel}
+                onBlur={() => undefined}
+                inputRef={null}
+                models={pick.models}
+                label="Suggest notes"
+                placeholder="Model id"
+              />
+            </div>
+            {switched && last_run && (
+              <p className="text-xs text-muted-foreground" data-testid="suggest-model-switch">
+                The last run used {modelLabel(providerLabel(last_run.provider ?? ""), last_run.model)}. Another model reads
+                all sources again.
+              </p>
             )}
-          </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {reason ? <DisabledReason reason={reason}>{button}</DisabledReason> : button}
+              {cost && !reason && (
+                <span className="text-xs text-muted-foreground" data-testid="suggest-cost">
+                  ({cost})
+                </span>
+              )}
+            </div>
+          </>
         )
       ) : (
         <p className="text-xs text-muted-foreground" data-testid="suggest-readonly">

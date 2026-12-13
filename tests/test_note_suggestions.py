@@ -330,6 +330,34 @@ def test_only_anthropic_gets_an_output_limit(run: SimpleNamespace) -> None:
     assert (claude.max_tokens, claude.timeout_sec) == (32_000, 900)
 
 
+def test_an_explicit_pair_reaches_both_calls_and_none_uses_analyze(
+    run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made: list[tuple[str, str | None]] = []
+    real = LlmClientFactory.make
+
+    def make(self: Any, provider: str, *, model: str | None = None, **kw: Any):
+        made.append((provider, model))
+        return real(self, provider, model=model, **kw)
+
+    monkeypatch.setattr(LlmClientFactory, "make", make)
+    run.factory.register("other", _Stub, config=_StubConfig())
+    _Stub.answers.append(json.dumps({"rules": [RULE]}))
+    got = ns.extract(
+        run.sent, run.found, config=run.config, factory=run.factory,
+        provider="other", model="chosen",
+    )  # fmt: skip
+    _Stub.answers.append(json.dumps({"verdicts": [_verdict()]}))
+    ns.judge(
+        got.rules, run.context(got.rules), config=run.config, factory=run.factory,
+        provider="other", model="chosen",
+    )  # fmt: skip
+    assert made == [("other", "chosen")] * 2
+    made.clear()
+    run.extract(RULE)
+    assert [p for p, _ in made] == ["stub"]
+
+
 def test_the_prompts_name_the_fence_and_the_answer() -> None:
     for name, key in (("extract", '{"rules": ['), ("judge", '{"verdicts": [')):
         text = ns._prompt(name)

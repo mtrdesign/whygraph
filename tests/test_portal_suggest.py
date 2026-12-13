@@ -66,6 +66,7 @@ from whygraph.mcp import notes
 from whygraph.portal import db as portal_db
 from whygraph.portal import suggest_routes
 from whygraph.portal.models import Project
+from whygraph.portal.secrets import LLM_API_KEY, put_secret
 from whygraph.services.git.credentials import github_git_host
 from whygraph.services.llm import (
     CompletionRequest,
@@ -106,6 +107,7 @@ class _Client(LlmClient):
 
     provider = "stub"
     calls: list[CompletionRequest] = []
+    made: list[tuple[str, str]] = []
     answers: list[str] = []
     served: str | None = None
     error: Exception | None = None
@@ -140,10 +142,12 @@ def model(monkeypatch: pytest.MonkeyPatch) -> type[_Client]:
     """Route every completion through :class:`_Client` (fresh per test)."""
 
     def make(self, provider: str, *, model: str | None = None, **kw: Any) -> LlmClient:
+        _Client.made.append((provider, model or "default-model"))
         return _Client(provider, model or "default-model")
 
     monkeypatch.setattr(LlmClientFactory, "make", make)
     monkeypatch.setattr(_Client, "calls", [])
+    monkeypatch.setattr(_Client, "made", [])
     monkeypatch.setattr(_Client, "answers", [EXTRACT, JUDGE])
     monkeypatch.setattr(_Client, "served", None)
     monkeypatch.setattr(_Client, "error", None)
@@ -859,3 +863,135 @@ def test_only_the_notes_page_reads_the_evidence() -> None:
         if re.search(r"\bsuggestion_evidence\b", path.read_text(encoding="utf-8"))
     }
     assert users == {"mcp/notes.py", "portal/notes_routes.py"}
+
+
+# ---------------------------------------------------------------------------
+# A model chosen on the card (plan 79)
+# ---------------------------------------------------------------------------
+
+CHOICE = {"provider": "openai", "model": "gpt-x"}
+
+
+def openai_key(t: SimpleNamespace) -> None:
+    """An org-level OpenAI key, beside the Anthropic one of ``acme``."""
+    with portal_db.get_session() as session:
+        put_secret(
+            session,
+            kind=LLM_API_KEY,
+            value="sk-openai-test",
+            provider="openai",
+            org_id=t.org_id,
+        )
+    t.state.contexts.invalidate()
+
+
+def test_a_chosen_model_reaches_both_calls_the_row_and_the_audit(
+    acme: SimpleNamespace, audit_log: pytest.LogCaptureFixture
+) -> None:
+    t = acme
+    openai_key(t)
+    made = call(t, "ben", "POST", P, json=CHOICE)
+    assert made.status_code == 200, made.text
+    assert t.model.made == [("openai", "gpt-x")] * 2
+    assert len(t.model.calls) == 2
+    (row,) = runs(t.root)
+    assert (row.provider, row.model) == ("openai", "gpt-x")
+    last = made.json()["last_run"]
+    assert (last["provider"], last["model"]) == ("openai", "gpt-x")
+    (event,) = audits(audit_log, "notes_suggested")
+    assert (event["provider"], event["model"]) == ("openai", "gpt-x")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"provider": "nope"},
+        {"provider": "openai", "model": ""},
+        {"provider": "openai", "model": "bad id"},
+    ],
+)
+def test_bad_provider_and_model_are_422_with_no_call_or_row(
+    acme: SimpleNamespace, body: dict
+) -> None:
+    t = acme
+    openai_key(t)
+    refused = call(t, "ben", "POST", P, json=body)
+    assert refused.status_code == 422, refused.text
+    code = "bad_provider" if body["provider"] == "nope" else "bad_model"
+    assert refused.json()["code"] == code
+    assert t.model.calls == [] and runs(t.root) == []
+
+
+def test_validation_runs_before_the_throttle(
+    acme: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t = acme
+    monkeypatch.setattr(suggest_routes, "USER_LIMIT", 1)
+    for _ in range(3):
+        refused = call(t, "ben", "POST", P, json={"provider": "nope"})
+        assert refused.status_code == 422, refused.text
+    assert suggest(t).status_code == 200
+
+
+def test_a_chosen_provider_without_a_key_is_409_no_llm_key(
+    acme: SimpleNamespace,
+) -> None:
+    t = acme
+    refused = call(t, "ben", "POST", P, json=CHOICE)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "no_llm_key"
+    assert "openai" in refused.json()["error"]
+    assert t.model.calls == [] and runs(t.root) == []
+
+
+def test_the_read_list_follows_the_chosen_model(acme: SimpleNamespace) -> None:
+    t = acme
+    openai_key(t)
+    a = {"provider": "openai", "model": "model-a"}
+    b = {"provider": "openai", "model": "model-b"}
+    t.model.answers = [EMPTY]
+    assert call(t, "ben", "POST", P, json=a).status_code == 200
+    assert len(t.model.calls) == 1
+    again = call(t, "ben", "POST", P, json=a)
+    assert again.json()["unchanged"] is True and len(t.model.calls) == 1
+    t.model.answers = [EMPTY]
+    other = call(t, "ben", "POST", P, json=b)
+    assert other.status_code == 200, other.text
+    assert other.json()["unchanged"] is False and len(t.model.calls) == 2
+    assert [(r.model) for r in runs(t.root)] == ["model-a", "model-b"]
+
+
+def test_estimate_default_explicit_and_hidden(acme: SimpleNamespace) -> None:
+    t = acme
+    default = call(t, "ben", "GET", P + "/estimate")
+    assert default.status_code == 200, default.text
+    body = default.json()
+    assert body["tokens"]["input"] == 95_000 and body["tokens"]["output"] == 15_000
+    assert body["missing_key"] is None and "cost_hidden" not in body
+    assert body["model"]["provider"] == "anthropic"
+    other = call(t, "ben", "GET", P + "/estimate?provider=openai&model=gpt-x").json()
+    assert other["model"] == {"provider": "openai", "model": "gpt-x"}
+    assert other["missing_key"] == "openai"
+    only = call(t, "ben", "GET", P + "/estimate?provider=anthropic").json()
+    assert only["model"]["provider"] == "anthropic" and only["model"]["model"]
+    bad = call(t, "ben", "GET", P + "/estimate?provider=nope")
+    assert bad.status_code == 422 and bad.json()["code"] == "bad_provider"
+    bad = call(t, "ben", "GET", P + "/estimate?provider=openai&model=a b")
+    assert bad.status_code == 422 and bad.json()["code"] == "bad_model"
+
+
+def test_estimate_hides_cost_without_project_usage(
+    acme: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(suggest_routes, "_show_cost", lambda project: False)
+    body = call(acme, "ben", "GET", P + "/estimate").json()
+    assert body["cost"] is None and body["tokens"] is None
+    assert body["cost_hidden"] is True and body["model"]["provider"] == "anthropic"
+
+
+def test_a_viewer_and_a_contributor_cannot_price_a_model(
+    acme: SimpleNamespace,
+) -> None:
+    for who in ("eve", "dee"):
+        refused = call(acme, who, "GET", P + "/estimate")
+        assert refused.status_code == 403, refused.text

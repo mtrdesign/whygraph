@@ -619,9 +619,9 @@ project.
 
 ## Suggested notes { #suggested-notes }
 
-[Suggest notes](../guide/notes.md#suggested-notes) sends repository text to the model behind the project's
-`[analyze]` setting, as the project purpose does. Pull request text already goes to the `[rationale]`
-model and to Chat; `[analyze]` may be a different provider, so check that destination first. One run makes
+[Suggest notes](../guide/notes.md#suggested-notes) sends repository text to the provider and model the project
+admin picks on the card (by default the project's `[analyze]` model). Pull request text already goes to the
+`[rationale]` model and to Chat; the chosen provider may be a different one, so check that destination first. One run makes
 at most two calls:
 
 - **Extract**, at most 96 KB of sources: comments of people on merged pull requests, paragraphs of pull

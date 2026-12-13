@@ -12,7 +12,9 @@ const json = (body: unknown, status = 200) =>
 let state: SuggestState;
 let postAnswer: (() => SuggestState) | null;
 let getFails: boolean;
-let calls: { path: string; method: string }[];
+let calls: { path: string; method: string; search?: string }[];
+let posted: unknown[];
+let estimateFor: (provider: string, model: string) => SuggestState["estimate"];
 
 const base = (): SuggestState => ({
   running: false,
@@ -50,13 +52,20 @@ beforeEach(() => {
   postAnswer = null;
   getFails = false;
   calls = [];
+  posted = [];
+  estimateFor = () => state.estimate;
+  localStorage.clear();
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://127.0.0.1:8765");
       const method = init?.method ?? "GET";
-      calls.push({ path: url.pathname, method });
+      calls.push({ path: url.pathname, method, search: url.search });
+      if (url.pathname === "/api/projects/alpha/note-suggestions/estimate") {
+        return Promise.resolve(json(estimateFor(url.searchParams.get("provider") ?? "", url.searchParams.get("model") ?? "")));
+      }
       if (url.pathname === "/api/projects/alpha/note-suggestions") {
+        if (method === "POST") posted.push(init?.body ? JSON.parse(String(init.body)) : null);
         if (method === "POST") return Promise.resolve(json(postAnswer ? postAnswer() : state));
         return Promise.resolve(getFails ? json({ error: "boom" }, 500) : json(state));
       }
@@ -238,5 +247,77 @@ describe("SuggestNotesCard", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("model picker", () => {
+    it("shows for a member who can suggest, with the analyze pair filled at first paint", async () => {
+      await mount();
+      expect(screen.getByRole("combobox", { name: "Suggest notes provider" })).toHaveValue("anthropic");
+      expect(screen.getByRole("combobox", { name: "Suggest notes model" })).toHaveValue("claude-sonnet-4-5");
+      expect(screen.getByRole("button", { name: "Suggest notes" })).toBeEnabled();
+    });
+
+    it("does not show for a read-only member", async () => {
+      state.can_suggest = false;
+      await mount();
+      expect(screen.queryByRole("combobox", { name: "Suggest notes provider" })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Suggest notes model" })).toBeNull();
+    });
+
+    it("a changed model refetches the estimate (debounced) and the cost line follows", async () => {
+      estimateFor = (_p, m) =>
+        m === "gpt-x"
+          ? { ...state.estimate, model: { provider: "anthropic", model: "gpt-x" }, cost: { ...state.estimate.cost!, usd: 1.5 } }
+          : state.estimate;
+      await mount();
+      const input = screen.getByRole("combobox", { name: "Suggest notes model" });
+      await userEvent.setup().clear(input);
+      await userEvent.setup().type(input, "gpt-x");
+      await waitFor(() => expect(screen.getByTestId("suggest-cost")).toHaveTextContent("$1.50"), { timeout: 3000 });
+      expect(calls.some((c) => c.path.endsWith("/estimate") && c.search?.includes("model=gpt-x"))).toBe(true);
+    });
+
+    it("the POST sends the pick and success stores it", async () => {
+      await mount();
+      await userEvent.setup().click(screen.getByRole("button", { name: "Suggest notes" }));
+      await waitFor(() => expect(posted).toEqual([{ provider: "anthropic", model: "claude-sonnet-4-5" }]));
+      await waitFor(() =>
+        expect(JSON.parse(localStorage.getItem("whygraph:notes-ai:alpha") ?? "null")).toEqual({
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+        }),
+      );
+    });
+
+    it("a stored pick loads", async () => {
+      localStorage.setItem("whygraph:notes-ai:alpha", JSON.stringify({ provider: "openai", model: "gpt-x" }));
+      await mount();
+      expect(screen.getByRole("combobox", { name: "Suggest notes provider" })).toHaveValue("openai");
+      expect(screen.getByRole("combobox", { name: "Suggest notes model" })).toHaveValue("gpt-x");
+    });
+
+    it("an estimate with missing_key disables the button", async () => {
+      estimateFor = () => ({ ...state.estimate, missing_key: "openai" });
+      localStorage.setItem("whygraph:notes-ai:alpha", JSON.stringify({ provider: "openai", model: "gpt-x" }));
+      await mount();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Suggest notes" })).toBeDisabled());
+    });
+
+    it("an empty model disables the button with a reason", async () => {
+      await mount();
+      await userEvent.setup().clear(screen.getByRole("combobox", { name: "Suggest notes model" }));
+      expect(screen.getByRole("button", { name: "Suggest notes" })).toBeDisabled();
+      expect(screen.getByText(/Enter a model id/)).toBeInTheDocument();
+    });
+
+    it("the model-switch line shows only when the choice differs from the last run", async () => {
+      state.last_run = run();
+      await mount();
+      expect(screen.queryByTestId("suggest-model-switch")).toBeNull();
+      const input = screen.getByRole("combobox", { name: "Suggest notes model" });
+      await userEvent.setup().clear(input);
+      await userEvent.setup().type(input, "other-model");
+      expect(screen.getByTestId("suggest-model-switch")).toHaveTextContent("Another model reads all sources again");
+    });
   });
 });

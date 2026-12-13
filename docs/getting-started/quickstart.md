@@ -15,7 +15,7 @@ container, and shares that folder with it. Drop `--add-folder` to start without 
 
 ## 2. Open it in the browser
 
-Open <http://127.0.0.1:8765>. The first time, enter your name on the Welcome screen. You land on an
+Open <http://127.0.0.1:8765>. The first time, enter your name on the Welcome screen. You land on the
 **Projects** page, which starts with a short checklist: add an LLM key, add a project, connect your
 agent. Each step ticks itself off; **Dismiss** hides the list and **Getting started** brings it back.
 
@@ -26,7 +26,8 @@ Choose **New project**, pick a repository from your shared folders, and follow t
 1. **Source** - the repository.
 2. **Set up** - review the preview and choose which agents to connect. Set provider keys once under
    **Settings** and every project inherits them.
-3. **Configure** - the first scan starts on its own: it reads git history and refreshes the CodeGraph
+3. **Configure** - the first scan is already running: **Set up project** queued it. It reads git history
+   and refreshes the CodeGraph
    index, with live progress, and it never calls an LLM, so it is free and fast. This step also shows
    the estimate for the optional descriptions.
 
@@ -42,7 +43,7 @@ The project opens in the [Explorer](../guide/playground.md): the code graph with
 evidence side by side, and a [Chat assistant](../guide/chat.md) that answers questions by calling
 WhyGraph's tools.
 
-Your agent connected during Set up. Approve the `whygraph` server when it asks (Claude Code), then ask why a function exists and WhyGraph answers from history. See
+Your agent connected during Set up. Approve both servers, `whygraph` and `codegraph`, when it asks (Claude Code), then ask why a function exists and WhyGraph answers from history. See
 [Connecting agents](../portal/agents.md).
 
 ## Descriptions when you want them
@@ -81,5 +82,21 @@ See [Scanning your repo](../guide/scanning.md).
     What the portal exposes, and what it never does.
 
     [:octicons-arrow-right-24: Security](../portal/security.md)
+
+-   :material-note-text-outline:{ .lg .middle } __Project notes__
+
+    ---
+
+    Decisions and constraints your team records, which agents read before they change code.
+
+    [:octicons-arrow-right-24: Project notes](../guide/notes.md)
+
+-   :material-clipboard-list-outline:{ .lg .middle } __Planning a change__
+
+    ---
+
+    Plan a larger change with `/wg-plan` before the agent edits.
+
+    [:octicons-arrow-right-24: Planning a change](../guide/planning.md)
 
 </div>

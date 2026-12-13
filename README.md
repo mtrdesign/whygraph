@@ -12,23 +12,19 @@ The **WhyGraph portal** puts the same data in a local web panel: one server for 
 
 ## Quickstart
 
-Install WhyGraph once, start the portal, and add your repos from the browser:
+Install WhyGraph once, start the portal, and add your repos from the browser. The only-Docker install
+needs nothing but Docker on the host - one command pulls the image and installs the shims from inside
+it. The tag in the URL is the version you get:
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/mtrdesign/whygraph/v2.14.1/scripts/install.sh | sh
 whygraph up --add-folder ~/Work   # start the portal, sharing the folder that holds your repos
-# open http://127.0.0.1:8765, then add a project: configure, initialize, first scan
+# open http://127.0.0.1:8765, then add a project: source, set up, configure
 ```
 
 The portal initializes each repo, connects your agents over HTTP MCP, runs every scan, and keeps
 projects fresh from git hooks. Enter API keys and tokens under Settings - variables in your shell do not
 reach it.
-
-The only-Docker install needs nothing but Docker on the host - one command pulls the image and
-installs the shims from inside it. The tag in the URL is the version you get:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mtrdesign/whygraph/v2.14.1/scripts/install.sh | sh
-```
 
 See the [Getting Started guide](https://mtrdesign.github.io/whygraph/getting-started/) for the install and the [Quickstart](https://mtrdesign.github.io/whygraph/getting-started/quickstart/) for the walkthrough.
 

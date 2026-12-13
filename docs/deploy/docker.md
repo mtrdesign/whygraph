@@ -28,7 +28,7 @@ non-zero with a message instead of quietly installing nothing.
 The result is a `whygraph` shim on your `PATH`, plus a `whygraph-mcp` stub that only prints a message
 that the stdio server was removed. The shim does two different things:
 
-- **The portal verbs** - `up`, `down`, `status`, `logs`, `folders` and `backup` - manage two **named,
+- **The portal verbs** - `up`, `down`, `status`, `logs`, `folders`, `backup` and `update` - manage two **named,
   long-lived** containers, `whygraph-portal` and its database, `whygraph-portal-postgres`. They are
   the one exception to "ephemeral per command".
 - **Every other command** (`version` and `install`) runs the image against the current directory and exits:
@@ -55,9 +55,13 @@ the loopback interface only and attached to its own Docker network. Your shared 
 path they have on the host, and the data directory (`~/.local/share/whygraph`) is mounted at `/data`.
 The container runs as your user, so files it writes come back owned by you.
 
-It is recreated automatically when the shared folders, the port or the image change, and stopped
-cleanly by `whygraph down` (it gives a running scan time to be recorded as interrupted). The host
-commands are in [Start the portal](../portal/start.md).
+It is recreated automatically when the shared folders, the port, the image, the host's name or
+the database container change, and stopped
+cleanly by `whygraph down` (it gives a running scan time to be recorded as interrupted). The shim also gives the container your host's short name (`--hostname`), so a
+[linked project](../portal/platform-projects.md) offers it as the machine's name instead of the
+container id. A changed host name recreates the container. The host
+commands are in [Start the portal](../portal/start.md), and `whygraph update` is in the
+[CLI reference](../reference/cli.md#host-commands).
 
 ## The database container
 

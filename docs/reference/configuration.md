@@ -42,7 +42,7 @@ Two things differ from a `whygraph.toml`:
 - **Only some keys can be set.** The WhyGraph database is always in the portal's data directory (`projects/<org>/<slug>/whygraph.db`) and the
   CodeGraph index always at `<repo>/.codegraph/codegraph.db`. Importing a repository's `whygraph.toml` takes models, the
   `[analyze]` / `[rationale]` / `[chat]` tuning keys, the `[areas]` table, `[plans].dir`, and `[scan].forge`, `remote`, `default_branch`,
-  `hooks` and `serve_codegraph`. It never takes endpoints, database paths, the log file or the [`[search]`](#search) table, drops any setting for the removed
+  `hooks` and `serve_codegraph`. It never takes endpoints, database paths, the log file or the [`[search]`](#search) table (the config loader also knows `log_level`, `whygraph_db`, `codegraph_db` and a `[logging]` table, but the portal forces the database paths and drops the rest of these), drops any setting for the removed
   [`claude-cli` provider](llm-providers.md#claude-cli-removed), and reports what it dropped. Endpoints
   are set in the UI.
 
@@ -205,7 +205,8 @@ when read from a `whygraph.toml`):
   allowed.
 - No component may be `.` or `..` or start with `.` or `-`, so the folder cannot be `.git`,
   `.whygraph`, `.codegraph`, `.claude`, `.cursor`, `.github`, `.codex` or `.vscode`. A repository file
-  must not be able to point plan publishing into an agent's configuration.
+  must not be able to point the folder into an agent's configuration: the session-start hook names this
+  folder to the agent, and `/wg-plan` writes its plan there.
 - No component may be a name the scan refuses to read (`secret*`, `credential*`, `id_rsa*`, `*.pem`,
   `*.key`); otherwise nothing in the folder would ever be indexed.
 
@@ -447,6 +448,8 @@ These are read by the Docker shim and the portal rather than by a scan:
 | Variable | Used for |
 |---|---|
 | `WHYGRAPH_IMAGE` | Override the image a single shim invocation runs, including `whygraph up`. |
+| `WHYGRAPH_STOP_GRACE` | Shim only. Seconds `whygraph down`, a recreate and `update` wait for a container to stop before it is killed (default `30`). |
+| `WHYGRAPH_BIN_DIR` | Installer and shim. The folder the `whygraph` shim is written to (default `~/.local/bin`); `whygraph update` reads it to find the shim it replaces. |
 | `WHYGRAPH_PORT` | The portal's port (default `8765`) when `whygraph up --port` has not set one. It is also what Claude Code's agent entry reads, `${WHYGRAPH_PORT:-8765}` - see [Connecting agents](../portal/agents.md#a-non-default-port). |
 | `WHYGRAPH_DATA` | The portal's data directory (default `~/.local/share/whygraph`). |
 | `WHYGRAPH_VERSION` | Pin the version at install time. See [Installation](../getting-started/installation.md). |
@@ -454,7 +457,7 @@ These are read by the Docker shim and the portal rather than by a scan:
 | `WHYGRAPH_SKIP_BACKUP` | Shim only. Set to `1` to let `whygraph up` recreate a running database container without dumping it first, when that dump fails and you accept the risk. See [Backup and restore](../portal/backup.md). |
 
 The portal reads its database from two variables. The shim sets both for its own database container,
-so you only set them to run `whygraph portal` yourself:
+so you only set them to run `whygraph portal` yourself. A third, `WHYGRAPH_DATABASE_WAIT_SEC`, sets how many seconds the portal keeps trying to reach the database at start-up (default `60`):
 
 | Variable | Used for |
 |---|---|
@@ -463,6 +466,18 @@ so you only set them to run `whygraph portal` yourself:
 
 Neither is a `whygraph.toml` key: the portal database is host configuration, not project
 configuration.
+
+Other variables the portal reads:
+
+| Variable | Used for |
+|---|---|
+| `WHYGRAPH_SHARED_FOLDERS` | The shared folders, separated by `:`. The shim sets it from `whygraph up --add-folder`; set it yourself only to run `whygraph portal` natively. Production refuses it (exit code `2`). |
+
+One variable is read by a skill script in the project, not by the portal:
+
+| Variable | Used for |
+|---|---|
+| `WHYGRAPH_PLAN_HOOKS` | Switches the `/wg-plan` hooks: unset means all, `off` means none, or a comma list of `ask`, `edit`, `red`, `stop`, `ui`. See [Turning a part off](../guide/planning.md#wg-plan-off). |
 
 These select and shape the portal's [production mode](../deploy/production.md), and are read once at
 its start. None is a `whygraph.toml` key either.

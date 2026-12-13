@@ -9,7 +9,7 @@ issues those PRs closed - and links it together. Then it exposes that evidence t
 MCP, plus an on-demand rationale card (purpose, why, constraints, tradeoffs, risks) that it caches.
 
 You install WhyGraph once, start its portal with `whygraph up`, and add the repos you want it to analyze
-from the browser. It speaks MCP, so any editor that does too can use it.
+from the browser. It speaks MCP, and the portal wires Claude Code and Cursor into each project for you.
 
 ## CodeGraph vs WhyGraph
 
@@ -34,8 +34,9 @@ they're missing.
 - **git** - your repo history is the primary evidence source.
 - **A GitHub token** - only for GitHub repos, and only if you enable the remote crawl. Enter it in the
   portal. Without it, the GitHub phase is skipped.
-- **An LLM API key** (or a local Ollama) - for per-commit descriptions, rationale cards and chat.
-  Enter it in the portal. Both phases skip cleanly without one.
+- **An LLM API key** (or a local Ollama) - for per-commit descriptions, rationale cards, Chat, semantic
+  search, Suggest notes, the project purpose and Suggest with AI. Enter it in the portal. Each of
+  these skips cleanly without one.
 
 Ready to install?
 

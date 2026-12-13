@@ -54,7 +54,7 @@ Orgs appear as soon as someone creates them, so the certificate has to cover `*.
 Let's Encrypt issues a wildcard only through the DNS-01 challenge, which needs a DNS plugin that stock
 Caddy does not ship. The bundle builds Caddy with the Cloudflare plugin in
 [`docker/production/caddy/Dockerfile`](https://github.com/mtrdesign/whygraph/blob/main/docker/production/caddy/Dockerfile),
-and the Caddyfile is three lines:
+and the Caddyfile is one site block:
 
 ```caddy
 {$WHYGRAPH_HOST}, *.{$WHYGRAPH_HOST} {
@@ -434,7 +434,7 @@ Invitations that closed in the last 30 days (accepted or revoked) are listed too
 - **Removing** a member does not delete what they wrote: their chat sessions are kept but become
   invisible to everyone, and adding the person back restores them. Chat sessions are private to the
   user who started them.
-- **Disabling.** An instance admin can disable a user from the [Users module](administration.md#the-modules). That ends every session of
+- **Disabling.** An instance admin can disable a user from the [Users module](administration.md#users). That ends every session of
   the user at once and refuses their sign-in and any reset link; memberships are kept, and enabling
   the account restores access. You cannot disable your own account, and the last enabled admin can be
   neither demoted nor disabled. A scan-event stream a person is following ends when their access is
@@ -466,8 +466,8 @@ list; see [The update check](../portal/security.md#update-check). To turn it off
 ## Instance admins
 
 An instance admin manages the instance from `/admin` on the base host, in an admin session that is
-separate from everyday sign-in. Everything about it - signing in, the modules (users, who is an
-admin, organizations, the platform configuration with its self-check and update status, and the audit), reset links and the Account
+separate from everyday sign-in. Everything about it - signing in, the modules (the dashboard, organizations, projects, users, who is an
+admin, the platform configuration with its self-check and update status, and the audit), reset links and the Account
 page - is on its own page: [Platform administration](administration.md).
 
 - **Keep two admins.** The last admin can't be demoted, and there is no recovery path for a locked-out
@@ -490,7 +490,7 @@ Everyday sessions last 30 days at most and expire after 7 days idle.
 ## Projects
 
 A production project is a repository on GitHub. The portal keeps its own copy under the data
-directory, at `repos/<org>/<project>`, scans its **default branch**, and keeps the project's CodeGraph
+directory, at `repos/<org>/<slug>`, scans its **default branch**, and keeps the project's CodeGraph
 index in that copy. The project's WhyGraph database is under `projects/<org>/<slug>/` in the data directory, not in the copy. Nothing is ever written to the repository on GitHub.
 
 ### Importing a repository
@@ -633,7 +633,7 @@ Revocation follows membership, in the same transaction:
 |---|---|
 | A member is removed, or leaves | Their tokens for that organization are revoked |
 | An instance admin disables an account | All of that person's tokens are revoked |
-| A project is removed, or an organization deleted | Its tokens are revoked |
+| A project is removed, or an organization deleted | Its tokens are revoked, and so are its [agent tokens](#agent-endpoint) |
 | The member removes the project from their machine | That one token is revoked |
 | A token is unused for 90 days, or never used within an hour | It expires |
 
@@ -645,6 +645,15 @@ Connections are written to the [event log](#the-security-event-log) (`connection
 `connection_token_issued`, `connection_token_refused`, `connection_revoked`), never with a token or a
 code. `connection_authorized` carries `pre_approved`: true when the project's own **Connect local
 WhyGraph** card started the link and the Allow page was skipped.
+
+### Agent endpoint { #agent-endpoint }
+
+Outside software, such as an internal bot, can read one project's history through the
+[agent endpoint](../portal/agent-endpoint.md) at `/mcp/<slug>/agent`. It is off for every project until a
+project admin turns it on in the project's settings. Access is by **agent tokens** (`wga_...`): a
+project admin creates one, sees it once, and can revoke it. A project has at most 20 live tokens, and a
+token unused for 90 days is revoked. The endpoint is read-only and spends nothing. Deleting a project
+or an organization revokes its agent tokens first, and a restore never revives them.
 
 ### Agent limits
 
@@ -704,7 +713,7 @@ have their own rate limit, 60 a minute per token.
 
 An **owner** deletes an organization from its **Settings** page (the danger zone), by typing the
 organization's slug. It **disappears for everyone at once**: running scans are cancelled and its
-connection tokens are revoked, but **nothing is erased**. The projects, their server copies and
+connection tokens and agent tokens are revoked, but **nothing is erased**. The projects, their server copies and
 history, the memberships, the settings, the keys and the [usage history and budgets](../portal/usage.md#retention-and-deletion) stay, the slug stays taken, and a platform
 administrator can restore the organization, or delete it permanently from the
 [admin panel](administration.md#deleting-restoring-and-erasing). Only a permanent delete erases the

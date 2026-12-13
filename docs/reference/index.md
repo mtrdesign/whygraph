@@ -10,7 +10,7 @@ against the running code, so it stays in step with what `whygraph` actually does
     ---
 
     Every command and flag, straight from `--help`: `portal`, `install`, `version`, the host
-    verbs `up` / `down` / `status` / `logs` / `folders`, and the removed commands.
+    verbs `up` / `down` / `status` / `logs` / `folders` / `backup` / `update`, and the removed commands.
 
     [:octicons-arrow-right-24: CLI reference](cli.md)
 
@@ -34,7 +34,7 @@ against the running code, so it stays in step with what `whygraph` actually does
 
     ---
 
-    The five adapters, which roles each can fill, and which four can drive chat.
+    The five adapters, which roles each can fill, which four can drive chat, and which three can embed for search.
 
     [:octicons-arrow-right-24: LLM providers](llm-providers.md)
 

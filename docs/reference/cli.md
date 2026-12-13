@@ -21,13 +21,13 @@ runs. They manage the portal's two long-lived containers, `whygraph-portal` and 
 
 | Command | What it does |
 |---|---|
-| `whygraph up [--port N] [--add-folder DIR]` | Start the database container, wait up to 60 seconds for it to be healthy, then start the portal container, or recreate the portal when the shared folders, port or image changed. The database is recreated only when it is missing, stopped, or on a different image than the pin, and a running one is dumped first (see `backup`). `--port` is remembered in `~/.config/whygraph/port`; `--add-folder` (repeatable) shares a folder. No-op when both are already running unchanged. |
+| `whygraph up [--port N] [--add-folder DIR]` | Start the database container, wait up to 60 seconds for it to be healthy, then start the portal container, or recreate the portal when the shared folders, port, image, host name or database container changed. The database is recreated only when it is missing, stopped, or on a different image than the pin, and a running one is dumped first (see `backup`). `--port` is remembered in `~/.config/whygraph/port`; `--add-folder` (repeatable) shares a folder. No-op when both are already running unchanged. |
 | `whygraph down` | Stop and remove both containers, the portal first, waiting up to 30 seconds each (`WHYGRAPH_STOP_GRACE` overrides) so a running scan is recorded as interrupted. The database's files stay in the data directory. |
 | `whygraph status` | Each container's state - running, restarting or not created - plus the URL, image, database image and shared folders. Exits non-zero unless **both** are running. |
 | `whygraph logs` | Follow the portal container's logs. For the database: `docker logs whygraph-portal-postgres`. |
 | `whygraph folders [--remove DIR]` | List the shared folders, or remove one and recreate the portal container. |
 | `whygraph backup` | Dump the running portal database (`pg_dump -Fc`, run inside the database container) to `backups/portal-<UTC time>.dump` in the data directory, keeping the newest 10 such dumps; other files there are never touched. Fails if the database is not running. Restore needs the data directory's `secret.key` too. See [Backup and restore](../portal/backup.md). |
-| `whygraph update [--version X.Y.Z] [--check] [--force]` | Update to the newest release, or to `--version`: resolve it, download that release's installer, dump the database, install, and recreate the portal with `up`. `--check` prints the current and latest versions and changes nothing. A release (or one in between) that needs manual steps stops with exit code 2 until `--force`. Downgrades are refused. See [Upgrading](../portal/upgrading.md). |
+| `whygraph update [--version X.Y.Z] [--check] [--force]` | Update to the newest release, or to `--version`: resolve it, download that release's installer, dump the database, install, and recreate the portal with `up` (a portal that was not running is left stopped, and the command prints "Start the portal: whygraph up"). `--check` prints the current and latest versions and changes nothing. A release (or one in between) that needs manual steps stops with exit code 2 until `--force`. Downgrades are refused. See [Upgrading](../portal/upgrading.md). |
 
 Any other argument to these verbs is rejected with exit code 2, as is every refusal except `folders --remove` of a folder that is not shared (exit 1): a database
 that does not become ready, a failed pre-recreate dump (`WHYGRAPH_SKIP_BACKUP=1` skips it), a
@@ -66,7 +66,7 @@ command the Docker runtime runs inside the image.
 |---|---|---|
 | `--host` | `127.0.0.1` | Bind address. Outside the image, anything but a loopback address needs `--dev-expose`. |
 | `--port` | `$WHYGRAPH_PORT` or `8765` | Port to bind. It is also the port the browser and agents use, so the allowed `Host` / `Origin` values and the agent MCP URLs are built from it. |
-| `--data DIR` | `$WHYGRAPH_DATA` or `~/.local/share/whygraph` | Portal data directory: the encryption key, scan run files, cloned repositories, each project's history (`projects/`). Keep it outside every project folder. |
+| `--data DIR` | `$WHYGRAPH_DATA` or `~/.local/share/whygraph` | Portal data directory: the encryption key, scan run files, cloned repositories (production only), each project's history (`projects/`). Keep it outside every project folder. |
 | `--dev-expose` | off | Allow a non-loopback `--host` outside the image. |
 
 The portal keeps its own data in Postgres, named by `WHYGRAPH_DATABASE_URL` (plus an optional
@@ -76,7 +76,7 @@ database, and migrates it.
 
 | Exit code | When |
 |---|---|
-| `2` | `WHYGRAPH_DATABASE_URL` is unset or not a Postgres URL, or the password file cannot be read; another portal already holds the data directory; a refused `--host`; a refused production start (an invalid `WHYGRAPH_BASE_URL` or `WHYGRAPH_TRUSTED_PROXIES`, shared folders set, or a missing or invalid GitHub sign-in setting: no `WHYGRAPH_GITHUB_OAUTH_CLIENT_ID`, an unreadable or empty `WHYGRAPH_GITHUB_OAUTH_CLIENT_SECRET_FILE`, or a bad `WHYGRAPH_GITHUB_URL` / `WHYGRAPH_GITHUB_API_URL`), with the reason on stderr |
+| `2` | `WHYGRAPH_DATABASE_URL` is unset or not a Postgres URL, or the password file cannot be read; another portal already holds the data directory; a refused `--host`; a refused production start (an unsupported `WHYGRAPH_MODE`, a `WHYGRAPH_MODE` that differs from the mode the data directory was set up in, an invalid `WHYGRAPH_BASE_URL` or `WHYGRAPH_TRUSTED_PROXIES`, shared folders set, a missing or invalid GitHub App setting (`WHYGRAPH_GITHUB_APP_*`), or a missing or invalid GitHub sign-in setting: no `WHYGRAPH_GITHUB_OAUTH_CLIENT_ID`, an unreadable or empty `WHYGRAPH_GITHUB_OAUTH_CLIENT_SECRET_FILE`, or a bad `WHYGRAPH_GITHUB_URL` / `WHYGRAPH_GITHUB_API_URL`), with the reason on stderr |
 | `3` | The database stayed unreachable through the start-up wait. Under the shim, Docker's restart policy retries with back-off. |
 
 The portal is a single process. It holds an exclusive lock on its data directory, so a second
@@ -89,7 +89,7 @@ session, so an external database must be reached directly or through a **session
 a transaction-mode pooler such as PgBouncer's makes the lock meaningless. In local mode every `/api` request must carry the
 `X-WhyGraph-Client: 1` header and a loopback `Host`; cross-site requests and foreign `Origin` values
 are rejected. `WHYGRAPH_DEV_ORIGINS` (comma-separated origins, e.g. `http://localhost:5173`) adds
-origins for a local frontend dev server.
+origins for a local frontend dev server; production ignores it with a warning.
 
 More variables select and shape [production mode](../deploy/production.md) - `WHYGRAPH_MODE`,
 `WHYGRAPH_BASE_URL` and `WHYGRAPH_TRUSTED_PROXIES`, the two required GitHub sign-in ones,
@@ -122,6 +122,7 @@ scan. At most two projects scan at once.
 | `hook` | A git hook after a commit, merge, rebase or checkout, and the catch-up check | No, and offline (a Quick rescan) |
 | `push`, `reconcile` | Production mode: a push to the default branch (the GitHub App's webhook), and the hourly check of the default branch on GitHub | No |
 | `forge` | Production mode: GitHub activity on pull requests, issues, milestones or tags. It refreshes only those and the tags, never the commits or the code index | No |
+| `sync` | Production mode: **Rescan** on a project's page in the [admin panel](../deploy/administration.md) |
 | `manual` | **Rescan** | Yes (unless turned off for that run) |
 | `describe` | **Describe core** or **Describe all** (the project's describe buttons). Core is the commits behind the most-referenced files; all is every commit. Describe core with **Also describe large commits file by file** unticked leaves those file changes out. Merged requests run as the widest one: a queued core run that a Describe all or a Full rescan joins runs as all | Yes |
 

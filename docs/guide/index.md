@@ -6,7 +6,9 @@ together - and how to get the most out of each.
 The flow is simple. The portal **scans** a repo to build the evidence database and refresh the CodeGraph
 index. Your editor connects to the project's **MCP endpoint** on the portal, which reads that database.
 As you work, the endpoint's **tools, resources, and prompts** answer "why does this code exist?" from
-history.
+history. Chat answers the same questions in the browser, and **notes** keep what the history
+cannot say. The **agent harness** (a short block and a few skills the portal installs) tells the
+agent when to ask.
 
 Start with the concepts, then dig into whichever piece you need.
 
@@ -24,7 +26,7 @@ Start with the concepts, then dig into whichever piece you need.
 
     ---
 
-    The scan phases, every flag, branch membership, and the keep-fresh git hooks.
+    The scan phases, the scan types, branch membership, and the keep-fresh git hooks.
 
     [:octicons-arrow-right-24: Scanning](scanning.md)
 
@@ -59,5 +61,45 @@ Start with the concepts, then dig into whichever piece you need.
     Ask questions in English; it calls WhyGraph's tools and charts the answers.
 
     [:octicons-arrow-right-24: Chat](chat.md)
+
+-   :material-note-text-outline:{ .lg .middle } __Project notes and team instructions__
+
+    ---
+
+    Decisions, constraints and rules your team records. Agents read them before they change code, and a project admin's confirmed instructions go into the agent's rules file.
+
+    [:octicons-arrow-right-24: Project notes](notes.md)
+
+-   :material-clipboard-list-outline:{ .lg .middle } __Planning a change__
+
+    ---
+
+    The agent harness and `/wg-plan`: a checked plan, approved by you, before a larger change.
+
+    [:octicons-arrow-right-24: Planning](planning.md)
+
+-   :material-text-search:{ .lg .middle } __Searching the history__
+
+    ---
+
+    Find the commits that answer a topic, by keyword or by meaning.
+
+    [:octicons-arrow-right-24: Search](search.md)
+
+-   :material-file-document-multiple-outline:{ .lg .middle } __Sharing plans__
+
+    ---
+
+    Commit your plans, so the portal links them to the code and the pull requests.
+
+    [:octicons-arrow-right-24: Plans](plans.md)
+
+-   :material-head-cog-outline:{ .lg .middle } __How the harness is designed__
+
+    ---
+
+    Why the always-on block and the skills are shaped the way they are, with the numbers behind it.
+
+    [:octicons-arrow-right-24: Harness design](harness-design.md)
 
 </div>

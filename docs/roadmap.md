@@ -7,16 +7,26 @@ of dates.
 
 ## Recently shipped
 
-| Feature | What it gives you |
+Each release has its own page in the [release notes](releases/2.14.1.md). The 2.0 portal is the base;
+these are the releases since.
+
+| Release | What it added |
 |---|---|
-| [The portal](portal/index.md) | One local server for all your projects: `whygraph up`, add repos from the browser, an HTTP MCP endpoint per project, scans run and tracked for you. |
-| [Explorer](guide/playground.md) | A web view over the graph, evidence, and rationale. |
-| [Chat assistant](guide/chat.md) | Ask questions in English; it calls WhyGraph's tools, runs aggregate SQL, and charts the results. |
-| [Author identity](guide/concepts.md#people) | One row per human, resolved from mailmap and GitHub rather than guessed. |
-| [Branch membership](guide/scanning.md#how-whygraph-sees-branches) | Shipped history is distinguished from work in progress, recomputed and self-healing every scan. |
-| [Auto-rescan git hooks](guide/scanning.md#keep-it-fresh) | The portal tracks your commits in the background; hooks just ask it to rescan. |
-| [Projects from a platform](portal/platform-projects.md) | Link a local checkout to a project on a production WhyGraph: your agent gets the team's history through your local portal while your uncommitted work never leaves your machine. |
-| [Curl install](getting-started/installation.md) | A tag-pinned one-liner; the tag in the URL is the version you get. |
+| [2.14](releases/2.14.0.md) | **Suggest with AI** in Settings > Areas proposes whole areas with descriptions and labels, and Chat works in a project with no areas. |
+| [2.13](releases/2.13.0.md) | Agents [search the history](guide/search.md) by topic, and a production portal serves a project to outside agents through the opt-in [agent endpoint](portal/agent-endpoint.md). |
+| [2.12](releases/2.12.0.md) | `/wg-plan`, `/wg-plan-deep` and `/wg-claude-md` for Claude Code, [team instructions](guide/notes.md#team-instructions), **Suggest notes**, and a ranked history search in Chat that can also search by meaning. |
+| [2.11](releases/2.11.0.md) | The agent harness rebuilt around one always-on block and two skills, for Claude Code and Cursor; linked checkouts propose and read project notes. |
+| [2.10](releases/2.10.0.md) | Review discussion reaches agents, and rationale cards come in `low` and `medium` [depths](reference/configuration.md#rationale-depth). |
+| [2.9](releases/2.9.0.md) | Committed [plans](guide/plans.md) are indexed, linked to the code they built, and shown on a read-only Plans page. |
+| [2.8](releases/2.8.0.md) | `/wg-claude-md` writes or revises a project `CLAUDE.md` from the repository and its history. |
+| [2.7](releases/2.7.0.md) | [Platform administration](deploy/administration.md) at `/admin`: users, organizations, projects, a dashboard and the platform configuration. |
+| [2.6](releases/2.6.0.md) | Every constraint on a rationale card names its source, and a constraint [note](guide/notes.md) can carry a check. |
+| [2.5](releases/2.5.0.md) | Describe core can skip the file-by-file descriptions of large commits. |
+| [2.4](releases/2.4.0.md) | Rationale cards describe missing commits in parallel and finish in the background; **Describe core** describes only the commits behind the files the rest of the code depends on. |
+| [2.3](releases/2.3.0.md) | [Project notes](guide/notes.md), project transfer between portals as one bundle, and `whygraph update`. |
+| [2.2](releases/2.2.0.md) | A larger Chat (edit and regenerate, branching, reasoning, effort, continue, Stop), rescans that ask GitHub only for what changed, and a shorter way to link a local portal. |
+| [2.1](releases/2.1.0.md) | The portal runs CodeGraph's own MCP server for you, and a project's history lives in the portal's data directory. |
+| [2.0](releases/2.0.0.md) | [The portal](portal/index.md) with an [Explorer](guide/playground.md) and a [Chat assistant](guide/chat.md), [projects from a platform](portal/platform-projects.md), and [production mode](deploy/production.md). |
 
 ## More source-control providers
 
@@ -39,14 +49,10 @@ Larger, net-new pieces that aren't built yet:
 
 - **Cross-repo queries** - the portal holds many projects, but each is still analyzed on its own;
   questions that span repos are not built.
-- **A multi-user, remote portal** - local mode is single-user and loopback-only. A
-  [production mode](deploy/production.md) with logins, sessions and organizations on their own
-  subdomains, whose projects are imported from GitHub through a GitHub App, ships in 2.0.0.
-  Agents reach its projects through a developer's [local WhyGraph](portal/platform-projects.md),
-  but the production portal has no `/mcp/<slug>` endpoint for coding agents. It has an opt-in,
-  read-only [agent endpoint](portal/agent-endpoint.md) with project tokens for outside software;
-  OAuth for connector clients, and cloud coding agents, are what unlock the full
-  [service model](deploy/service.md) beyond one machine.
+- **OAuth for connector clients, and cloud coding agents** - a production portal's opt-in
+  [agent endpoint](portal/agent-endpoint.md) takes project tokens only, and there is no
+  `/mcp/<slug>` endpoint there. These are what would unlock the full [service model](deploy/service.md)
+  beyond one machine.
 - **Per-branch CodeGraph index** - the code index is still single-branch, so switching branches and
   re-syncing rewrites it. WhyGraph's *own* database no longer needs this: it keeps one database and
   [computes branch membership](guide/scanning.md#how-whygraph-sees-branches) per commit, recomputed

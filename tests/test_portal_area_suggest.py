@@ -46,6 +46,7 @@ from test_portal_suggest import _Client, audits, model  # noqa: F401 -- fixture
 from whygraph.core.context import use_project
 from whygraph.db.engine import get_session as project_session
 from whygraph.db.models import Commit, CommitFileChange
+from whygraph.mcp import notes
 from whygraph.portal import area_suggest_routes
 from whygraph.services.llm import LlmError
 
@@ -170,6 +171,18 @@ def test_post_returns_checked_suggestions_and_saves_nothing(
     dumped = json.dumps(events(audit_log))
     assert "billing" not in dumped and "Invoices" not in dumped
     assert t.state.usage_writer.flush()
+
+
+def test_a_confirmed_purpose_is_sent_to_the_model(acme: SimpleNamespace) -> None:
+    t = acme
+    text = "Engage helps teams plan billing work."
+    with use_project(manual_ctx(t.root, "api", "acme")):
+        view, _ = notes.propose_purpose(text, actor_uid="u1")
+        notes.confirm(view["id"], actor_uid="u2", actor_can_configure=True)
+    made = post(t)
+    assert made.status_code == 200, made.text
+    (request,) = t.model.calls
+    assert text in "".join(str(m.content) for m in request.messages)
 
 
 @pytest.mark.parametrize(

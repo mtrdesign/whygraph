@@ -7,7 +7,8 @@ the portal (see [The CodeGraph endpoint](../reference/mcp.md#the-codegraph-endpo
 into each agent's project file, `whygraph` and `codegraph`, each pointing at its endpoint over HTTP.
 Your agent then has the same [tools, resources and prompts](../reference/mcp.md) it always had; the
 server name is unchanged, so `mcp__whygraph__*` tool names still work, and the graph tools are
-`mcp__codegraph__*`.
+`mcp__codegraph__*`. An agent that is not a coding agent on a developer's machine, such as a hosted
+harness, reads a production project through the [agent endpoint](agent-endpoint.md) instead.
 
 The portal must be running for an agent to reach it - there is no per-session process to launch any
 more.
@@ -73,7 +74,7 @@ update.
 
 The portal records what it installed in `.whygraph/assets.json` (gitignored with the rest of
 `.whygraph/`): the WhyGraph version and a hash of every file it wrote, and, for the block in a shared
-file such as `AGENTS.md`, of the text between the markers. A manifest committed to git is ignored, as
+file such as `.claude/CLAUDE.md`, of the text between the markers. A manifest committed to git is ignored, as
 if there were none (a repository must not be able to name its own files as WhyGraph's). **Update agent
 files** in the project's Settings (and re-initializing) uses it per file:
 
@@ -212,7 +213,7 @@ because the file is still the bundled one with your tools added. The rules:
 | More warnings were found than shown | At most 50 are listed |
 
 **Moving an in-place edit into the overrides folder.** Copy your edited file to its overlay path (or, for
-a shared file such as `AGENTS.md`, only the text between the markers), then run **Update agent files**.
+a shared file such as `.claude/CLAUDE.md`, only the text between the markers), then run **Update agent files**.
 Do it before you upgrade when you can: the portal then also shows what WhyGraph changed in that file
 since you wrote the override.
 
@@ -522,8 +523,8 @@ whether an agent is actually connected and what it asks for. What is counted:
   `codegraph_node`, `codegraph_search`, `codegraph_impact`), which the Overview groups as **Code
   exploration**. A call to any other name is refused and never counted;
 - on a production portal, every **data call** a [connected machine](platform-projects.md) makes for one
-  of its agents (evidence, rationale, area history, a commit, a pull request, an issue, the repository
-  overview).
+  of its agents (evidence, rationale, area history, history search, a commit, a pull request, an
+  issue, the repository overview, committed plans and project notes, read or proposed).
 
 A call counts even when the answer came from the cache. Protocol chatter (listing tools, resources or
 prompts), the linked-project **status check** a local portal makes, a call refused by a rate limit,
@@ -531,7 +532,7 @@ and the Explorer and Chat views are not agent activity and are not counted. Call
 production-only [agent endpoint](agent-endpoint.md) are not counted either.
 
 Counts only: per project, day and call name, how many calls, how many ended in a tool error or an internal error, and their total duration - never an argument, a result or an error message. Each row also carries the project, the UTC day, the source (MCP or a connected machine), who made
-the call and through which connection. Never a path, a symbol name, an argument or anything from the
+the call and through which connection. Never a path, a symbol name or anything from the
 answer. A caller can only add to its own rows. The names are WhyGraph's own or one of the four
 CodeGraph tools. The Chat assistant's tool calls are counted the same way, by tool name per project, with source `chat`, no member and no connection, under **Chat tool calls**, and never their arguments; they are not agent calls and stay out of the agent totals. A call is counted when it ends, so a call still running when the portal shuts down is not counted.
 A **tool error** is a call whose tool reported a failure (for example a target it could not find or a

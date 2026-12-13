@@ -93,6 +93,8 @@ Inside the data directory:
 | `secret.key` | The encryption key for the keys and tokens stored in the database |
 | `projects/` | Each project's WhyGraph history, `projects/<org>/<slug>/whygraph.db` (`projects/local/<slug>/` in local mode), with its `project.json` identity file and migration `backups/`. Back it up with the rest of the data directory |
 | `backups/` | Database dumps from `whygraph backup` and the automatic pre-upgrade dump |
+| `portal.lock` | The lock that keeps a second portal off this data directory |
+| `instructions/` | One small file per project, `<project id>.json`, that remembers which [team instructions](agents.md#team-instructions) the session notice already announced. Disposable |
 | `runs/` | Scan progress and log files |
 | `logs/codegraph.log` (and `.1`) | The hosted CodeGraph server's log, rotated at 1 MiB. Disposable |
 | `locks/codegraph/` | One small lock file per project, so a scan and the CodeGraph tools never write an index at once. Safe to leave in place; disposable |

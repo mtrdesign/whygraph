@@ -96,7 +96,10 @@ the checks change:
 - **Roles.** Members read and use projects; admins also manage people and per-project settings and
   keys; only owners touch owners and change the organization's settings and organization-level keys.
   Chat sessions are private to the user who started them. See
-  [Members](../deploy/production.md#members).
+  [Members](../deploy/production.md#members). On each project a member also holds a **project role**:
+  **viewer** (reads), **contributor** (also rescans and proposes notes) or **admin** (also changes the
+  project's settings, keys and agent tokens). Owners and admins of the organization are admins of every
+  project. See [Project roles](../deploy/production.md#project-roles).
 - **No user-controlled markup** is rendered on an organization host, because the session cookie is
   shared across them.
 - **A dedicated base host.** The cookie reaches every subdomain, so the base host must belong to
@@ -243,6 +246,11 @@ tokens.
   session cookie gives no access**, so a signed-in browser cannot call it, and it opens no `/api` route. Failed lookups are
   throttled per address without locking out a valid token; a valid token is limited to 120 requests a
   minute and 4 calls at once, and a call is cut after 10 seconds.
+- **Allow file reading gives out whole files.** With that switch on, a token holder reads any file of
+  the project's server copy through `read_file` and `list_dir`, except `.git`, `.whygraph`, `.codegraph`,
+  `whygraph.toml` and `.env*`. Without it, the endpoint serves only history, notes and code structure
+  (symbol names, signatures and docstrings). Switch it on only for a project whose source every token
+  holder may read.
 - **The token is never exposed.** It is in the answer that creates it and nowhere else: not in a list,
   a log line, an audit field or an error. `wga_` tokens are masked like GitHub's and `wgc_` tokens in
   anything a run writes, and a note that contains one is refused.
@@ -738,15 +746,17 @@ its address and the model that made it. Vectors are derived data: a
 ## What the portal writes to your repository
 
 Only when you initialize a project, only what the preview listed, and only after you confirm:
-`.gitignore` entries, git hooks, agent MCP entries and assets, and the two marker files in
-`.whygraph/`. The one file it writes without a preview is the generated
+`.gitignore` entries, git hooks, agent MCP entries and assets, the hook entries in
+`.claude/settings.json` (Claude Code) or `.cursor/hooks.json` (Cursor), and the two marker files in
+`.whygraph/`. **Update agent files** writes the same files again, with the same preview and the same
+confirmations; [Every file at a glance](agents.md#files-at-a-glance) lists them. The one file it writes without a preview is the generated
 [team instructions file](agents.md#team-instructions) for Claude Code, with its line in the
 repository's `info/exclude`; it never changes one it did not write or one git tracks. Agent files you did not name are not touched, unparseable files are refused rather than
 overwritten, tracked files need your confirmation, and a backup is kept under `.whygraph/backups/`.
 
-The portal also **deletes** files, and only files it wrote: when you remove an agent, or when an agent is no longer supported (VS Code and Codex), it removes that agent's MCP entries, its installed files and the block it added to a shared file such as `AGENTS.md`. The preview lists each one. A file you edited, or that git tracks, asks first; text outside WhyGraph's markers is never removed; an entry you wrote by hand is kept; and a symbolic link is never followed.
+The portal also **deletes** files, and only files it wrote: when you remove an agent, or when an agent is no longer supported (VS Code and Codex), it removes that agent's MCP entries, its installed files and the block it added to a shared file such as `.claude/CLAUDE.md`. The preview lists each one. A file you edited, or that git tracks, asks first; text outside WhyGraph's markers is never removed; an entry you wrote by hand is kept; and a symbolic link is never followed.
 
-A scan no longer writes `.whygraph/ui-inventory.md` (2.11.0 and 2.11.1 did). It deletes the old file once, never through a symlink, and never a file git tracks in any letter case.
+A scan writes nothing into the repository. It only deletes a leftover `.whygraph/ui-inventory.md`, once, never through a symlink, and never a file git tracks in any letter case.
 
 Adding a project without initializing it writes nothing.
 

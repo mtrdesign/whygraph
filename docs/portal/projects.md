@@ -152,14 +152,17 @@ section. The section ids are `general`, `models`, `search`, `depth`, `github`, `
 | **General** | The display name (the URL name never changes) and where the project comes from |
 | **Models and keys** | One key card per provider; a default model with optional overrides for per-commit descriptions, rationale cards and chat; a base URL for OpenAI-compatible gateways and the Ollama host. Changing an endpoint clears the key stored for it - a key must not follow you to a different server. Each model field suggests the provider's model ids, listed with the stored key; any id can still be typed. |
 | **Search** | How the Chat assistant searches the history: **Keyword (BM25)**, the default, or **Semantic (RAG)** with an embedding provider and model. It shows the state of that provider's key and how much of the history is indexed, with **Update index**. Not shown for linked projects (the platform owns the setting). See [Search modes](../guide/search.md#search-modes) |
+| **Rationale depth** | The default **Depth** (`Auto`, `Low` or `Medium`) of rationale cards and the **Ceiling**, the deepest level the project may use. See [Rationale depth](../guide/playground.md#rationale-depth) |
 | **GitHub** | Whether to crawl pull requests and issues at all, and (locally) the GitHub token card |
 | **Git hooks** | Which of `post-commit`, `post-merge`, `post-rewrite` and `post-checkout` refresh the project (local folders and linked projects) |
 | **Scanning** | One switch, **Serve CodeGraph tools to agents** (`[scan].serve_codegraph`, on by default; local folders and linked projects). Off, the project's `/mcp/<slug>/code` endpoint answers every call with a "turned off" error and the Overview says so. It stops nothing that is running: the CodeGraph server is shared by every project |
 | **Plans** | Whether to index the [plans your team commits](../guide/plans.md#sharing-plans) and which folder to read them from (`[plans].dir`, default `docs/plans`). Switch **Index committed plans** off to stop indexing; leave **Plans folder** empty to use the default. Shown for local and production projects, not for linked ones (the platform owns the setting) |
 | **Areas** | Named parts of the codebase (path and label lists) the Chat assistant can filter by, with **Suggest from the tree** (free) and **Suggest with AI** (one model call) to propose some from recent commits; per project only (not in the portal defaults) and not shown for linked projects. See [Areas](../reference/configuration.md#areas) |
 | **Usage** | This month's spend on the project and, for owners and admins, its monthly budget |
-| **Agents** | The coding agents connected to the project, and **Update agent files** (unedited files update silently, edited ones wait for your say, and **Overwrite my edits too** replaces those as well; a line shows the installed version of the agent files against the current one; see [Keeping the agent files up to date](agents.md#agent-files-upgrade)) |
+| **Agents** | Local mode only. The coding agents connected to the project, and **Update agent files** (unedited files update silently, edited ones wait for your say, and **Overwrite my edits too** replaces those as well; a line shows the installed version of the agent files against the current one; see [Keeping the agent files up to date](agents.md#agent-files-upgrade)) |
 | **Access** and **Connected machines** | Production only: who may open the project, and the members' machines linked to it |
+| **Agent endpoint** | Production only, for project admins: the switch, the tokens and the **Allow file reading** option of the [agent endpoint](agent-endpoint.md) |
+| **Export and import** | Move the project's notes, LLM output and, if you ask, Chat conversations as one bundle; see [Export and import](transfer.md). Not shown for linked projects or to viewers |
 | **Danger zone** | Remove the project |
 
 The **Chat** row under **Models and keys** also has an **Effort** field: the default effort for chats
@@ -236,7 +239,8 @@ The **Projects** page lists every project you can see, as cards. Each card shows
   GitHub repository in production, the platform and project for a linked one;
 - a **status** pill (the same one the project's Overview shows, see [Health](#health)): **Ready**,
   **Scanning**, **Importing**, **Needs setup**, **Behind**, **Scan failed**, **Import failed**,
-  **Folder missing**, **No access**, **Link revoked**, **Stopped** (the monthly budget is reached) or
+  **Folder missing**, **No access**, **Link revoked**, **Stopped** (the monthly budget is reached),
+  **Suspended** (the organization is suspended), **Not scanned yet** (set up, first scan not run) or
   **Not supported**, and when it was last scanned (hidden while a scan runs, an import runs, or the
   folder is missing);
 - the counts as of the last scan, for example "1,240 commits · 38% described · 52 symbols explained";
@@ -269,17 +273,28 @@ in production, the folder locally. Its buttons follow the project's state: **Ope
 rescan menu when it is healthy, **Reconnect** only for a linked project whose link was revoked, and a
 disabled control always says why it is disabled.
 
+### Cards { #overview-cards }
+
+Below the header the Overview shows these cards, each only when it applies:
+
+- **Linked project** (linked projects): where the history lives, your role on the platform project and the link notice.
+- **Commits waiting for a description**: how many commits have no description, with the estimated cost and the buttons to describe them.
+- **Project purpose**: the optional note that says what the project is for, drafted from its README and manifests (see [Project purpose](../guide/notes.md#project-purpose)).
+- **Notes**, **Team instructions**, **Agent activity** and **Usage this month**: described below.
+- **Recent scans**: the latest runs, each linking to its log on the Scans page.
+
 ### Health
 
 The health panel lists what needs attention, most important first, each with what fixes it:
 
 | Item | What you can do |
 |---|---|
-| A linked project's link was revoked or removed, or the platform is unreachable | **Reconnect**, or remove it from this machine |
-| GitHub no longer lets WhyGraph read the repository (production) | **Reinstall the GitHub App** or **Check repository access** (owners and admins) |
-| The import is running, or did not finish | **Follow the import**; **Retry import** and **Open log** |
-| The folder is not available, or is no longer a git repository | Share the folder again (the command is shown), or remove the project |
-| A symbolic link where a real file belongs | See the [security model](security.md#symbolic-links) |
+| A linked project's link was revoked or removed, or the platform is unreachable | **Reconnect**, **Remove from this machine** or **Manage on platform**, as the link's state allows |
+| GitHub no longer lets WhyGraph read the repository (production): **The WhyGraph app can no longer read this repository**, **GitHub refused git access to this repository**, **The repository was deleted on GitHub** or **The default branch tracks .whygraph/ or .codegraph/** | **Reinstall the GitHub App** or **Check repository access** (owners and admins); **Remove the project** when the repository is deleted |
+| **This source is no longer supported in local mode**: what was scanned stays readable, but it cannot be scanned again | **Remove the project** |
+| **Importing** the repository, or **Import failed** | **Follow the import**; **Retry import** and **Open log** |
+| **The project folder is not available**, or **This folder is no longer a git repository** | Share the folder again (the command is shown), or remove the project |
+| **A symbolic link is in the way** (the project database is behind a link) | See the [security model](security.md#symbolic-links) |
 | **A symbolic link leaves the repository** (the code index is not refreshed while it is there; the links are named) | Remove the links, then scan |
 | **CodeGraph is paused on this portal (every project)**: the shared server stopped after repeated crashes | **Restart CodeGraph** (whoever may start a scan; it restarts the server for every project) and **Open CodeGraph log** |
 | **The code index could not be refreshed** (a failed refresh, the last scan's CodeGraph step failed, or a build did not finish and the next scan rebuilds it; the detail shows the last lines of CodeGraph's output, ending with its error) | **Rescan** and **Open CodeGraph log** |
@@ -288,15 +303,18 @@ The health panel lists what needs attention, most important first, each with wha
 | **Hosted CodeGraph tools are off** | Turn **Serve CodeGraph tools to agents** back on under Settings > Scanning |
 | **CodeGraph binary not found on this portal** (a natively run development portal) | Information only |
 | **Setup not finished** | **Finish setup** resumes the wizard |
-| The monthly budget is reached and its hard stop is on | See usage and budgets |
-| No key for the model that describes commits, writes rationale cards or chats | **Add a key** (project admins) |
-| The last scan failed | **Retry** and **Open log** |
+| **Monthly budget reached**: the hard stop is on | **See usage and budgets** |
+| **No `<provider>` key**: a model the project uses runs on a provider with no key | **Add a key** (project admins) |
+| **The last scan failed**, or **The last scan was interrupted** | **Retry** and **Open log** |
 | The checkout is ahead of what WhyGraph last scanned, so the Explorer, Chat and the `whygraph_*` tools miss the newest commits; the CodeGraph tools stay current | **Rescan** |
 | On `<branch>`, N commits behind `<default>` (an info item): the checkout is another branch or a detached HEAD and is behind the default branch. The history already includes the default branch; the code index and plans follow the checkout. The count is as of your last `git fetch` | Information only. Switching branches triggers a rescan, after which the item updates |
-| Commits have no description yet | **Describe core** and **Describe** (project admins); they also fill in as you browse |
+| **N commits have no description yet** | **Describe core** and **Describe** (project admins); they also fill in as you browse |
+| **Agent files are out of date**: the installed version against the current one (an info item) | **Update** (project admins) |
+| **Not scanned yet**: the first scan reads the git history and builds the code index and calls no LLM | **Scan now** |
+| **A scan is running** | **Follow the scan** |
 
 The CodeGraph rows are local-mode only, sit between "last scan failed" and "behind", and never change
-the status pill. With nothing to report it says **Healthy**. An import ranks above "folder missing", because an
+the status pill. A suspended organization shows the **Suspended** pill and no item, because the banner says it. With nothing to report it says **Healthy**. An import ranks above "folder missing", because an
 imported repository has no folder until its clone lands.
 
 ### Tiles, coverage and usage
@@ -370,7 +388,8 @@ seconds and is recorded as *Cancelled by you*. Commits it had already described 
 scan picks up where it stopped.
 
 Removing a project (Settings, **Danger zone**) offers to strip what the portal wrote: the git hooks,
-the markers, and the `whygraph` entries in agent config files it created. It never deletes your
+the markers, the `whygraph` and `codegraph` entries in agent config files it created, the Claude Code and
+Cursor hook entries and the [team instructions](agents.md#team-instructions) file. It never deletes your
 repository.
 
 What happens to the project's history depends on the mode:

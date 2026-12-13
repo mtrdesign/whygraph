@@ -44,8 +44,10 @@ flowchart LR
 | The encryption key for those keys and tokens, and database backups | The data directory, as `secret.key` and `backups/` |
 | The [usage ledger](usage.md): one row per LLM call (counts, cost, model, who and which project - never prompt or chat text), budgets, and price overrides | The portal database, kept 400 days |
 | [Agent activity](agents.md#agent-activity): how many MCP and connected-machine calls each project got per day, by call name and caller, plus Chat tool calls by name - never an argument or a result | The portal database, kept 400 days |
-| A project's evidence, descriptions, rationale cache and chat history | The portal's data directory, in `projects/<org>/<slug>/whygraph.db` (`projects/local/<slug>/` in local mode), beside a small `project.json` that says which repository it belongs to |
+| A project's evidence, descriptions, rationale cache, notes, plans index, search indexes and chat history | The portal's data directory, in `projects/<org>/<slug>/whygraph.db` (`projects/local/<slug>/` in local mode), beside a small `project.json` that says which repository it belongs to |
 | A project's CodeGraph index | The repository itself, in `.codegraph/` |
+| A project's [team instructions](agents.md#team-instructions) file | The repository, as `.claude/rules/whygraph-instructions.md`. The portal generates it and never commits it |
+| Which team instructions the session notice already announced | The portal's data directory, in `instructions/<project id>.json` |
 | A [platform project](platform-projects.md)'s history, descriptions and rationale | The platform, never your machine. Your portal keeps only the link: the platform's address, the project's name and a **connection token**, encrypted |
 | The hosted CodeGraph server | One `codegraph serve --mcp` process inside the portal container, shared by every project: about 130-300 MiB while it runs, stopped after 10 idle minutes and started again by the next call |
 | The folders, port and image the portal was started with | `~/.config/whygraph` on your host |
@@ -98,9 +100,17 @@ and the project history; see [Backup and restore](backup.md).
 
     ---
 
-    The MCP entry each agent gets, and what to know about ports and approval prompts.
+    The MCP entries, skills, hooks and team instructions each agent gets, and what to know about ports and approval prompts.
 
     [:octicons-arrow-right-24: Connecting agents](agents.md)
+
+-   :material-robot-outline:{ .lg .middle } __Agent endpoint__
+
+    ---
+
+    Let an agent that is not a coding agent read a production project's history with a URL and a token.
+
+    [:octicons-arrow-right-24: Agent endpoint](agent-endpoint.md)
 
 -   :material-cash-multiple:{ .lg .middle } __Usage & cost__
 
@@ -126,11 +136,19 @@ and the project history; see [Backup and restore](backup.md).
 
     [:octicons-arrow-right-24: Backup and restore](backup.md)
 
+-   :material-package-down:{ .lg .middle } __Export and import__
+
+    ---
+
+    Move a project's notes and LLM output between portals as one bundle.
+
+    [:octicons-arrow-right-24: Export and import](transfer.md)
+
 -   :material-update:{ .lg .middle } __Upgrading__
 
     ---
 
-    From 1.x, add your repos like new ones.
+    `whygraph update` for 2.x, what each release changes, and how 1.x projects are added again.
 
     [:octicons-arrow-right-24: Upgrading](upgrading.md)
 

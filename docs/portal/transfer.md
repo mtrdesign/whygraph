@@ -18,7 +18,7 @@ notes back to your machine, or to seed a second portal. To move a **whole** port
 | The purpose card and the runs that drafted it | Commits, file changes, pull requests, issues, tags and the CodeGraph index (the target scans them) |
 | Commit and file **descriptions** | Keys, tokens, passwords and every secret |
 | Rationale cards | Other people's chats, and ratings |
-| Your chats, when you tick **Include my chats** | Scan settings (`[scan]`), hooks and every [organization-only limit](projects.md#settings) |
+| Your chats, when you tick **Include my chats** | Scan settings (`[scan]`), hooks, `[plans].dir`, the `[rationale]` `depth` and `max_depth` and every [organization-only limit](projects.md#settings) |
 | A few settings: the models (`llm.model`, `llm.<provider>.model`) and the `[analyze]`, `[rationale]`, `[chat]` and project-level `areas` sections - only when you opt in | Usage and cost records |
 | | The search indexes: the keyword index, the commit vectors of [semantic search](../guide/search.md#search-modes) and the `[search]` setting |
 
@@ -128,7 +128,7 @@ are not affected. Importing the same bundle again adds the rest, since the targe
   [team instruction](../guide/notes.md#team-instructions) in the bundle lands **proposed** and is counted
   as `downgraded`, so a project admin of the target confirms it before any agent follows it. One that
   breaks the target's rules (an invisible character, `@`, a tag) is skipped and counted as "team
-  instructions that break the rules here". A portal older than this release refuses a bundle that holds
+  instructions that break the rules here". A portal older than 2.12.0 refuses a bundle that holds
   an instruction.
 - **Chats become yours.** They are added to the importer's chats (on a local portal, to the single
   local user's) and can be continued or deleted like any other. A chat the importer already has is not

@@ -65,7 +65,7 @@ encrypted in the portal's own database (see [Security](security.md#connected-por
    but cannot be picked: remove that project first (see [Moving a local project to a
    platform](#moving-a-local-project-to-a-platform)).
 2. **Set up.** The same preview as for a local project: `.gitignore` entries, the git hooks, the
-   MCP entry and bundled files for each agent you select, and the two marker files. No database is
+   two MCP entries (`whygraph` and `codegraph`) and bundled files for each agent you select, and the two marker files. No database is
    created. The agents the checkout already has are ticked; with none ticked, the step warns that
    nothing on this machine would use the link, and **Finish** asks once more. See
    [Connecting agents](agents.md): a linked project uses the same agent files, with the same slug
@@ -140,7 +140,7 @@ them; the portal never fetches for you.
 
 **Note text is the exception.** A note's body, check text, glob and area name are written by you or
 by your agent and are sent as written, so they can describe unpushed work. This includes the agent
-agent skills that propose, such as `wg-note`. Text that looks like a token or an
+skills that propose, such as `wg-note`. Text that looks like a token or an
 AI provider key is refused before anything is sent, and the platform refuses it too. **The words of a
 history search are the second exception**: they are sent as written (at most 500 characters), with
 the same refusal on both sides. In semantic mode the platform sends them on to its embedding
@@ -241,7 +241,7 @@ and never reaches a linked agent. Pending and retired notes are `not_found`.
 notes and `PostToolUse` the notes for a pushed file the agent touches (the path only is sent), under
 the same size budget and dedupe as a local project. The platform's answers are cached for five
 minutes, and an outage serves the last answer rather than slowing the agent. A checkout linked
-before this release needs **Update agent files** once to get the hooks.
+before 2.11.0 needs **Update agent files** once to get the hooks.
 
 **Older platforms.** A platform advertises the `notes` capability in `GET /api/v1/meta`. Against an
 older one, proposing fails with `note_unsupported` without a request, reads leave `notes` out and set

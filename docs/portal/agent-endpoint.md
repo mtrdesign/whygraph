@@ -1,9 +1,9 @@
 # Agent endpoint
 
 The **agent endpoint** lets an outside agent or harness read one project's history and code structure
-through MCP, with a URL and a token. It serves the same read-only tools that the
-[Chat assistant](../guide/chat.md) uses, and it runs on a [production](../deploy/production.md)
-portal only.
+through MCP, with a URL and a token. It serves 19 of the
+[Chat assistant](../guide/chat.md)'s 23 read-only tools (21 with file reading), and it runs on a
+[production](../deploy/production.md) portal only.
 
 It is **not** the MCP endpoint that Claude Code and Cursor use on a local portal. That one is
 `/mcp/<slug>`, it needs no login, and it does not change: see [Connecting agents](agents.md). The agent
@@ -216,13 +216,19 @@ Only with **Allow file reading**:
 
 ## Errors a client sees
 
+The table follows the order in which the endpoint checks a request, so a caller without a valid
+token learns nothing about the project.
+
 | Status | Code | Meaning |
 |---|---|---|
 | `401` | `invalid_token` | No token, a malformed, unknown, revoked or idle token, a token of another project, or the wrong organization host. All answer the same, on purpose. |
-| `403` | `agent_endpoint_off` | The token is valid, and the endpoint is off for this project. |
+| `429` | `throttled` | Too many requests, or too many refused tokens from one address. The `Retry-After` header says when to retry. |
+| `405` | | Any method but `POST`. It answers only after the token checks above. |
 | `403` | `org_suspended` | The organization is suspended. |
-| `405` | | Any method but `POST`. |
-| `429` | `throttled` | Too many requests. The `Retry-After` header says when to retry. |
+| `403` | `agent_endpoint_off` | The token is valid, and the endpoint is off for this project. |
+| `503` | | The project is not available (its configuration or a path is refused). The answer never says why. |
+| `409` | `not_initialized` | The project has not finished its setup. |
+| `413` | | The request body is over 1 MiB. |
 
 A tool that fails answers a normal result marked as an error, with a short message. A call over
 10 seconds, or a fifth call at once for one token, gets such an error too.

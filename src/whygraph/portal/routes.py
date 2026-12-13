@@ -908,6 +908,14 @@ def _missing_key(
     return None
 
 
+def _provider_key_missing(config: Config, provider: str) -> bool:
+    """Whether ``provider`` needs a stored key and has none."""
+    if provider not in KEYED_PROVIDERS:
+        return False
+    section = config.llm.section(provider)
+    return not getattr(section, "api_key", None)
+
+
 def _project_stats(state: PortalState, project: BoundProject) -> dict | None:
     """Counts for the project home, or ``None`` until initialized (blocking).
 

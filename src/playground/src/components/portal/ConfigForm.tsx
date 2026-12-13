@@ -10,6 +10,9 @@ import {
   portalKey,
   projectApi,
   projectKey,
+  type AreasAiEstimate,
+  type AreasAiResponse,
+  type AreasSuggestResponse,
   type ConfigDict,
   type ConfigPut,
   type ModelListResponse,
@@ -73,6 +76,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { DEFAULT_CEILING, DEFAULT_DEPTH, isLevel } from "../../lib/rationaleDepth";
+import { costPhrase } from "../../lib/scanFormat";
 import { Field } from "./Field";
 import { ModelIdInput } from "./ModelIdInput";
 import { OrgCeilingField, RationaleDepthFields } from "./RationaleDepthSection";
@@ -1063,6 +1067,7 @@ export function ConfigForm({
           slug={slug}
           form={form}
           readOnly={readOnly}
+          canList={canTest}
           dirty={dirty("areas")}
           onSave={() => saveSection("areas")}
           onDiscard={() => discard("areas")}
@@ -1383,6 +1388,102 @@ function SearchSection({
   );
 }
 
+const AREAS_AI_KEY = "whygraph:areas-ai:";
+
+function readAreasAiPick(slug: string): { provider: string; model: string } | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(AREAS_AI_KEY + slug) ?? "null") as { provider?: unknown; model?: unknown } | null;
+    if (raw && typeof raw.provider === "string" && typeof raw.model === "string" && PROVIDERS.includes(raw.provider)) {
+      return { provider: raw.provider, model: raw.model };
+    }
+  } catch {
+    // Invalid JSON or no storage: fall back to the server's pick.
+  }
+  return null;
+}
+
+const tokensK = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+/**
+ * The "Suggest areas" picker's state: provider and model are local state (never form
+ * fields, so they cannot dirty the section or reach the saved config), the estimate
+ * for them and the AI run.
+ */
+function useAreasAi(slug: string, canList: boolean) {
+  const [stored] = useState(() => readAreasAiPick(slug));
+  const [pick, setPick] = useState<{ provider: string; model: string } | null>(stored);
+  const [debounced, setDebounced] = useState(stored?.model ?? "");
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(pick?.model ?? ""), 400);
+    return () => clearTimeout(t);
+  }, [pick?.model]);
+  const estimateQuery = useQuery<AreasAiEstimate>({
+    queryKey: projectKey(slug, "areas-ai-estimate", pick?.provider ?? "", debounced),
+    queryFn: () => projectApi(slug).areasAiEstimate(pick?.provider, debounced),
+    staleTime: 60 * 1000,
+    retry: false,
+  });
+  const estimate = estimateQuery.data;
+  const provider = pick?.provider ?? estimate?.model.provider ?? PROVIDERS[0];
+  const model = pick ? pick.model : (estimate?.model.model ?? "");
+  // After a provider change, fill the model once with that provider's default,
+  // which the estimate asked without a model returns.
+  const [fillModel, setFillModel] = useState(false);
+  useEffect(() => {
+    if (!fillModel || !pick || pick.model || debounced !== "") return;
+    if (estimate?.model.provider !== pick.provider) return;
+    setFillModel(false);
+    if (estimate.model.model) setPick({ provider: pick.provider, model: estimate.model.model });
+  }, [fillModel, pick, debounced, estimate]);
+  const listing = useQuery<ModelListResponse>({
+    queryKey: projectKey(slug, "models", provider),
+    queryFn: () => projectApi(slug).models(provider),
+    enabled: canList && KEYED_PROVIDERS.includes(provider),
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+  });
+  const run = useMutation({
+    mutationFn: () => projectApi(slug).areasAiSuggest({ provider, model: model.trim() }),
+    onSuccess: () => {
+      try {
+        localStorage.setItem(AREAS_AI_KEY + slug, JSON.stringify({ provider, model: model.trim() }));
+      } catch {
+        // No storage: the pick is simply not remembered.
+      }
+    },
+  });
+  let estimateText = "";
+  if (estimate) {
+    if (estimate.cost_hidden) {
+      estimateText = `Uses ${providerLabel(provider)} / ${model}.`;
+    } else {
+      const tokens = estimate.tokens ? `≈ ${tokensK(estimate.tokens.input)} tokens in, ${tokensK(estimate.tokens.output)} out` : "";
+      if (estimate.cost) {
+        const head = costPhrase(estimate.cost.usd);
+        estimateText = `${head.charAt(0).toUpperCase()}${head.slice(1)}${tokens ? ` (${tokens})` : ""}`;
+      } else if (tokens) {
+        estimateText = `${tokens} (no price for this model)`;
+      }
+    }
+  }
+  return {
+    provider,
+    model,
+    setProvider: (next: string) => {
+      setPick({ provider: next, model: next === provider ? model : "" });
+      setFillModel(next !== provider);
+    },
+    setModel: (next: string) => {
+      setFillModel(false);
+      setPick({ provider, model: next });
+    },
+    models: canList && KEYED_PROVIDERS.includes(provider) ? listing.data?.models : undefined,
+    estimate,
+    estimateText,
+    run,
+  };
+}
+
 /**
  * The project's `[areas]`: named parts of the codebase (paths and labels) the chat
  * assistant resolves a question about a feature to. Rows are typed in place;
@@ -1392,6 +1493,7 @@ function AreasSection({
   slug,
   form,
   readOnly,
+  canList,
   dirty,
   onSave,
   onDiscard,
@@ -1399,6 +1501,8 @@ function AreasSection({
   slug: string;
   form: UseFormReturn<ConfigFormValues>;
   readOnly: boolean;
+  /** The form's `canTest`: only people the listing routes admit ask for model suggestions. */
+  canList: boolean;
   dirty: boolean;
   onSave: () => Promise<unknown>;
   onDiscard: () => void;
@@ -1406,13 +1510,17 @@ function AreasSection({
   const { control, register, getValues, formState } = form;
   const { fields, append, remove } = useFieldArray({ control, name: "areas" });
   const suggest = useMutation({ mutationFn: () => projectApi(slug).areasSuggest() });
+  const ai = useAreasAi(slug, canList && !readOnly);
   const rowErrors = formState.errors.areas;
   const tableError = rowErrors && !Array.isArray(rowErrors) ? rowErrors.root?.message ?? rowErrors.message : undefined;
-  const addSuggestions = async () => {
-    const { suggestions } = await suggest.mutateAsync();
+  /** Appends the suggestions whose name is not already a row; returns how many were added. */
+  const appendNew = (suggestions: AreasSuggestResponse["suggestions"]) => {
     const have = new Set(getValues("areas").map((r) => r.name.trim()));
+    let added = 0;
     for (const s of suggestions) {
       if (have.has(s.name)) continue;
+      have.add(s.name);
+      added += 1;
       append({
         name: s.name,
         description: s.description,
@@ -1420,6 +1528,17 @@ function AreasSection({
         labelsText: s.labels.join("\n"),
       });
     }
+    return added;
+  };
+  const addSuggestions = async () => {
+    setAiResult(null);
+    appendNew((await suggest.mutateAsync()).suggestions);
+  };
+  const [aiResult, setAiResult] = useState<{ added: number; dropped: AreasAiResponse["dropped"] } | null>(null);
+  const addAiSuggestions = async () => {
+    setAiResult(null);
+    const res = await ai.run.mutateAsync();
+    setAiResult({ added: appendNew(res.suggestions), dropped: res.dropped });
   };
   return (
     <SettingsSection
@@ -1468,10 +1587,59 @@ function AreasSection({
             {tableError}
           </p>
         )}
-        {suggest.isError && (
+        {(suggest.isError || ai.run.isError) && (
           <p role="alert" className="text-xs text-destructive">
-            {errorMessage(suggest.error)}
+            {errorMessage(suggest.error ?? ai.run.error)}
           </p>
+        )}
+        {!readOnly && (
+          <div className="flex flex-col gap-2 rounded-lg border p-3">
+            <p className="text-sm font-medium">Suggest areas</p>
+            <div className="flex flex-wrap gap-2">
+              <FormSelect
+                aria-label="Suggest areas provider"
+                className="w-full sm:w-44"
+                value={ai.provider}
+                onChange={ai.setProvider}
+                items={PROVIDERS.map((prov) => ({ value: prov, label: providerLabel(prov) }))}
+              />
+              <ModelIdInput
+                fieldProps={{ id: `areas-ai-model`, "aria-invalid": false, "aria-describedby": undefined }}
+                value={ai.model}
+                onChange={ai.setModel}
+                onBlur={() => undefined}
+                inputRef={null}
+                models={ai.models}
+                label="Suggest areas"
+                placeholder="Model id"
+              />
+            </div>
+            <p className="text-[13px] text-muted-foreground" data-testid="areas-ai-estimate">
+              {ai.estimateText}
+            </p>
+            {ai.estimate?.missing_key && (
+              <p className="text-[13px] text-muted-foreground">
+                Add a key for {providerLabel(ai.estimate.missing_key)} under Models.
+              </p>
+            )}
+          </div>
+        )}
+        {aiResult && (
+          <div className="flex flex-col gap-1">
+            <p className="text-[13px] text-muted-foreground">
+              Added {aiResult.added} {aiResult.added === 1 ? "area. Review it" : "areas. Review them"}, then save.
+            </p>
+            {aiResult.dropped.paths + aiResult.dropped.labels > 0 ? (
+              <p className="text-[13px] text-muted-foreground">
+                {aiResult.dropped.paths + aiResult.dropped.labels} paths or labels were not found in the history and were
+                left out.
+              </p>
+            ) : aiResult.dropped.areas > 0 ? (
+              <p className="text-[13px] text-muted-foreground">
+                {aiResult.dropped.areas} suggested areas were left out.
+              </p>
+            ) : null}
+          </div>
         )}
         {!readOnly && (
           <div className="row-wrap gap-2">
@@ -1483,8 +1651,23 @@ function AreasSection({
             >
               <PlusIcon /> Add area
             </Button>
-            <Button type="button" variant="outline" size="sm" disabled={suggest.isPending} onClick={() => void addSuggestions()}>
-              Suggest from the tree
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={ai.run.isPending || !ai.model.trim() || !!ai.estimate?.missing_key}
+              onClick={() => void addAiSuggestions().catch(() => undefined)}
+            >
+              {ai.run.isPending ? "Suggesting…" : "Suggest with AI"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={suggest.isPending}
+              onClick={() => void addSuggestions().catch(() => undefined)}
+            >
+              Suggest from the tree (free)
             </Button>
           </div>
         )}

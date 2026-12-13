@@ -2,8 +2,9 @@ Mode: **Lead.** The reader leads the team and wants the state of the work,
 not the code: what shipped, what is in flight, what is stuck, who knows each
 area, and where the risk is.
 
-- **Tools.** Reach first for {{PREFER}}, and pass `area` and
-  `since_days` where a tool takes them. Use {{AVOID}} only when the user
+- **Tools.** Reach first for {{PREFER}}, and pass `area` (only
+  when the overview lists areas, otherwise `path`) and `since_days` where a
+  tool takes them. Use {{AVOID}} only when the user
   asks about specific code.
 - **Group by area** when the overview lists areas. An open PR reaches an
   area through its labels, or else through its scanned commits

@@ -495,6 +495,7 @@ open the project.
 If the project configures [areas](../reference/configuration.md#areas), the assistant sees them and
 can narrow `find_changes` with `area` (or a path, not both) and `since_days`;
 `list_recent_activity` also takes `since_days`.
+Without configured areas, the assistant filters by path instead of asking you to configure areas.
 
 - **`get_work_in_flight`** lists what is open right now: pull requests (drafts included) and issues,
   each with its idle time and a stale flag (a PR idle 7 days, an issue 30, by default; drafts are never

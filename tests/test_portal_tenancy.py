@@ -1308,6 +1308,16 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
         shows=lambda o: [f"{o.mark}_canary"],
         check=lambda body, w, o: _suggest_check(body, o),
     ),
+    # Suggest areas with AI (plan 78): no org has an OpenRouter key, so a run
+    # stops at 409 before any network call.
+    ("GET", "/api/projects/{slug}/areas/ai/estimate"): Call(
+        200, shows=lambda o: ['"missing_key"']
+    ),
+    ("POST", "/api/projects/{slug}/areas/ai"): Call(
+        409,
+        body=lambda w, o: {"provider": "openrouter", "model": "m/x"},
+        shows=lambda o: ["no_llm_key"],
+    ),
     ("GET", "/api/projects/{slug}/chat/models"): Call(
         200,
         query=lambda o: {"provider": "anthropic"},
@@ -1808,6 +1818,8 @@ def test_the_admin_routes_are_the_planned_ones() -> None:
         ("GET", "/api/projects/{slug}/models/{provider}"),
         # Suggesting areas for Settings (plan 38 section 5.7)
         ("GET", "/api/projects/{slug}/areas/suggest"),
+        ("GET", "/api/projects/{slug}/areas/ai/estimate"),
+        ("POST", "/api/projects/{slug}/areas/ai"),
         # Generating the project purpose (plan 41 D7: project.scan_full)
         ("POST", "/api/projects/{slug}/purpose"),
         # Running Suggest notes (plan 72: project.scan_full)

@@ -158,6 +158,8 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     ("GET", f"/api/projects/{SLUG}/pr/1", None),
     ("GET", f"/api/projects/{SLUG}/issue/1", None),
     ("GET", f"/api/projects/{SLUG}/areas/suggest", None),
+    ("GET", f"/api/projects/{SLUG}/areas/ai/estimate", None),
+    ("POST", f"/api/projects/{SLUG}/areas/ai", {"provider": "anthropic", "model": "m"}),
     # Notes live on the platform too (plan 40).
     ("GET", f"/api/projects/{SLUG}/notes", None),
     ("GET", f"/api/projects/{SLUG}/notes/summary", None),

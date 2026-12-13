@@ -787,6 +787,18 @@ export interface AreasSuggestResponse {
   suggestions: { name: string; paths: string[]; labels: string[]; description: string }[];
 }
 
+/** `GET .../areas/ai/estimate`: the model the AI suggestion would use and what it would cost. */
+export type AreasAiEstimate = Pick<ScanEstimate, "model" | "tokens" | "cost" | "missing_key"> & { cost_hidden?: boolean };
+
+/** `POST .../areas/ai`: suggestions plus what the checks left out. */
+export interface AreasAiResponse {
+  suggestions: AreasSuggestResponse["suggestions"];
+  dropped: { areas: number; paths: number; labels: number; descriptions: number };
+  model: { provider: string; model: string };
+  tokens_in: number | null;
+  tokens_out: number | null;
+}
+
 export interface SecretStatus {
   set: boolean;
   hint: string | null;
@@ -3001,6 +3013,17 @@ export function projectApi(slug: string) {
       send<KeyTestResponse>("POST", `${base}/keys/${encodeURIComponent(provider)}/test`),
     // Area suggestions from the commit history (refused for a linked project).
     areasSuggest: () => get<AreasSuggestResponse>(`${base}/areas/suggest`),
+    // Cost estimate of the AI area suggestion; without a pick the server uses the project's `[analyze]` model.
+    areasAiEstimate: (provider?: string, model?: string) => {
+      const q = new URLSearchParams();
+      if (provider) q.set("provider", provider);
+      if (model) q.set("model", model);
+      const qs = q.toString();
+      return get<AreasAiEstimate>(`${base}/areas/ai/estimate${qs ? `?${qs}` : ""}`);
+    },
+    // Area suggestions written by a model from the history (refused for a linked project).
+    areasAiSuggest: (body: { provider: string; model: string }) =>
+      send<AreasAiResponse>("POST", `${base}/areas/ai`, body),
     // Model-id suggestions for the key the project would use (always 200; linked projects get 403).
     models: (provider: string) => get<ModelListResponse>(`${base}/models/${encodeURIComponent(provider)}`),
     // Local mode only: tests the effective GitHub token against the project's remote.

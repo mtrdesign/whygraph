@@ -112,12 +112,25 @@ def _prompt(name: str) -> str:
     return (folder / f"{name}.md").read_text(encoding="utf-8").strip()
 
 
+def _pair(
+    config: Config, provider: str | None, model: str | None
+) -> tuple[str, str | None]:
+    """The chosen pair, or the ``[analyze]`` model when neither is given."""
+    if provider is None and model is None:
+        provider, model = config.model_for("analyze")
+    return provider or "", model
+
+
 def _ask(
-    prompt: str, message: str, config: Config, factory: LlmClientFactory | None
+    prompt: str,
+    message: str,
+    config: Config,
+    factory: LlmClientFactory | None,
+    provider: str,
+    model: str | None,
 ) -> CompletionResponse:
-    """One model call on the ``[analyze]`` model, recorded as soon as it returns."""
+    """One model call on the given model, recorded as soon as it returns."""
     factory = factory if factory is not None else LlmClientFactory()
-    provider, model = config.model_for("analyze")
     client = factory.make(provider, model=model)
     client.preflight()
     request = CompletionRequest.of(
@@ -153,6 +166,8 @@ def extract(
     *,
     config: Config,
     factory: LlmClientFactory | None = None,
+    provider: str | None = None,
+    model: str | None = None,
 ) -> Extraction:
     """Ask for the rules the sources state, then check and score them.
 
@@ -163,9 +178,12 @@ def extract(
     found : Candidates
         The collection they come from.
     config : Config
-        The project's configuration; the model is ``model_for("analyze")``.
+        The project's configuration; without ``provider`` and ``model``, the
+        model is ``model_for("analyze")``.
     factory : LlmClientFactory, optional
         Resolves the provider into a client; tests inject one.
+    provider, model : str, optional
+        The model to use instead of the ``[analyze]`` one.
 
     Returns
     -------
@@ -183,7 +201,10 @@ def extract(
         (nothing is recorded then).
     """
     tag = _new_tag()
-    response = _ask("extract", extract_message(sent, tag), config, factory)
+    provider, model = _pair(config, provider, model)
+    response = _ask(
+        "extract", extract_message(sent, tag), config, factory, provider, model
+    )
     try:
         checked, _ = verify_rules(_answer(response), sent, found.tree, tag)
     except SuggestInvalid as exc:
@@ -235,6 +256,8 @@ def judge(
     *,
     config: Config,
     factory: LlmClientFactory | None = None,
+    provider: str | None = None,
+    model: str | None = None,
 ) -> Judgement:
     """Ask where an agent already gets each rule, and mark the ones that pass.
 
@@ -249,6 +272,8 @@ def judge(
         The project's configuration.
     factory : LlmClientFactory, optional
         Resolves the provider into a client; tests inject one.
+    provider, model : str, optional
+        The model to use instead of the ``[analyze]`` one.
 
     Returns
     -------
@@ -263,7 +288,8 @@ def judge(
     whygraph.services.llm.LlmError
         As :func:`extract`.
     """
-    response = _ask("judge", context.message, config, factory)
+    provider, model = _pair(config, provider, model)
+    response = _ask("judge", context.message, config, factory, provider, model)
     try:
         _apply_verdicts(rules, _answer(response))
     except SuggestInvalid as exc:

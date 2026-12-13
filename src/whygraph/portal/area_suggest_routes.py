@@ -34,7 +34,7 @@ from whygraph.analyze.area_suggestions import (
     gather,
     suggest,
 )
-from whygraph.core.config import ConfigError
+from whygraph.core.config import Config, ConfigError
 from whygraph.core.usage import BUDGET_EXCEEDED, budget_message, usage_blocked
 from whygraph.db.engine import get_session as project_session
 from whygraph.mcp import notes
@@ -116,6 +116,27 @@ def _check_model(model: str) -> str:
     return model
 
 
+def _estimate_choice(
+    config: Config, provider: str | None, model: str | None
+) -> tuple[str | None, str | None]:
+    """The pair an estimate prices: none given is ``[analyze]``, a provider alone its default model.
+
+    Raises
+    ------
+    ServeError
+        ``422 bad_provider`` / ``422 bad_model``.
+    """
+    if not provider and not model:
+        try:
+            choice = config.model_for("analyze")
+            return choice.provider, choice.model
+        except ConfigError:
+            return None, None
+    provider = _check_provider(provider or "")
+    model = _check_model(model) if model else config.llm.default_model(provider)
+    return provider, model
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -148,18 +169,7 @@ def area_estimate(
     """
     project = bound_project(request)
     config = project.ctx.config
-    if not provider and not model:
-        try:
-            choice = config.model_for("analyze")
-            provider, model = choice.provider, choice.model
-        except ConfigError:
-            provider = model = None
-    else:
-        provider = _check_provider(provider or "")
-        if model:
-            model = _check_model(model)
-        else:
-            model = config.llm.default_model(provider)
+    provider, model = _estimate_choice(config, provider, model)
     body = area_suggest_estimate(
         config,
         provider=provider,

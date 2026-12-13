@@ -212,10 +212,11 @@ sentences and proposes them as notes. It returns a rule only when a source **sta
 the exact words.
 
 - **How it runs.** A project admin presses **Suggest notes** on the Notes page. The portal collects
-  the candidate texts with code, then makes at most two calls to the project's `[analyze]` model: one
-  that extracts the rules, and one that drops a rule an agent would already get from an instruction file
-  (`CLAUDE.md`, `AGENTS.md`, rule files), a confirmed note or the code itself. The card shows an
-  estimate of the cost first. Nothing runs on its own.
+  the candidate texts with code, then makes at most two calls to a model: one that extracts the rules,
+  and one that drops a rule an agent would already get from an instruction file (`CLAUDE.md`,
+  `AGENTS.md`, rule files), a confirmed note or the code itself. The admin picks the provider and model
+  on the card. Until they pick one, the card uses the project's `[analyze]` model, and it remembers the
+  pick in this browser. The card shows an estimate of the cost first. Nothing runs on its own.
 - **What it reads.**
 
     | Source | Which texts |
@@ -240,9 +241,10 @@ the exact words.
 - **How to review.** A suggested note is an ordinary proposal with a **Suggested from history** badge,
   the quote and a link to the pull request or commit. Read the quote, then confirm, edit and confirm, or
   discard. No model reads the note before you confirm it, and none ever reads the quote.
-- **A second run** reads only what no earlier run read, so it goes deeper into the history. A suggestion
-  that you discarded does not come back from the same source. When nothing new is left, the card says so
-  and makes no call. While ten suggestions wait for review, a new run is refused.
+- **A second run** reads only what no earlier run of the same model read, so it goes deeper into the
+  history. Another model reads the sources again, but a suggestion that was already made, also a
+  discarded one, never comes back. When nothing new is left, the card says so and makes no call.
+  While ten suggestions wait for review, a new run is refused.
 
 !!! warning "Not all sources are tested"
     We tried the feature on review threads, and reviewers' comments gave useful notes. Pull request

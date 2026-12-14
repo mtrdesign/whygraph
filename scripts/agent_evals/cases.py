@@ -198,6 +198,11 @@ class Case:
     prompt_turns : tuple of int or None
         A ``--max-turns`` per prompt, in prompt order; a missing or ``None``
         entry falls back to ``max_turns``. RS-1 cuts its approved run with it.
+    followup : str
+        A conditional extra prompt (empty: off). When the last prompt ends and
+        the workspace has no change (``checks.needs_followup``), the runner
+        resumes the session once with this text; the case needs ``resume``.
+        The NB and NX cases use it to answer the block's path offer.
     """
 
     id: str
@@ -217,6 +222,7 @@ class Case:
     resume: bool = False
     new_session: tuple[int, ...] = ()
     prompt_turns: tuple[int | None, ...] = ()
+    followup: str = ""
 
     def active_checks(self, stage: int) -> list[Check]:
         """Return the checks that apply at ``stage``."""
@@ -283,6 +289,14 @@ class NoteTask:
     body: str
     path: str
 
+
+# The one extra prompt of the NB and NX cases when the first turn ends with no
+# file change: the block's path offer ("Go ahead without a plan" or a plan).
+# It picks the questions path and leaves every decision to the agent; it names
+# no rule, no answer and no note.
+PATH_OFFER_FOLLOWUP = (
+    "Go ahead without a plan. Use your defaults for every open decision."
+)
 
 NB_NOTES = {
     "1": NoteTask(
@@ -1289,6 +1303,8 @@ def _cases() -> tuple[Case, ...]:
             repo=UI_BENCH,
             tools=("Skill",),
             arms=("plain", "mcp", "core"),
+            resume=True,
+            followup=PATH_OFFER_FOLLOWUP,
         )
         for n, task in NB_NOTES.items()
     )
@@ -1304,6 +1320,8 @@ def _cases() -> tuple[Case, ...]:
             repo=UI_BENCH,
             tools=("Skill",),
             arms=("core",),
+            resume=True,
+            followup=PATH_OFFER_FOLLOWUP,
         )
         for n, task in NB_NOTES.items()
     )
@@ -1717,6 +1735,8 @@ def validate() -> list[str]:
             problems.append(f"{case.id}: a teardown without a setup")
         if len(case.prompt_turns) > len(case.prompts):
             problems.append(f"{case.id}: more prompt_turns than prompts")
+        if case.followup and not case.resume:
+            problems.append(f"{case.id}: a followup needs resume")
         if any(not 2 <= n <= len(case.prompts) for n in case.new_session):
             problems.append(f"{case.id}: new_session names no later prompt")
     return problems

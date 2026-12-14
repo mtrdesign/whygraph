@@ -16,7 +16,9 @@ Five tools cover the two questions - evidence and rationale - plus a search by t
 **Reaching for history?** Use the evidence tools:
 
 - `whygraph_evidence_for(path, line_start, line_end | qualified_name, limit=10)` - the commits, PRs,
-  and issues behind a specific range or symbol. Line-blame-driven, anchored to HEAD.
+  and issues behind a specific range or symbol. Line-blame-driven, anchored to HEAD. One target form
+  is enough; a `path` beside a `qualified_name` only narrows the name to that file, and lines beside
+  it are ignored (see [one target form](../reference/mcp.md#whygraph_evidence_for)).
 - `whygraph_area_history(path, limit=10, include_renames=True)` - every commit that touched a file or
   its rename predecessors. Use it when the code moved, got deleted, or was rewritten and blame comes
   up short.

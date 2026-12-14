@@ -215,13 +215,6 @@ def test_evidence_for_rejects_missing_target() -> None:
         whygraph_evidence_for()
 
 
-def test_evidence_for_rejects_both_targeting_modes() -> None:
-    with pytest.raises(WhyGraphError, match="not both"):
-        whygraph_evidence_for(
-            path="sample.py", line_start=1, line_end=3, qualified_name="pkg.f"
-        )
-
-
 # ---- lazy LLM-description backfill --------------------------------------
 
 

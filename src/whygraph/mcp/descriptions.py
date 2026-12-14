@@ -43,10 +43,26 @@ read ``subject`` and ``llm_description`` as equally authoritative and
 anchored on whichever arrived first.
 """
 
+TARGET_NAME_HELP = (
+    "CodeGraph's name of the symbol: bare ('run_turn') or 'Class::method', "
+    "never dotted. Enough on its own; `line_start` / `line_end` are then ignored."
+)
+"""The ``qualified_name`` input of the two target tools."""
+
+TARGET_PATH_HELP = (
+    "Repo-relative file path. Beside `qualified_name` it only picks that "
+    "file's symbol of the name. Alone it needs `line_start` and `line_end`."
+)
+"""The ``path`` input of the two target tools.
+
+A name with a path is one target, the name's definition in that file; the
+lines are ignored (see :func:`~whygraph.mcp.targets.resolve_target`).
+"""
+
 RATIONALE_BRIEF_DESCRIPTION = (
     "What: the rationale card for a symbol or line range. "
     "When: before editing existing code. "
-    "Target: `qualified_name` (CodeGraph's bare or `Class::method` form, not "
+    "Target, one is enough: `qualified_name` (bare or `Class::method`, not "
     "dotted) or `path` + `line_start` / `line_end`. "
     "`force_refresh=True` regenerates; `cached_only=True` never generates. "
     "`status: generating`: no card yet. `changed_since`: read those commits. "
@@ -61,6 +77,10 @@ The ``basis`` sentence (plan 54) took the room of the section list, the
 cost line and the scan hint: the output schema lists the sections, and the
 ``no_evidence`` and unscanned errors say to scan from the portal. The
 ``qualified_name`` form stays: agents reach for a dotted name without it.
+"One is enough" took the word "CodeGraph's": agents passed ``qualified_name``
+with ``path`` and got ``bad_target``; now a name with a path is accepted (the
+path narrows it), and the parameter descriptions say how
+(:data:`TARGET_NAME_HELP`, :data:`TARGET_PATH_HELP`).
 """
 
 RATIONALE_BRIEF_ANNOTATIONS = ToolAnnotations(
@@ -75,11 +95,12 @@ fast intent the cache write may finish after the answer (plan 81 section 4.3).
 """
 
 EVIDENCE_FOR_DESCRIPTION = (
-    "What: the commits, PRs and issues behind a symbol or line range, newest "
+    "What: the commits, PRs and issues behind a target, newest "
     "first, with SHAs, diff-derived descriptions (authoritative) and links. "
     "Blame items carry working-tree `lines`. "
     "When: you need SHAs or links, or the card is thin. "
-    "Target: `qualified_name` or `path` + `line_start` / `line_end`. "
+    "Target, one is enough: `qualified_name` or `path` + `line_start` / "
+    "`line_end`. "
     '`detail="full"` adds commit bodies under `text` and `pull_requests` / '
     "`issues` maps by number (prose once, bodies cut at 4000 chars) with PR "
     "and issue discussion; review threads on this file only, the rest on "
@@ -192,8 +213,8 @@ WHYGRAPH_INSTRUCTIONS = (
     "says whether it was built. Read `whygraph://plan/{stem}` for its "
     "decisions, then one section at a time. Commits and PRs outrank it.\n"
     "Target code by `qualified_name` (CodeGraph's bare form, 'run_turn', or "
-    "'Class::method', never dotted) or by `path` + `line_start` / "
-    "`line_end`.\n"
+    "'Class::method', never dotted) or `path` + `line_start` / "
+    "`line_end`; one is enough.\n"
     "`llm_description` is generated from the diff alone and is authoritative "
     "over `subject`, which is human-written and often terse or stale.\n"
     "A card miss can take a minute; for edit, refactor or delete it returns "

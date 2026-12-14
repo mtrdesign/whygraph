@@ -493,6 +493,25 @@ def test_mcp_linked_rationale_sends_the_same_reduced_target(
     assert card["risks"] == [RATIONALE_ITEMS[1]]
 
 
+@pytest.mark.parametrize("name", ["pkg.head", "pkg.mixed"])
+def test_mcp_linked_name_with_path_sends_what_the_name_alone_sends(
+    linked: ProjectContext, fake: FakePlatform, name: str
+) -> None:
+    """``path`` (and lines) beside a name narrow locally; the wire is unchanged."""
+    answer_evidence(fake, [], [])
+    with use_project(linked):
+        whygraph_evidence_for(qualified_name=name)
+        whygraph_evidence_for(qualified_name=name, path="./a.py", line_start=6)
+        whygraph_rationale_brief(qualified_name=name)
+        whygraph_rationale_brief(
+            qualified_name=name, path="a.py", line_start=1, line_end=6
+        )
+    evidence_alone, evidence_both = bodies(fake, "evidence")
+    rationale_alone, rationale_both = bodies(fake, "rationale")
+    assert evidence_both == evidence_alone
+    assert rationale_both == rationale_alone
+
+
 def test_mcp_linked_rationale_shows_the_platforms_budget_refusal(
     linked: ProjectContext, repo: SimpleNamespace, fake: FakePlatform
 ) -> None:

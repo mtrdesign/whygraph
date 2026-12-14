@@ -593,6 +593,38 @@ def test_rationale_cache_shared_across_working_trees(
     assert second.json()["risks"] == first.json()["risks"]
 
 
+def test_rationale_symbol_in_several_files_is_answered_for_the_sent_path(
+    v1: V1World, generator: type[_Generator]
+) -> None:
+    """A linked portal narrows a name by its file; the platform keeps that file."""
+    import sqlite3
+
+    db = v1.root / ".codegraph" / "codegraph.db"
+    with sqlite3.connect(db) as conn:
+        # The other file's row first, so a lookup by name alone picks it.
+        row = conn.execute("SELECT * FROM nodes WHERE id = 'n_fn'").fetchone()
+        conn.execute("DELETE FROM nodes WHERE id = 'n_fn'")
+        conn.execute(
+            "INSERT INTO nodes (id, kind, name, qualified_name, file_path, "
+            "language, start_line, end_line) VALUES "
+            "('n_other', 'function', 'fn', 'sample.fn', 'other.py', 'python', 7, 9)"
+        )
+        conn.execute(f"INSERT INTO nodes VALUES ({','.join('?' * len(row))})", row)
+    response = call(
+        v1,
+        "POST",
+        "/rationale",
+        json={"target": target_body(start=40, end=44, name="sample.fn"), "hunks": []},
+    )
+    assert response.status_code == 200, response.text
+    card = RationaleOut.model_validate(response.json())
+    assert (card.target.path, card.target.line_start, card.target.line_end) == (
+        "sample.py",
+        1,
+        3,
+    )
+
+
 def test_rationale_depth_inputs_resolve_with_the_platform_projects_settings(
     v1: V1World, generator: type[_Generator]
 ) -> None:

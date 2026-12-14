@@ -173,6 +173,14 @@ A history search runs on the platform, in the mode its project is set to. A plat
 serve it answers that it does not serve history search yet; nothing is sent, and your portal checks
 again after five minutes.
 
+A card read for `edit`, `refactor` or `delete` does not wait for a cold card: when the platform lists the
+`rationale_fast` capability in `GET /api/v1/meta`, your portal sends a `fast` flag and the platform
+answers after at most 10 seconds, with the card or with the commits and `status: "generating"`, and
+finishes the card in the background. It also serves a slightly stale or shallow card at once. That uses
+the platform project's **Force full rationale cards** setting, which shows read-only in your Settings and
+decides for every linked teammate. An older platform or portal waits for the full card, as before. See
+[Fast intents](../reference/mcp.md#fast-intents).
+
 Which depth a card is built at is the platform's choice too: the project's **Depth** and **Ceiling**
 show in its Settings read-only, and `intent` and `depth` are passed to the platform when it supports
 them (an older platform ignores them). See [Configuration](../reference/configuration.md#rationale-depth).

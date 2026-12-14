@@ -250,7 +250,9 @@ in [Agent activity](../portal/agents.md#agent-activity).
 
 Generate a structured rationale card explaining why a chunk of code exists. It gathers the evidence,
 optionally enriches it with CodeGraph symbol context, and asks the configured LLM to synthesize the
-card. Cards are cached, so a repeat call on unchanged code is a fast database read. The cache key is
+card. Cards are cached, so a repeat call on unchanged code is a fast database read. A miss for an
+`edit`, `refactor` or `delete` call does not hold the agent for a minute: it waits at most 10 seconds
+(see [Fast intents](#fast-intents)). The cache key is
 the target plus a fingerprint of its evidence **and** the provider and model that wrote the card, so
 switching `[rationale].provider` or `model` regenerates rather than returning the old one. The tool is
 annotated read-only: its only writes are WhyGraph's own card cache and commit descriptions, never a
@@ -382,11 +384,63 @@ Every card a `cached_only` call returns carries three more keys, and an overlap 
 | `card_range` | `{ "line_start", "line_end" }` | With `match: "overlap"` only: the range the card was written for. `target` stays the requested range. |
 
 `generated` is always `false`. For an overlap card, `evidence_count` and `evidence` describe the
-card's own range. A call without `cached_only` never returns these keys, and treats a stale or
-overlapping card as a miss.
+card's own range. A call without `cached_only` never returns `match`, `context_stale` or `card_range`,
+and treats an overlapping card as a miss. It returns `stale` only for the three [fast
+intents](#fast-intents), together with `changed_since`.
+
+#### Fast intents { #fast-intents }
+
+For `intent` `edit`, `refactor` or `delete`, a call that misses the cache waits **at most 10
+seconds** for the card instead of until it is done. `plan`, `explain` and a call without an `intent`
+wait for the full card, as before; `review` is unchanged (`cached_only` by default), and `force_refresh`
+and `cached_only` are unchanged. There is no input that sets the wait.
+
+If the card is stored within the 10 seconds, it is returned as usual. If not, the call answers at once
+with a card-less result, and the generation goes on in the background, so the next read of the same
+target is a cache hit:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status` | `"generating"` or `"not_generated"` | `generating`: a background job is writing the card. `not_generated`: no job will store a card now. |
+| `target` | object | The target, as on a card. |
+| `completing` | bool | `true` when a background job will store this card. |
+| `reason` | `"busy"` or `"failed_recently"` | Only with `not_generated`. `busy`: too many generations are queued. `failed_recently`: the last generation for this evidence failed, and a new one waits for the cooldown. |
+| `error_code` | str | Only with `failed_recently`: the fixed code of the failure. |
+| `commits` | list | At most 8 compact commits, those that touched the lines first, in the shape of [`whygraph_evidence_for`](#whygraph_evidence_for) plus `body`, with `llm_description` cut at 600 characters and `body` at 400. |
+| `commits_omitted` | int | How many commits did not fit. |
+
+`notes` and `plans` are attached as on a card. There is no retry-after value, and the agent does not
+call again for the same target: it reads `commits` and the notes now. Background generation is
+limited to 3 at once, 32 queued or running in all, and 8 for one organization on a platform; a start
+beyond that answers `not_generated` with `busy`.
+
+**A card that can be served at once.** For the same three intents, a card whose lines gained 1 to 3
+commits since it was written is returned immediately with `stale: true` and `changed_since` (the new
+commits, in the shape of `commits`). A card that is only shallower than the level asked for, or
+`context_stale`, is returned immediately as it is. In both cases `completing` says whether a background
+regeneration was started; a caller who may not spend (a viewer, or a hard budget stop) gets the card
+with `completing: false`.
+
+**Edits that only remove commits.** When you have edited a symbol's lines but not committed, and
+the edit only removes lines that older commits wrote, the cached card is still returned instead of
+being regenerated. This applies to a symbol target on a local project (the MCP tool, Chat and the
+Explorer). It does not apply to a `path` with lines, after a commit to the file since the card was
+built, or while `HEAD` is not scanned yet; then the card is looked up as before.
+
+**Turning it off.** The project setting `[rationale].force_full_cards` (the **Force full rationale
+cards** checkbox, see [Configuration](configuration.md#force-full-cards)) makes every miss wait for
+the full card whatever the intent, and turns stale and shallow serving off.
+
+**Log line.** Each card read on the MCP tool writes one `INFO` line on the logger
+`whygraph.mcp.rationale`: `card read outcome=<word> intent=<word|none> ms=<int>`. The outcome is one
+of `hit`, `hit_subset`, `stale_served`, `shallow_served`, `generated`, `generated_partial`,
+`generating`, `not_generated`, `not_cached`, `no_evidence`, `linked` or `error`. It holds no path or
+SHA.
 
 !!! note "Calls the LLM on a cache miss"
-    A hit is sub-second, a partial card included. On a miss, the call first describes the commits that
+    A hit is sub-second, a partial card included. For `edit`, `refactor` and `delete` the call returns
+    after at most 10 seconds, with the card or with a [`generating` answer](#fast-intents). For the
+    other intents, on a miss, the call first describes the commits that
     have no description yet (up to `[analyze].max_workers` of them in parallel, within 20 seconds), then
     generates the card. A card built while some commits were still undescribed comes back with
     `partial: true`, `describing` (how many commits were still waiting) and `completing` (whether the
@@ -398,8 +452,9 @@ overlapping card as a miss.
 
 **Progress.** When the client sends a progress token, the call reports three steps: "evidence
 collected (n commits)", then on a cache miss "describing k commits" (only when some commit needs a
-description; the call describes up to `[analyze].max_workers` commits in parallel within 20 seconds, and the 5-commit bound stays on `whygraph_evidence_for` and `whygraph_area_history`, where it counts LLM calls) and "generating card". It also logs the
-cache hit or miss as an MCP log message.
+description; the call describes up to `[analyze].max_workers` commits in parallel within 20 seconds, and the 5-commit bound stays on `whygraph_evidence_for` and `whygraph_area_history`, where it counts LLM calls) and "generating card". While a fast-intent call
+waits for a background job, steps 2 and 3 are relayed as the job reaches them, and a `generating`
+answer may arrive after either. It also logs the cache hit or miss as an MCP log message.
 
 ## Resources
 
@@ -527,7 +582,9 @@ Orchestration recipes that wire the tools into a workflow.
 Each tool declares an `outputSchema` and returns the same object as `structuredContent` alongside the
 indented JSON text block, with identical keys. Keys that do not apply to a result (such as `platform`
 outside a linked project, or everything but `status` and `target` on a `not_cached` card) are absent
-rather than `null`.
+rather than `null`. A `generating` or `not_generated` answer from `whygraph_rationale_brief` carries
+`status`, `target`, `completing`, `commits` and `commits_omitted` (plus `reason` and `error_code` for
+`not_generated`) and none of the card's narrative fields.
 
 ## Errors
 
@@ -604,6 +661,13 @@ guesses.
 or `not_on_default_branch`, and a `platform.status` that says why. `whygraph_area_history`,
 `whygraph_search_history`, `whygraph_rationale_brief` and the resources need the platform's history
 and fail with a message that names the fix.
+
+**Fast intents.** For `edit`, `refactor` and `delete`, the portal adds a `fast` flag to its card request
+when the platform lists the `rationale_fast` capability in `GET /api/v1/meta`. The platform then
+applies the same 10-second wait and stale or shallow serving, with the platform project's settings, so
+its **Force full rationale cards** checkbox decides for every linked teammate. An older platform, or an
+older portal, behaves as before. The subset rule above does not apply: a linked project has no local
+cache. Nothing is sent but the flag.
 
 **Notes.** A linked project keeps no notes locally; the platform does. `whygraph_propose_note` sends the
 proposal to the platform (proposer: the connection token's user, origin `link:<connection id>`), and

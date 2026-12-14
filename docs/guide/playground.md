@@ -133,9 +133,11 @@ when newer commits are not reflected, and when commits are missing descriptions.
 
 Choose the default in the project's **Settings**, under **Rationale depth**: **Depth** (`Auto`, `Low`
 or `Medium`) and **Ceiling** (the deepest level this project may use). In production a ceiling
-above your organization's is disabled. A depth above the ceiling is capped. See
+above your organization's is disabled. A depth above the ceiling is capped. **Force full rationale
+cards** makes an agent's card read wait for the whole card instead of returning after about 10 seconds
+with the commits (see [Fast intents](../reference/mcp.md#fast-intents)). See
 [Configuration](../reference/configuration.md#rationale-depth). A [linked](../portal/platform-projects.md)
-project shows both read-only, from the platform.
+project shows these read-only, from the platform.
 
 ### Notes { #notes }
 

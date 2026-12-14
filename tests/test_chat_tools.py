@@ -32,6 +32,7 @@ from whygraph.chat.tools import (
 from whygraph.core.config import ChatConfig, Config
 from whygraph.db import engine as db_engine
 from whygraph.db import ensure_initialized
+from whygraph.mcp.evidence import EvidenceResult
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -668,7 +669,11 @@ def test_rationale_no_evidence_is_a_status_not_an_error(
     chat_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unscanned target yields status='no_evidence', not a failure."""
-    monkeypatch.setattr(chat_tools, "collect_evidence", lambda target, limit=20: [])
+    monkeypatch.setattr(
+        chat_tools,
+        "collect_evidence_result",
+        lambda target, limit=20: EvidenceResult([]),
+    )
     registry = ToolRegistry(max_rationale_generations=2)
     result = _result(registry, "get_rationale", qualified_name="pkg.a.run_turn")
     assert result["status"] == "no_evidence"
@@ -699,7 +704,9 @@ def evidence_present(monkeypatch: pytest.MonkeyPatch):
     reach the budget branches is to stub the collector and the cache.
     """
     monkeypatch.setattr(
-        chat_tools, "collect_evidence", lambda target, limit=20: [_fake_evidence_item()]
+        chat_tools,
+        "collect_evidence_result",
+        lambda target, limit=20: EvidenceResult([_fake_evidence_item()]),
     )
     monkeypatch.setattr(chat_tools, "lookup_cached", lambda *a, **k: None)
 
@@ -787,7 +794,9 @@ def test_rationale_cache_hit_never_generates(
     )
     risks = (Item("no network here", "inferred"),)
     monkeypatch.setattr(
-        chat_tools, "collect_evidence", lambda target, limit=20: [_fake_evidence_item()]
+        chat_tools,
+        "collect_evidence_result",
+        lambda target, limit=20: EvidenceResult([_fake_evidence_item()]),
     )
     monkeypatch.setattr(
         chat_tools,
@@ -835,7 +844,7 @@ def test_rationale_cache_read_asks_for_the_explain_level(
 
     asked: list[str] = []
 
-    def _lookup(*args, min_depth):
+    def _lookup(*args, min_depth, **_):
         asked.append(min_depth)
         return SimpleNamespace(
             rationale=Rationale("p", "w", (), (), (), "m", "anthropic"),
@@ -846,7 +855,9 @@ def test_rationale_cache_read_asks_for_the_explain_level(
         )
 
     monkeypatch.setattr(
-        chat_tools, "collect_evidence", lambda target, limit=20: [_fake_evidence_item()]
+        chat_tools,
+        "collect_evidence_result",
+        lambda target, limit=20: EvidenceResult([_fake_evidence_item()]),
     )
     monkeypatch.setattr(chat_tools, "lookup_cached", _lookup)
     registry = ToolRegistry(max_rationale_generations=2)
@@ -863,7 +874,9 @@ def _partial_hit(monkeypatch: pytest.MonkeyPatch, spy) -> None:
     from whygraph.analyze import Rationale
 
     monkeypatch.setattr(
-        chat_tools, "collect_evidence", lambda target, limit=20: [_fake_evidence_item()]
+        chat_tools,
+        "collect_evidence_result",
+        lambda target, limit=20: EvidenceResult([_fake_evidence_item()]),
     )
     monkeypatch.setattr(
         chat_tools,
@@ -3143,9 +3156,15 @@ def test_get_rationale_carries_notes_on_every_return(
     def get() -> dict:
         return _result(notes_registry, "get_rationale", qualified_name="pkg.a")
 
-    monkeypatch.setattr(chat_tools, "collect_evidence", lambda t, limit=20: [])
+    monkeypatch.setattr(
+        chat_tools, "collect_evidence_result", lambda t, limit=20: EvidenceResult([])
+    )
     no_evidence = get()
-    monkeypatch.setattr(chat_tools, "collect_evidence", lambda t, limit=20: present)
+    monkeypatch.setattr(
+        chat_tools,
+        "collect_evidence_result",
+        lambda t, limit=20: EvidenceResult(present),
+    )
     generated = get()  # budget of one: generates
     not_generated = get()
     monkeypatch.setattr(
@@ -3182,7 +3201,9 @@ def test_get_rationale_shows_a_changed_note_after_the_code_is_edited(
         A_SOURCE.replace("return 1", "return 99")
     )
     _index(note_project.root, [_note_node("pkg.a", "src/pkg/a.py", 1, 2)])
-    monkeypatch.setattr(chat_tools, "collect_evidence", lambda t, limit=20: [])
+    monkeypatch.setattr(
+        chat_tools, "collect_evidence_result", lambda t, limit=20: EvidenceResult([])
+    )
     result = _result(notes_registry, "get_rationale", qualified_name="pkg.a")
     assert result["notes"][0]["anchor_state"] == "changed"
 

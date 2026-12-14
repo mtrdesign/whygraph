@@ -30,6 +30,7 @@ from .commands import (
     GitCloneCmd,
     GitCurrentBranchCmd,
     GitDiffCmd,
+    GitDiffQuietBetweenCmd,
     GitDiffQuietCmd,
     GitDiffTreeFileChangesCmd,
     GitFastForwardCmd,
@@ -53,6 +54,7 @@ from .commands import (
     GitRemoteUrlCmd,
     GitResolveCommitCmd,
     GitRevListCountNotCmd,
+    GitRevListFirstNotCmd,
     GitRevListShasCmd,
     GitSetRemoteHeadCmd,
     GitSetConfigCmd,
@@ -1677,6 +1679,90 @@ class Repository:
             )
         except ShellError:
             return None
+
+    def reachable_from_head(self, shas: Sequence[str]) -> bool:
+        """Whether every commit of ``shas`` is in ``HEAD``'s history (purely local).
+
+        One ``git rev-list --max-count=1 <shas...> --not HEAD``: empty
+        output means none of ``shas`` lies outside ``HEAD``'s history.
+
+        Parameters
+        ----------
+        shas : Sequence[str]
+            Full 40-hex commit SHAs. Anything else is refused before ``git``
+            runs, so no caller-supplied text reaches argv.
+
+        Returns
+        -------
+        bool
+            ``True`` when each SHA is ``HEAD`` or one of its ancestors
+            (also for an empty ``shas``).
+
+        Raises
+        ------
+        GitError
+            If an argument is not a full SHA, or ``git`` fails (an unknown
+            object, a shallow boundary, a broken repository).
+        """
+        if not shas:
+            return True
+        for sha in shas:
+            if not _FULL_SHA.fullmatch(sha or ""):
+                raise GitError("reachable_from_head takes full 40-hex commit SHAs")
+        try:
+            first = self._shell.run(
+                GitRevListFirstNotCmd(tuple(shas), ("HEAD",)),
+                cwd=self.root,
+                env=git_env(),
+            )
+        except ShellError as exc:
+            raise GitError("failed to test commits against HEAD") from exc
+        return not first
+
+    def unchanged_between(self, a: str, b: str, paths: Sequence[str]) -> bool:
+        """Whether ``paths`` hold the same content in commits ``a`` and ``b`` (purely local).
+
+        One ``git diff --quiet <a> <b> -- <paths>``: exit ``0`` is
+        ``True``, ``1`` is ``False``. A path neither commit tracks counts as
+        unchanged.
+
+        Parameters
+        ----------
+        a, b : str
+            Full 40-hex commit SHAs. Anything else is refused before ``git``
+            runs, so no caller-supplied text reaches argv as a revision.
+        paths : Sequence[str]
+            Repository-relative paths; at least one.
+
+        Returns
+        -------
+        bool
+            ``True`` when no path differs between the two commits.
+
+        Raises
+        ------
+        GitError
+            If a SHA is not a full SHA, ``paths`` is empty, or ``git`` fails
+            with anything but the "differs" exit code (an unknown commit, a
+            broken repository).
+        """
+        for sha in (a, b):
+            if not _FULL_SHA.fullmatch(sha or ""):
+                raise GitError("unchanged_between takes full 40-hex commit SHAs")
+        if not paths:
+            raise GitError("unchanged_between needs at least one path")
+        try:
+            same = self._shell.run(
+                GitDiffQuietBetweenCmd(a, b, tuple(paths)),
+                cwd=self.root,
+                check=False,
+                env=git_env(),
+            )
+        except ShellError as exc:
+            raise GitError("failed to compare two commits") from exc
+        if same is None:
+            raise GitError(f"failed to compare {a[:7]} and {b[:7]}")
+        return same
 
     def range_shas(self, base: str, head: str) -> frozenset[str]:
         """Commits reachable from ``head`` but not from ``base`` (purely local).

@@ -85,3 +85,23 @@ class RationaleCache(WhygraphTable, table=True):
     """Space-joined SHAs of the context (Ring 1) commits the card rendered."""
     coverage: str | None = Field(default=None, sa_type=Text)
     """The card's ``coverage`` object as JSON; ``NULL`` when not recorded."""
+    ring0_shas: str = Field(
+        default="",
+        sa_type=Text,
+        sa_column_kwargs={"server_default": text("''")},
+    )
+    """Space-joined sorted SHAs of the card's line-level (Ring 0) commits.
+
+    The list that ``evidence_fingerprint`` hashes; empty on a legacy row and
+    on a row written before this column existed.
+    """
+    built_head: str = Field(
+        default="",
+        sa_type=Text,
+        sa_column_kwargs={"server_default": text("''")},
+    )
+    """The ``HEAD`` commit SHA the card's evidence was taken at, checked at store time.
+
+    Empty when unknown (an old or imported row, or ``HEAD`` moved before the
+    store); the subset rule never applies to such a row (plan 81, 4.5).
+    """

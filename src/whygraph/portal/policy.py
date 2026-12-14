@@ -101,9 +101,18 @@ untrusted input), never set per project. The platform reads them from the
 org layer row."""
 
 
-_PUT_ONLY: tuple[str, ...] = ("depth", "max_depth")
+_PUT_ONLY: tuple[str, ...] = ("depth", "max_depth", "force_full_cards")
 """``[rationale]`` keys a project ``PUT`` may store but a repo may not import
-(plan 62 R28): they decide what a card costs, so a repo cannot raise them."""
+(plan 62 R28, plan 81): they decide what a card costs or how it is read, so a
+repo cannot set them."""
+
+PROJECT_ONLY_KEYS: dict[str, tuple[str, ...]] = {
+    "rationale": ("force_full_cards",),
+}
+"""Keys a project ``PUT`` may store that the org defaults may not (plan 81):
+derived from :data:`PUT_ALLOWLIST` they would become defaults keys, so
+:data:`DEFAULTS_ALLOWLIST` filters them out. A defaults ``PUT`` that sets one
+gets the dropped-keys ``422``."""
 
 
 def _all_fields(
@@ -162,7 +171,14 @@ DEFAULTS_ALLOWLIST: Spec = {
     },
     "chat": {k: v for k, v in PUT_ALLOWLIST["chat"].items() if k != "mode"},
     **{
-        section: {**PUT_ALLOWLIST[section], **{key: True for key in keys}}
+        section: {
+            **{
+                k: v
+                for k, v in PUT_ALLOWLIST[section].items()
+                if k not in PROJECT_ONLY_KEYS.get(section, ())
+            },
+            **{key: True for key in keys},
+        }
         for section, keys in ORG_ONLY_KEYS.items()
     },
 }

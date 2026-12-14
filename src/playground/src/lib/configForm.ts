@@ -102,6 +102,8 @@ export interface ConfigFormValues {
   depth: string;
   /** `[rationale].max_depth` of this layer; "" = not set here. */
   maxDepth: string;
+  /** `[rationale].force_full_cards` of a project layer: true waits for the full card on every read (plan 81); unset = off. */
+  forceFullCards: boolean;
   /** `[rationale].org_max_depth`, the org defaults only; "" = the default (Medium). */
   orgMaxDepth: string;
   /** `[search].mode` of this layer; "" = not set here (a project inherits it; the default is keyword). */
@@ -187,6 +189,7 @@ export function layerToValues(layer: ConfigDict): ConfigFormValues {
     ...plansFromLayer(layer),
     depth: str(obj(layer.rationale).depth),
     maxDepth: str(obj(layer.rationale).max_depth),
+    forceFullCards: obj(layer.rationale).force_full_cards === true,
     orgMaxDepth: str(obj(layer.rationale).org_max_depth),
     searchMode: str(obj(layer.search).mode),
     searchProvider: str(obj(layer.search).provider),
@@ -297,6 +300,11 @@ export function valuesToLayer(
     if (opts.depth) {
       setOrDrop(table, "depth", v.depth);
       setOrDrop(table, "max_depth", v.maxDepth);
+      // Written only on change, like `serve_codegraph`: an untouched layer stays as stored.
+      if (v.forceFullCards !== (obj(base.rationale).force_full_cards === true)) {
+        if (v.forceFullCards) table.force_full_cards = true;
+        else delete table.force_full_cards;
+      }
     }
     if (opts.ceiling) setOrDrop(table, "org_max_depth", v.orgMaxDepth);
     prune(layer, "rationale");
@@ -421,6 +429,7 @@ export const configFormSchema = z.object({
   plansOff: z.boolean(),
   depth: z.string(),
   maxDepth: z.string(),
+  forceFullCards: z.boolean(),
   orgMaxDepth: z.string(),
   searchMode: z.string(),
   searchProvider: z.string(),

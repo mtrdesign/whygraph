@@ -31,6 +31,7 @@ from whygraph.mcp.rationale_cache import (
     lookup_overlapping,
     ring0_fingerprint,
     store_cached,
+    trusted_ring0,
     update_deferred,
 )
 from whygraph.mcp.targets import Target
@@ -560,6 +561,23 @@ def test_ring0_fingerprint_ignores_area_items_and_order() -> None:
     # The legacy whole-bundle hash still sees every item.
     assert _fingerprint(lines) != _fingerprint([*lines, _C1])
     assert ring0_fingerprint([_C1]) == _fingerprint([])
+
+
+def test_store_cached_writes_sorted_ring0_shas_and_trusted_ring0_checks_them(
+    whygraph_db_initialized: Path,
+) -> None:
+    """Plan 81 section 4.4: the column holds the Ring 0 SHAs, area items excluded."""
+    assert _store(_T, [*_LINES, _C1]) is not None
+    with get_session() as session:
+        row = session.exec(select(RationaleCache)).one()
+        stored, fp = row.ring0_shas, row.evidence_fingerprint
+    shas = sorted(i.commit.sha for i in _LINES)
+    assert stored == " ".join(shas)
+    assert _C1.commit.sha not in stored
+    assert trusted_ring0(stored, fp) == frozenset(shas)
+    assert trusted_ring0("", fp) is None
+    assert trusted_ring0(shas[0], fp) is None
+    assert trusted_ring0(stored, "f" * 64) is None
 
 
 def test_a_commit_on_other_lines_counts_as_context_not_a_miss(

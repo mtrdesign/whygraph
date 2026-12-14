@@ -511,6 +511,16 @@ def test_tools_declare_an_output_schema() -> None:
         assert schema is not None and set(schema["required"]) == required
     props = tools["whygraph_rationale_brief"].outputSchema["properties"]
     assert {"status", "evidence", "generated", "platform", "notes"} <= set(props)
+    # The fallback of a fast-intent miss and the stale card (plan 81 section 4.3).
+    assert {
+        "commits",
+        "commits_omitted",
+        "changed_since",
+        "reason",
+        "error_code",
+    } <= set(props)
+    assert props["commits"]["type"] == "array"
+    assert props["commits_omitted"]["type"] == "integer"
     # Each constraint and risk is an object with its source (plan 54 D5).
     defs = tools["whygraph_rationale_brief"].outputSchema["$defs"]
     for key in ("constraints", "risks"):
@@ -602,6 +612,8 @@ def test_tools_carry_titles_annotations_and_server_instructions() -> None:
     assert WHYGRAPH_INSTRUCTIONS.startswith("WhyGraph")
     assert "`partial: true`" in WHYGRAPH_INSTRUCTIONS
     assert len(WHYGRAPH_INSTRUCTIONS) <= 2200
+    assert "`status: generating`" in WHYGRAPH_INSTRUCTIONS
+    assert "generating" in brief and "changed_since" in brief
     assert "`plans`: plans that built this code." in brief
     assert "`plans` lists committed plans" in tools["whygraph_area_history"].description
     assert "plans" not in tools["whygraph_evidence_for"].description

@@ -48,8 +48,8 @@ RATIONALE_BRIEF_DESCRIPTION = (
     "When: before editing existing code. "
     "Target: `qualified_name` (CodeGraph's bare or `Class::method` form, not "
     "dotted) or `path` + `line_start` / `line_end`. "
-    "`force_refresh=True` regenerates; `cached_only=True` never generates "
-    "(it may give a `stale` or `card_range` card, or `status: not_cached`). "
+    "`force_refresh=True` regenerates; `cached_only=True` never generates. "
+    "`status: generating`: no card yet. `changed_since`: read those commits. "
     "Each constraint and risk has a `basis`: `quoted` (a source in `refs` "
     "holds `quote`), `cited`, `inferred` (the model's reading of the diffs, "
     "not a recorded statement) or `unknown` (old card). `notes`: team notes. "
@@ -70,7 +70,8 @@ RATIONALE_BRIEF_ANNOTATIONS = ToolAnnotations(
     openWorldHint=True,
 )
 """Read-only for the host: a miss writes only WhyGraph's own card cache and commit
-descriptions, never a repo file, so a host can run several calls at once.
+descriptions, never a repo file, so a host can run several calls at once. For a
+fast intent the cache write may finish after the answer (plan 81 section 4.3).
 """
 
 EVIDENCE_FOR_DESCRIPTION = (
@@ -195,8 +196,8 @@ WHYGRAPH_INSTRUCTIONS = (
     "`line_end`.\n"
     "`llm_description` is generated from the diff alone and is authoritative "
     "over `subject`, which is human-written and often terse or stale.\n"
-    "The rationale tool can take up to a minute on a cache miss. Later "
-    "calls on unchanged lines are served from the cache. A card with "
+    "A card miss can take a minute; for edit, refactor or delete it returns "
+    "`status: generating` after 10 s. A card with "
     "`partial: true` was built while `describing` commits still lacked a "
     "description. WhyGraph completes it in the background. Use the card as it "
     "is. Do not ask for it again in a loop.\n"

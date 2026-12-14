@@ -41,7 +41,7 @@ Two things differ from a `whygraph.toml`:
   never sent to a project that overrides that provider's endpoint (its key card says so).
 - **Only some keys can be set.** The WhyGraph database is always in the portal's data directory (`projects/<org>/<slug>/whygraph.db`) and the
   CodeGraph index always at `<repo>/.codegraph/codegraph.db`. Importing a repository's `whygraph.toml` takes models, the
-  `[analyze]` / `[rationale]` / `[chat]` tuning keys, the `[areas]` table, `[plans].dir`, and `[scan].forge`, `remote`, `default_branch`,
+  `[analyze]` / `[rationale]` / `[chat]` tuning keys (but not the `[rationale]` keys that decide spend or how a card is read, see below), the `[areas]` table, `[plans].dir`, and `[scan].forge`, `remote`, `default_branch`,
   `hooks` and `serve_codegraph`. It never takes endpoints, database paths, the log file or the [`[search]`](#search) table (the config loader also knows `log_level`, `whygraph_db`, `codegraph_db` and a `[logging]` table, but the portal forces the database paths and drops the rest of these), drops any setting for the removed
   [`claude-cli` provider](llm-providers.md#claude-cli-removed), and reports what it dropped. Endpoints
   are set in the UI.
@@ -104,6 +104,7 @@ max_workers = 4               # parallel LLM calls in the diff-analyzer crawler;
 # context_max_chars = 27000       # short-form history of the file's other commits in one card prompt; 0 keeps it out
 # depth = "auto"                  # auto | low | medium: how deep a card is built
 # max_depth = "medium"            # the project's ceiling; a depth above it is capped
+# force_full_cards = false        # project setting only: every card miss waits for the full card
 # org_max_depth = "medium"        # org setting only (production), see "Rationale depth" below
 # agent_generations_per_hour = 120  # org setting only, see "Agent limits" below
 # agent_generations_per_member_per_hour = 30  # org setting only, one member's share
@@ -341,11 +342,24 @@ described in [Concepts](../guide/concepts.md#depth-levels).
   organization's defaults, by an owner, and is ignored in local mode. A project that sets
   `max_depth` above it is refused (`422 depth_above_ceiling`); lowering the org ceiling later does not
   rewrite projects, it caps them.
-- **Not importable.** A repository's `whygraph.toml` cannot set `depth`, `max_depth` or
-  `org_max_depth`: they are dropped and reported on import, because they decide spend. Set them in
-  Settings.
+- **Not importable.** A repository's `whygraph.toml` cannot set `depth`, `max_depth`,
+  `org_max_depth` or `force_full_cards`: they are dropped and reported on import, because they decide
+  spend or how a card is read. Set them in Settings.
 - **Linked projects** take the platform's values; see [Linked projects](../portal/platform-projects.md#what-your-agent-sees).
 - **Values.** Only `low` and `medium` are levels (`depth` also takes `auto`); any other value is refused.
+
+## Force full cards { #force-full-cards }
+
+`[rationale].force_full_cards` (bool, default `false`) is the **Force full rationale cards** checkbox
+in a project's **Rationale depth** section of Settings. By default, a card read with `intent` `edit`,
+`refactor` or `delete` that misses the cache returns after at most 10 seconds, with the commits when
+the card is not ready yet, and a card that is a little stale or shallow is served at once while a
+newer one is built in the background (see [Fast intents](mcp.md#fast-intents)). With the box on,
+every miss waits for the full card whatever the intent, and stale and shallow serving is off.
+
+It is a project setting only: it cannot be imported from a repository's `whygraph.toml`, it is not an
+organization default, and a [linked project](../portal/platform-projects.md#what-your-agent-sees)
+cannot write it. The value of the platform project decides for every linked teammate.
 
 ## Agent limits (organization only)
 

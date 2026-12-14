@@ -80,9 +80,13 @@ reads or writes. You can also call it yourself, for example
    `intent: "explain"` when you asked why. The agent sends the calls for all targets in one message, so
    they run in parallel. See
    [Using WhyGraph](mcp-usage.md#the-tools) for the card.
-3. A card that is not cached is generated on the call. That can take **one or two minutes** for each
-   card on code that has no cached description, and it costs an LLM call that counts against the
-   project's [budget](../portal/usage.md). The skill does not call the tool again for the same target.
+3. A card that is not cached is generated. With `intent: "edit"` the call waits at most **10 seconds**:
+   when the card is not ready, the answer is `generating` with the commits that touched the code, and
+   the card is finished in the background (generating can take one or two minutes on code that has no
+   cached description). With `intent: "explain"` or `"plan"` the call waits for the full card. Each
+   generation costs an LLM call that counts against the project's [budget](../portal/usage.md). The skill
+   does not call the tool again for the same target; it uses the commits and the notes, and, when a card has
+   `changed_since`, also reads those commits. `/wg-plan-deep` reads its cards with `intent: "plan"`, so it waits for the full card.
 4. A call that fails (a role, a budget, no evidence, a platform refusal) becomes "no card" for that
    target, and the skill goes on. A card with no constraint and no risk gets one
    `whygraph_evidence_for` call.

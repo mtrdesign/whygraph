@@ -59,10 +59,13 @@ from whygraph.api_v1 import (
     MAX_PATH,
     MAX_PLAN_PATHS,
     MAX_PLAN_SECTION,
+    GENERATING,
     NOT_CACHED,
+    NOT_GENERATED,
     NOTE_INSTRUCTIONS_CAPABILITY,
     NOTES_CAPABILITY,
     RATIONALE_DEPTH_CAPABILITY,
+    RATIONALE_FAST_CAPABILITY,
     EvidenceIn,
     HunkIn,
     NoteProposeIn,
@@ -89,6 +92,7 @@ from whygraph.mcp.plans import (
     REF_TITLE_MAX,
     SECTIONS_MAX,
 )
+from whygraph.mcp.rationale_depth import FAST_INTENTS
 from whygraph.mcp.targets import Target
 from whygraph.project_setup import sync_plans_marker
 from whygraph.services.git import BlameHunk
@@ -111,8 +115,19 @@ NOT_FOUND_CODE = "not_found"
 
 META_REFRESH_SECONDS = 5 * 60
 """Shortest time between two ``meta`` reads made only because the cached
-capabilities lack ``note_instructions`` (plan 74 section 5.5) or ``search``
-(plan 76)."""
+capabilities lack ``note_instructions`` (plan 74 section 5.5), ``search``
+(plan 76) or ``rationale_fast`` (plan 81)."""
+
+CARD_LESS_KEYS = (
+    "target",
+    "status",
+    "completing",
+    "reason",
+    "error_code",
+    "commits",
+    "commits_omitted",
+)
+"""What a ``generating`` / ``not_generated`` answer keeps (plan 81 section 4.8)."""
 
 SEARCH_UNSUPPORTED_TEXT = "this platform does not serve history search yet"
 """The ``search_unsupported`` text of a search on an older platform."""
@@ -539,12 +554,22 @@ class LinkedProject:
         set): an older platform refuses an unknown field, so it gets the
         request it always got and answers its default card.
 
+        ``fast: true`` (plan 81 section 4.8) is added for an ``intent`` in
+        :data:`~whygraph.mcp.rationale_depth.FAST_INTENTS` that is sent,
+        when ``meta`` lists
+        :data:`~whygraph.api_v1.RATIONALE_FAST_CAPABILITY`
+        (:meth:`_fast_capable`). A platform that answers ``bad_request`` to
+        it was downgraded: the cached capabilities are dropped and the
+        request is sent once more without ``fast``. Whether the platform
+        waits is its own project's setting, never this portal's.
+
         Returns
         -------
         dict
-            The card without the fields the platform did not send, or
+            The card without the fields the platform did not send,
             ``{"status": "not_cached", "target"}`` for a ``cached_only``
-            miss.
+            miss, or, for a ``generating`` / ``not_generated`` answer, only
+            its :data:`CARD_LESS_KEYS` that are not ``None``.
 
         Raises
         ------
@@ -564,15 +589,36 @@ class LinkedProject:
         }
         if wanted and RATIONALE_DEPTH_CAPABILITY not in self._capability_set():
             wanted = {}
-        body = self._body(
-            lambda: RationaleIn(
-                target=_target_in(target), hunks=_hunks_in(hunks), **wanted
+        fast = wanted.get("intent") in FAST_INTENTS and self._fast_capable()
+
+        def body_of(with_fast: bool) -> RationaleIn:
+            extra = {"fast": True} if with_fast else {}
+            return self._body(
+                lambda: RationaleIn(
+                    target=_target_in(target),
+                    hunks=_hunks_in(hunks),
+                    **wanted,
+                    **extra,
+                )
             )
-        )
-        card = self._guard(lambda: self._client.rationale(self.slug, body))
+
+        body = body_of(fast)
+        try:
+            card = self._guard(lambda: self._client.rationale(self.slug, body))
+        except RemoteError as exc:
+            if not fast or exc.reason != "bad_request":
+                raise
+            # A downgraded platform refuses the unknown field: read ``meta``
+            # again next time, and ask once more the way it always took.
+            self._capabilities = None
+            body = body_of(False)
+            card = self._guard(lambda: self._client.rationale(self.slug, body))
         out = card.model_dump(mode="json")
         if card.status == NOT_CACHED:
             return {"status": NOT_CACHED, "target": out["target"]}
+        if card.status in (GENERATING, NOT_GENERATED):
+            # No card: never relay ``purpose: null`` and the other card keys.
+            return {key: out[key] for key in CARD_LESS_KEYS if out.get(key) is not None}
         # An older platform sends none of these: leave them out rather than
         # report ``partial: false`` for a card it built under the old bound
         # (the model's dump already leaves out a missing ``depth``,
@@ -611,6 +657,20 @@ class LinkedProject:
             return False
         self._capabilities = None
         return SEARCH_CAPABILITY in self._capability_set()
+
+    def _fast_capable(self) -> bool:
+        """Whether ``meta`` lists ``rationale_fast``, read again when it may be old.
+
+        As :meth:`_search_capable`: a cached set without the capability is
+        read again at most once in :data:`META_REFRESH_SECONDS`.
+        """
+        found = self._capability_set()
+        if RATIONALE_FAST_CAPABILITY in found:
+            return True
+        if time.monotonic() - self._capabilities_at < META_REFRESH_SECONDS:
+            return False
+        self._capabilities = None
+        return RATIONALE_FAST_CAPABILITY in self._capability_set()
 
     def search(self, query: str, path: str | None, limit: int) -> dict:
         """``POST /search``: the platform's history search (plan 76).

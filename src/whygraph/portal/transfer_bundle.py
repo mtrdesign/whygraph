@@ -570,7 +570,8 @@ class RationaleRecord(BaseModel):
 
     ``depth`` (0 ``low``, 1 ``medium``), ``context_shas`` and ``coverage``
     (plan 62 section 13.5) are absent from older bundles: such a record is a
-    legacy row (``depth`` ``None``), still format version 1.
+    legacy row (``depth`` ``None``), still format version 1. So is
+    ``ring0_shas`` (plan 81): an older bundle loads with ``""``.
     """
 
     model_config = _WIRE
@@ -595,6 +596,7 @@ class RationaleRecord(BaseModel):
     deferred_shas: str = ""
     depth: Int | None = None
     context_shas: str = ""
+    ring0_shas: str = ""
     coverage: dict[str, Any] | None = None
 
 

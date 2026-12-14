@@ -88,6 +88,8 @@ from whygraph.scan.git_crawler import GitCrawler
 from whygraph.services.git import GitError, Repository
 from whygraph.services.llm import LlmError
 
+from test_mcp_rationale_jobs import _gated_generator, _recorded
+
 SLUG = "api"
 ORG = "acme"
 ZERO_SHA = "0" * 40
@@ -1105,6 +1107,356 @@ def test_agent_limits_settable_by_owner_only(v1: V1World, who: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The fast card path (plan 81 section 4.8)
+# ---------------------------------------------------------------------------
+
+FAST_WAIT = 0.2
+"""``CARD_WAIT_SEC`` for the fast-path tests: short, so a gated job times out."""
+
+TODAYS_CARD_KEYS = {
+    "target",
+    "purpose",
+    "why",
+    "constraints",
+    "tradeoffs",
+    "risks",
+    "model",
+    "provider",
+    "cached_at",
+    "evidence_count",
+    "partial",
+    "describing",
+    "completing",
+    "context_stale",
+    "depth",
+    "deeper",
+    "project",
+}
+"""The keys of a generated or cached card before plan 81 (the recorded fixture's)."""
+
+
+def _card_body(
+    intent: str | None = "edit",
+    fast: bool | None = True,
+    *,
+    start: int | None = None,
+) -> dict:
+    """A ``/rationale`` body: the indexed symbol, or lines ``start``..+1 without a name."""
+    if start is None:
+        body: dict = {"target": target_body(name="sample.fn"), "hunks": []}
+    else:
+        body = {"target": target_body(start=start, end=start + 1)}
+    if intent is not None:
+        body["intent"] = intent
+    if fast is not None:
+        body["fast"] = fast
+    return body
+
+
+def _fast_call(
+    w: V1World,
+    intent: str | None = "edit",
+    fast: bool | None = True,
+    *,
+    start: int | None = None,
+    token: str | None = None,
+    org: str = ORG,
+) -> httpx.Response:
+    body = _card_body(intent, fast, start=start)
+    if start is not None:
+        body["hunks"] = hunks_of(w, start, start + 1)
+    return call(w, "POST", "/rationale", token=token, org=org, json=body)
+
+
+def _jobs() -> list:
+    return list(rationale_mod._generations.values())
+
+
+def _settle(jobs: Sequence) -> None:
+    """Wait for every job of a test to end, so none outlives its portal."""
+    for job in jobs:
+        assert job.done.wait(10)
+
+
+def test_v1_fast_edit_answers_generating_and_the_job_stores_the_card(
+    v1: V1World, generator: type[_Generator], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", FAST_WAIT)
+    gated = _gated_generator(monkeypatch)
+    try:
+        response = _fast_call(v1)
+        jobs = _jobs()
+        # The heavy slot was held for the wait only: the job runs on without it.
+        assert v1.state.v1_in_flight._held == {}
+        assert len(jobs) == 1 and not jobs[0].done.is_set()
+    finally:
+        gated.gate.set()
+    _settle(jobs)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {
+        "status",
+        "target",
+        "completing",
+        "commits",
+        "commits_omitted",
+        "project",
+    }
+    assert body["status"] == "generating" and body["completing"] is True
+    assert (body["target"]["qualified_name"], body["commits_omitted"]) == (
+        "sample.fn",
+        0,
+    )
+    assert [c["subject"] for c in body["commits"]] == ["second commit", "first commit"]
+    answer = RationaleOut.model_validate(body)
+    assert (
+        answer.commits is not None
+        and answer.commits[0].sha == body["commits"][0]["sha"]
+    )
+
+    again = _fast_call(v1)
+    assert again.status_code == 200, again.text
+    assert again.json()["purpose"] == "Holds two sample lines."
+    assert gated.calls == ["medium"]
+
+
+@pytest.mark.parametrize(
+    ("intent", "fast"),
+    [("edit", None), ("edit", False), ("explain", True), ("plan", True), (None, True)],
+)
+def test_v1_a_request_without_fast_or_a_fast_intent_waits_for_the_card(
+    v1: V1World,
+    generator: type[_Generator],
+    monkeypatch: pytest.MonkeyPatch,
+    intent: str | None,
+    fast: bool | None,
+) -> None:
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", 0)  # a fast read could not wait
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    starts = _recorded(monkeypatch, "_start_generation")
+
+    response = _fast_call(v1, intent, fast)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["purpose"] == "Holds two sample lines."
+    assert "status" not in response.json()
+    assert starts == [] and len(gated.calls) == 1
+
+
+def test_v1_the_platform_projects_force_full_cards_blocks_a_fast_request(
+    v1: V1World, generator: type[_Generator], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signed_in(v1.client, v1.ids["ben"])
+    saved = v1.client.put(
+        f"{at(ORG)}/api/projects/{SLUG}/config",
+        json={"config": {"rationale": {"force_full_cards": True}}},
+    )
+    assert saved.status_code == 200, saved.text
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", 0)
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    starts = _recorded(monkeypatch, "_start_generation")
+
+    response = _fast_call(v1)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["purpose"] == "Holds two sample lines."
+    assert starts == [] and gated.calls == ["medium"]
+
+
+@pytest.mark.parametrize(
+    ("config", "status", "code"),
+    [
+        ({"agent_generations_per_hour": 0}, 403, "generation_disabled"),
+        ({"agent_generations_per_member_per_hour": 0}, 403, "generation_disabled"),
+    ],
+)
+def test_v1_a_budget_refusal_after_admission_is_todays_error_and_leaves_no_job(
+    v1: V1World,
+    generator: type[_Generator],
+    monkeypatch: pytest.MonkeyPatch,
+    config: dict,
+    status: int,
+    code: str,
+) -> None:
+    assert set_defaults(v1, {"rationale": config}).status_code == 200
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", FAST_WAIT)
+    gated = _gated_generator(monkeypatch, open_gate=True)
+
+    fast = _fast_call(v1)
+    today = _fast_call(v1, fast=None)
+
+    assert (fast.status_code, fast.json()["code"]) == (status, code), fast.text
+    assert fast.json() == today.json()
+    assert _jobs() == [] and gated.calls == []
+    assert v1.state.v1_in_flight._held == {}
+
+
+def test_v1_generation_limited_after_admission_is_todays_error(
+    v1: V1World, generator: type[_Generator], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hourly cap refuses a fast miss with ``429`` and its ``Retry-After``."""
+    assert (
+        set_defaults(v1, {"rationale": {"agent_generations_per_hour": 1}}).status_code
+        == 200
+    )
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", 10)
+    _gated_generator(monkeypatch, open_gate=True)
+    assert _fast_call(v1).status_code == 200  # the one card of the hour
+
+    refused = _fast_call(v1, start=2)
+
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["code"] == "generation_limited"
+    assert int(refused.headers["Retry-After"]) >= 1
+    assert _jobs() == []
+
+
+def _second_org(w: V1World, tmp_path: Path) -> str:
+    """Org ``umbra`` (owner Ben) with its own crawled ``api`` project; Ben's token."""
+    root = make_dated_repo(tmp_path / "roots-umbra")
+    with portal_db.get_session() as session:
+        org_id = orgs.create_org(session, slug="umbra", name="Umbra").id
+        orgs.add_member(session, org_id=org_id, user_id=w.ids["ben"], role="owner")
+    project_id = _insert_project(
+        org_id,
+        SLUG,
+        "Umbra api",
+        root,
+        w.ids["ben"],
+        github=(71, 7001),
+        remote_url=f"{GITHUB_FAKE_URL}/umbra/{SLUG}",
+        default_branch="main",
+    )
+    seed_codegraph(root)
+    with use_project(manual_ctx(root, slug=SLUG, org="umbra")):
+        GitCrawler(Progress(), repository=Repository(root)).run()
+    return _mint(w.ids["ben"], project_id)
+
+
+def test_v1_an_orgs_job_cap_answers_busy_while_another_org_starts(
+    v1: V1World,
+    generator: type[_Generator],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Plan 81 section 4.8: ``GENERATIONS_PER_ORG_MAX`` per org (one here, eight live)."""
+    umbra = _second_org(v1, tmp_path)
+    assert v1_routes.GENERATIONS_PER_ORG_MAX == rationale_mod.GENERATIONS_PER_ORG_MAX
+    assert rationale_mod.GENERATIONS_PER_ORG_MAX == 8
+    monkeypatch.setattr(v1_routes, "GENERATIONS_PER_ORG_MAX", 1)
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", FAST_WAIT)
+    gated = _gated_generator(monkeypatch)
+    try:
+        first = _fast_call(v1)
+        busy = _fast_call(v1, start=2)
+        other = _fast_call(v1, token=umbra, org="umbra")
+        jobs = _jobs()
+    finally:
+        gated.gate.set()
+    _settle(jobs)
+
+    assert first.json()["status"] == "generating", first.text
+    assert busy.status_code == 200, busy.text
+    assert (busy.json()["status"], busy.json()["reason"]) == ("not_generated", "busy")
+    assert busy.json()["completing"] is False
+    RationaleOut.model_validate(busy.json())
+    assert other.json()["status"] == "generating", other.text
+    owners = [job.owner for job in jobs]
+    assert len(owners) == 2 and set(owners) - {v1.org_id} and v1.org_id in owners
+    assert rationale_mod._generation_failures == {}
+
+
+def test_v1_a_request_without_fast_during_a_queued_job_gets_the_card_inline(
+    v1: V1World, generator: type[_Generator], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older connected portal never waits on a queued job; the job then hits."""
+    monkeypatch.setattr(rationale_mod, "GENERATIONS_MAX", 1)
+    rationale_mod._reset_completions()
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", FAST_WAIT)
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    permits = rationale_mod._generation_permits()
+    assert permits.acquire(timeout=10)  # every slot is taken: jobs queue
+    try:
+        fast = _fast_call(v1)
+        jobs = _jobs()
+        assert len(jobs) == 1 and jobs[0].running is False
+        today = _fast_call(v1, fast=None)
+    finally:
+        permits.release()
+    _settle(jobs)
+
+    assert fast.json()["status"] == "generating", fast.text
+    assert today.status_code == 200, today.text
+    assert today.json()["purpose"] == "Holds two sample lines."
+    assert isinstance(jobs[0].outcome, rationale_mod.Hit)
+    assert gated.calls == ["medium"]  # the inline call only
+
+
+def test_v1_an_older_portals_request_gets_todays_card_shape(
+    v1: V1World, generator: type[_Generator]
+) -> None:
+    """No ``fast``, no ``intent``: the same keys as before plan 81, miss or hit."""
+    body = {"target": target_body(name="sample.fn"), "hunks": []}
+    miss = call(v1, "POST", "/rationale", json=body)
+    hit = call(v1, "POST", "/rationale", json=body)
+    for response in (miss, hit):
+        assert response.status_code == 200, response.text
+        assert set(response.json()) == TODAYS_CARD_KEYS
+    assert generator.calls == 1
+
+
+def test_v1_fast_is_strict(v1: V1World, generator: type[_Generator]) -> None:
+    """``fast: "yes"`` and an unknown field are refused, as every strict field."""
+    for extra in ({"fast": "yes"}, {"fast": 1}, {"wait": 10}):
+        body = {**_card_body(), **extra}
+        refused = call(v1, "POST", "/rationale", json=body)
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["code"] == "bad_request"
+    assert generator.calls == 0
+
+
+def test_v1_a_fast_generating_answer_relays_through_a_connected_portal(
+    v1: V1World, generator: type[_Generator], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The platform's real answer passes the client's model and the linked cut."""
+    from platform_fake import ORG as FAKE_ORG
+    from platform_fake import PLATFORM_ORIGIN, TOKEN, FakePlatform
+    from platform_fake import SLUG as FAKE_SLUG
+
+    from whygraph.portal.linked import LinkedProject
+    from whygraph.portal.platform_client import PlatformHttp, api_origin_for
+
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", FAST_WAIT)
+    gated = _gated_generator(monkeypatch)
+    try:
+        response = _fast_call(v1)
+        jobs = _jobs()
+    finally:
+        gated.gate.set()
+    _settle(jobs)
+    assert response.json()["status"] == "generating", response.text
+
+    fake = FakePlatform()
+    fake.add_token()
+    fake.responses["rationale"] = (200, response.json())
+    remote = LinkedProject(
+        PlatformHttp(
+            platform_origin=PLATFORM_ORIGIN,
+            api_origin=api_origin_for(PLATFORM_ORIGIN, FAKE_ORG),
+            token=TOKEN,
+            transport=httpx.MockTransport(fake.handle),
+        ),
+        slug=FAKE_SLUG,
+        org=FAKE_ORG,
+        platform_origin=PLATFORM_ORIGIN,
+    )
+    card = remote.rationale(_target(1, 3, "sample.fn"), [], intent="edit")
+    expected = {k: v for k, v in response.json().items() if k != "project"}
+    assert card == expected
+
+
+# ---------------------------------------------------------------------------
 # Limits that are not about money
 # ---------------------------------------------------------------------------
 
@@ -1968,6 +2320,36 @@ def test_org_max_depth_set_on_defaults_not_per_project(v1: V1World) -> None:
         json={"config": {"rationale": {"org_max_depth": "low"}}},
     )
     assert response.status_code == 422, response.text
+
+
+def test_force_full_cards_is_project_only(tmp_path: Path, v1: V1World) -> None:
+    """Not importable, in the PUT allowlists, not a defaults key (plan 81)."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "whygraph.toml").write_text("[rationale]\nforce_full_cards = true\n")
+    preview = policy.preview_import(root)
+    assert "force_full_cards" not in preview.layer.get("rationale", {})
+    assert "rationale.force_full_cards" in {e["key"] for e in preview.dropped}
+    assert "force_full_cards" not in policy.IMPORT_ALLOWLIST["rationale"]
+    for name in ("PUT_ALLOWLIST", "PRODUCTION_PUT_ALLOWLIST"):
+        assert getattr(policy, name)["rationale"]["force_full_cards"] is True, name
+    assert "force_full_cards" not in policy.DEFAULTS_ALLOWLIST["rationale"]
+    assert "force_full_cards" not in policy.ORG_ONLY_KEYS["rationale"]
+    assert "force_full_cards" not in policy.LINKED_PUT_ALLOWLIST.get("rationale", {})
+    # A defaults PUT that sets it gets the dropped-keys 422.
+    refused = set_defaults(v1, {"rationale": {"force_full_cards": True}})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["keys"] == ["rationale.force_full_cards"]
+    # A project PUT stores it, and the merged config reads it.
+    signed_in(v1.client, v1.ids["ben"])
+    url = f"{at(ORG)}/api/projects/{SLUG}/config"
+    ok = v1.client.put(url, json={"config": {"rationale": {"force_full_cards": True}}})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["config"]["rationale"] == {"force_full_cards": True}
+    bad = v1.client.put(
+        url, json={"config": {"rationale": {"force_full_cards": "false"}}}
+    )
+    assert bad.status_code == 422, bad.text
 
 
 def test_org_search_defaults_owner_only_and_production_put(v1: V1World) -> None:

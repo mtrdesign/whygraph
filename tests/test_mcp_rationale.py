@@ -2356,3 +2356,107 @@ def test_a_long_target_has_no_source(
     assert "TARGET SOURCE" not in tasks[0]
     assert card["coverage"]["source"] == "omitted"
     assert "verification" not in card["coverage"]
+
+
+# --- plan 81, 4.1: one log line per card read --------------------------------
+
+
+def _card_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "whygraph.mcp.rationale" and r.getMessage().startswith("card read")
+    ]
+
+
+def test_card_read_logs_one_line_per_read(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import re
+
+    from whygraph.mcp.rationale import _rationale_brief_tool
+
+    _seed_two_commits(temp_git_repo)
+    monkeypatch.chdir(temp_git_repo)
+    monkeypatch.setattr("whygraph.mcp.rationale.RationaleGenerator", _FakeGenerator)
+    args = {"path": "sample.py", "line_start": 1, "line_end": 3}
+    caplog.set_level("INFO", logger="whygraph.mcp.rationale")
+
+    def one_line() -> str:
+        lines = _card_lines(caplog)
+        assert len(lines) == 1
+        caplog.clear()
+        return lines[0]
+
+    _rationale_brief_tool(**args, cached_only=True)
+    assert one_line().startswith("card read outcome=not_cached intent=none ms=")
+    _rationale_brief_tool(**args, intent="explain")
+    assert " outcome=generated intent=explain " in one_line()
+    _rationale_brief_tool(**args, intent="explain")
+    assert " outcome=hit " in one_line() + " "
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        _rationale_brief_tool(path="sample.py", line_start=900, line_end=901)
+    line = one_line()
+    assert "outcome=error" in line
+    assert re.fullmatch(r"card read outcome=\w+ intent=\w+ ms=\d+", line)
+    assert "sample.py" not in line
+
+
+def test_card_read_intent_is_the_known_word(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from whygraph.mcp.rationale import _rationale_brief_tool
+
+    _seed_two_commits(temp_git_repo)
+    monkeypatch.chdir(temp_git_repo)
+    monkeypatch.setattr("whygraph.mcp.rationale.RationaleGenerator", _FakeGenerator)
+    caplog.set_level("INFO", logger="whygraph.mcp.rationale")
+
+    _rationale_brief_tool(
+        path="sample.py", line_start=1, line_end=3, cached_only=True, intent="review"
+    )
+
+    assert " intent=review " in _card_lines(caplog)[0] + " "
+
+
+def test_card_read_outcome_mapping() -> None:
+    from whygraph.mcp.rationale import (
+        CARD_OUTCOMES,
+        _card_read_detail,
+        card_read_outcome,
+    )
+
+    cases = [
+        ({"status": "not_cached"}, False, "not_cached"),
+        ({"status": "no_evidence"}, False, "no_evidence"),
+        ({"status": "generating"}, True, "generating"),
+        ({"status": "not_generated"}, False, "not_generated"),
+        ({"generated": True}, False, "generated"),
+        ({"generated": True, "partial": True}, False, "generated_partial"),
+        ({"stale": True}, False, "stale_served"),
+        ({"generated": False, "stale": False}, False, "hit"),
+        ({"stale": False}, True, "linked"),
+        ({"stale": True}, True, "stale_served"),
+    ]
+    # A direct rationale_card call of an earlier test on this thread may have
+    # left a detail behind (only the registered tool resets it).
+    clean = _card_read_detail.set(None)
+    try:
+        for answer, linked, word in cases:
+            assert card_read_outcome(answer, linked=linked) == word
+            assert word in CARD_OUTCOMES
+    finally:
+        _card_read_detail.reset(clean)
+    for word in ("hit_subset", "shallow_served"):
+        token = _card_read_detail.set(word)
+        try:
+            assert card_read_outcome({"generated": False}) == word
+        finally:
+            _card_read_detail.reset(token)
+    assert len(CARD_OUTCOMES) == 12

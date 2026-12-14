@@ -899,6 +899,7 @@ def test_mcp_linked_never_creates_whygraph_db(
     monkeypatch.setattr("whygraph.mcp.rationale.lookup_card", forbidden)
     monkeypatch.setattr("whygraph.mcp.rationale.store_cached", forbidden)
     monkeypatch.setattr("whygraph.mcp.rationale.collect_evidence", forbidden)
+    monkeypatch.setattr("whygraph.mcp.rationale.collect_evidence_result", forbidden)
     monkeypatch.setattr("whygraph.mcp.path_history.area_history_commits", forbidden)
 
     answer_evidence(fake, [platform_item(repo.c1, committed_at=C1_DATE)], [repo.c2])
@@ -2387,3 +2388,235 @@ def test_mcp_linked_search_drops_optional_keys_of_another_type(
         payload = whygraph_search_history("cache")
     assert "note" not in payload and "omitted" not in payload
     assert payload["ranking"] == "relevance"
+
+
+# ---------------------------------------------------------------------------
+# The fast card path (plan 81 section 4.8)
+# ---------------------------------------------------------------------------
+
+CARD_COMMIT = {
+    "sha": "a" * 40,
+    "llm_description": "what the diff did",
+    "subject": "on the platform",
+    "author": "Platform",
+    "date": "2026-01-01T00:00:00+00:00",
+    "lines": [[1, 2]],
+    "source": "blame",
+    "pull_requests": [
+        {
+            "number": 7,
+            "title": "Add it",
+            "html_url": "https://github.com/acme/demo/pull/7",
+            "resource": "whygraph://pr/7",
+        }
+    ],
+    "issues": [],
+    "body": None,
+}
+"""One commit of a card-less answer, in the shape ``card_commits`` emits."""
+
+NULL_CARD_KEYS = (
+    "purpose",
+    "why",
+    "constraints",
+    "tradeoffs",
+    "risks",
+    "model",
+    "provider",
+    "cached_at",
+    "evidence_count",
+    "partial",
+    "describing",
+    "depth",
+    "coverage",
+    "deeper",
+    "match",
+    "stale",
+    "card_range",
+    "changed_since",
+)
+"""Card keys a card-less answer must not carry, not even as ``null``."""
+
+
+def card_less(fake: FakePlatform, status: str = "generating", **over: object) -> None:
+    """Make ``POST /rationale`` answer a card-less ``status``."""
+    fake.responses["rationale"] = (
+        200,
+        {
+            "status": status,
+            "target": {"path": "a.py", "line_start": 1, "line_end": 2},
+            "completing": status == "generating",
+            "commits": [CARD_COMMIT],
+            "commits_omitted": 0,
+            "project": fake.projects[SLUG],
+            **over,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("intent", "sent"),
+    [
+        ("edit", True),
+        ("refactor", True),
+        ("delete", True),
+        ("explain", False),
+        ("plan", False),
+        ("review", False),
+        (None, False),
+    ],
+)
+def test_mcp_linked_rationale_sends_fast_only_for_a_fast_intent(
+    linked: ProjectContext, fake: FakePlatform, intent: str | None, sent: bool
+) -> None:
+    with use_project(linked):
+        whygraph_rationale_brief(qualified_name="pkg.mixed", intent=intent)
+    body = bodies(fake, "rationale")[0]
+    assert body.get("fast") is (True if sent else None)
+    assert ("fast" in body) is sent
+
+
+@pytest.mark.parametrize(
+    "platform",
+    [
+        {"fast_supported": False},
+        {"depth_supported": False},
+    ],
+)
+def test_mcp_linked_rationale_sends_no_fast_to_a_platform_without_it(
+    repo: SimpleNamespace, platform: dict
+) -> None:
+    """An older platform refuses an unknown field, so it never gets ``fast``."""
+    fake = FakePlatform(**platform)
+    with use_project(linked_over(repo, fake)):
+        card = whygraph_rationale_brief(qualified_name="pkg.mixed", intent="edit")
+    body = bodies(fake, "rationale")[0]
+    assert "fast" not in body
+    assert card["purpose"] == "p"
+    assert len(bodies(fake, "rationale")) == 1
+
+
+def test_mcp_linked_rationale_retries_once_without_fast_on_a_downgraded_platform(
+    linked: ProjectContext, fake: FakePlatform
+) -> None:
+    """A cached ``rationale_fast`` the platform no longer takes: one retry, then a fresh ``meta``."""
+    with use_project(linked):
+        whygraph_rationale_brief(qualified_name="pkg.mixed", intent="edit")
+    assert bodies(fake, "rationale")[-1]["fast"] is True
+    fake.fast_supported = False  # the platform was downgraded
+    metas = len(meta_requests(fake))
+
+    with use_project(linked):
+        card = whygraph_rationale_brief(qualified_name="pkg.mixed", intent="edit")
+    first, retry = bodies(fake, "rationale")[1:]
+    assert first["fast"] is True and "fast" not in retry
+    assert {k: v for k, v in first.items() if k != "fast"} == retry
+    assert card["purpose"] == "p"
+    assert card["platform"] == {"status": "ok", "url": API_ORIGIN}
+    assert len(meta_requests(fake)) == metas + 1  # the capabilities were dropped
+
+    with use_project(linked):
+        whygraph_rationale_brief(qualified_name="pkg.mixed", intent="edit")
+    assert "fast" not in bodies(fake, "rationale")[-1]
+    assert len(bodies(fake, "rationale")) == 4
+
+
+def test_mcp_linked_rationale_second_bad_request_is_the_error(
+    linked: ProjectContext, fake: FakePlatform
+) -> None:
+    fake.responses["rationale"] = (422, error_body("bad_request", "invalid request"))
+    with use_project(linked), pytest.raises(WhyGraphError, match="invalid request"):
+        whygraph_rationale_brief(qualified_name="pkg.mixed", intent="edit")
+    sent = bodies(fake, "rationale")
+    assert [("fast" in body) for body in sent] == [True, False]
+
+    # A refused body without ``fast`` is not retried.
+    with use_project(linked), pytest.raises(WhyGraphError, match="invalid request"):
+        whygraph_rationale_brief(qualified_name="pkg.mixed", intent="explain")
+    assert len(bodies(fake, "rationale")) == 3
+
+
+@pytest.mark.parametrize(
+    ("status", "extra"),
+    [
+        ("generating", {}),
+        ("not_generated", {"reason": "busy"}),
+        (
+            "not_generated",
+            {"reason": "failed_recently", "error_code": "provider_error"},
+        ),
+    ],
+)
+def test_mcp_linked_card_less_answer_is_relayed_without_card_keys(
+    notes_ctx: ProjectContext,
+    notes_fake: FakePlatform,
+    caplog: pytest.LogCaptureFixture,
+    status: str,
+    extra: dict,
+) -> None:
+    """The registered tool relays it with the platform block, notes and plans."""
+    card_less(notes_fake, status, **extra)
+    answer_plans(notes_fake, [plan_ref("built")])
+    caplog.set_level("INFO", logger="whygraph.mcp.rationale")
+
+    card = brief(notes_ctx, path="b.py", line_start=1, line_end=2, intent="edit")
+
+    assert bodies(notes_fake, "rationale")[0]["fast"] is True
+    assert card["status"] == status
+    assert card["completing"] is (status == "generating")
+    assert card["commits"] == [CARD_COMMIT] and card["commits_omitted"] == 0
+    for key, value in extra.items():
+        assert card[key] == value
+    assert "reason" in card or not extra
+    assert not set(NULL_CARD_KEYS) & set(card)
+    assert None not in card.values()
+    assert card["platform"] == {"status": "ok", "url": API_ORIGIN}
+    assert [n["id"] for n in card["notes"]] == [1]
+    assert [p["stem"] for p in card["plans"]] == ["built"]
+    _valid("whygraph_rationale_brief", card)
+    lines = [r.getMessage() for r in caplog.records if "card read" in r.getMessage()]
+    assert lines and f" outcome={status} intent=edit " in lines[-1]
+
+
+def test_mcp_linked_stale_card_relays_stale_and_changed_since(
+    linked: ProjectContext, fake: FakePlatform, caplog: pytest.LogCaptureFixture
+) -> None:
+    from platform_fake import _rationale_body
+
+    fake.responses["rationale"] = (
+        200,
+        {
+            **_rationale_body(fake.projects[SLUG]),
+            "stale": True,
+            "changed_since": [CARD_COMMIT],
+            "completing": True,
+            "partial": False,
+            "describing": 0,
+        },
+    )
+    caplog.set_level("INFO", logger="whygraph.mcp.rationale")
+    card = brief(linked, qualified_name="pkg.mixed", intent="edit")
+    assert card["purpose"] == "p"
+    assert card["stale"] is True and card["changed_since"] == [CARD_COMMIT]
+    assert card["completing"] is True
+    assert not {"commits", "commits_omitted", "reason", "error_code"} & set(card)
+    _valid("whygraph_rationale_brief", card)
+    lines = [r.getMessage() for r in caplog.records if "card read" in r.getMessage()]
+    assert " outcome=stale_served intent=edit " in lines[-1]
+
+
+def test_mcp_linked_rationale_never_reads_the_local_force_full_cards(
+    repo: SimpleNamespace, fake: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The platform project's setting decides: the local one is not even read."""
+    import dataclasses
+
+    ctx = linked_over(repo, fake)
+    config = dataclasses.replace(
+        ctx.config,
+        rationale=dataclasses.replace(ctx.config.rationale, force_full_cards=True),
+    )
+    ctx = dataclasses.replace(ctx, config=config)
+    with use_project(ctx):
+        whygraph_rationale_brief(qualified_name="pkg.mixed", intent="edit")
+    assert bodies(fake, "rationale")[0]["fast"] is True

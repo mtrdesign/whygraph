@@ -60,7 +60,7 @@ from whygraph.core.usage import CallOutcome
 from whygraph.mcp.area_history import whygraph_area_history
 from whygraph.mcp.descriptions import DESCRIPTION_AUTHORITY, QUALIFIED_NAME_DESC
 from whygraph.mcp.errors import WhyGraphError
-from whygraph.mcp.evidence import collect_evidence, whygraph_evidence_for
+from whygraph.mcp.evidence import collect_evidence_result, whygraph_evidence_for
 from whygraph.mcp.notes import (
     list_notes,
     notes_for_target,
@@ -74,6 +74,7 @@ from whygraph.mcp.rationale import (
     _format_response,
     _partial_fields,
     _with_depth,
+    subset_acceptor,
     whygraph_rationale_brief,
 )
 from whygraph.mcp.rationale_cache import lookup_cached
@@ -1553,7 +1554,8 @@ class ToolRegistry:
             path=None, line_start=None, line_end=None, qualified_name=qualified_name
         )
         notes = [] if _is_linked() else notes_for_target(target)
-        evidence = collect_evidence(target, limit=20)
+        result = collect_evidence_result(target, limit=20)
+        evidence = result.evidence
         if not evidence:
             return {
                 "status": "no_evidence",
@@ -1564,7 +1566,12 @@ class ToolRegistry:
         resolution = resolve_for_target(target, evidence, intent=CHAT_RATIONALE_INTENT)
         provider, pinned_model = get_config().cache_identity("rationale")
         cached = lookup_cached(
-            target, evidence, provider, pinned_model, min_depth=resolution.resolved
+            target,
+            evidence,
+            provider,
+            pinned_model,
+            min_depth=resolution.resolved,
+            accept_subset=subset_acceptor(target, result),
         )
         if cached is not None:
             fields = _partial_fields(cached)

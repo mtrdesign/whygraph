@@ -902,3 +902,48 @@ def test_a_row_with_the_removed_checks_still_loads(
     assert row.rationale.coverage == card.coverage
     assert "verification" not in row.rationale.coverage.as_dict()
     assert "check" not in row.rationale.constraints[0].as_dict()
+
+
+def test_rationale_ring0_shas_column_keeps_old_rows(
+    _isolate_config_and_engine: Path,
+) -> None:
+    """Plan 81 sections 4.4 and 4.5: an old row gets ``''`` in both new columns."""
+    from alembic.script import ScriptDirectory
+
+    db_path = _isolate_config_and_engine
+    script = ScriptDirectory.from_config(alembic_config())
+    assert len(script.get_heads()) == 1
+    (head,) = script.get_heads()
+    assert script.get_revision(head).down_revision == "d8b4f17a2c63"
+
+    command.upgrade(alembic_config(), "d8b4f17a2c63")
+    assert "ring0_shas" not in _column_names(db_path, "rationale_cache")
+    assert "built_head" not in _column_names(db_path, "rationale_cache")
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO rationale_cache (path, line_start, line_end, provider, "
+            "model, evidence_fingerprint, cached_at, purpose, why, constraints, "
+            "tradeoffs, risks, deferred_shas) VALUES ('a.py', 1, 3, 'fake', "
+            "'default', 'fp', 'x', 'p', 'w', '[]', '[]', '[]', 'abc1234')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    db_engine._reset_engine()
+    command.upgrade(alembic_config(), "head")
+    assert "ring0_shas" in _column_names(db_path, "rationale_cache")
+    assert "built_head" in _column_names(db_path, "rationale_cache")
+    conn = sqlite3.connect(db_path)
+    try:
+        assert conn.execute(
+            "SELECT purpose, deferred_shas, ring0_shas, built_head FROM rationale_cache"
+        ).fetchone() == ("p", "abc1234", "", "")
+    finally:
+        conn.close()
+
+    db_engine._reset_engine()
+    command.downgrade(alembic_config(), "d8b4f17a2c63")
+    assert "ring0_shas" not in _column_names(db_path, "rationale_cache")
+    assert "built_head" not in _column_names(db_path, "rationale_cache")

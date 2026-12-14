@@ -69,6 +69,7 @@ from whygraph.api_v1 import (
     SEARCH_CAPABILITY,
     NOTES_CAPABILITY,
     RATIONALE_DEPTH_CAPABILITY,
+    RATIONALE_FAST_CAPABILITY,
     MetaOut,
     TokenReply,
 )
@@ -119,6 +120,7 @@ CAPABILITIES: tuple[str, ...] = (
     NOTES_CAPABILITY,
     NOTE_INSTRUCTIONS_CAPABILITY,
     SEARCH_CAPABILITY,
+    RATIONALE_FAST_CAPABILITY,
 )
 """The ``/api/v1`` route families this platform offers.
 
@@ -130,7 +132,10 @@ is the four ``/notes`` routes (:data:`~whygraph.api_v1.NOTES_CAPABILITY`).
 ``note_instructions`` (plan 74) is ``GET /notes/instructions`` and the
 ``instruction`` kind on ``POST /notes``
 (:data:`~whygraph.api_v1.NOTE_INSTRUCTIONS_CAPABILITY`). ``search`` (plan 76)
-is ``POST /search`` (:data:`~whygraph.api_v1.SEARCH_CAPABILITY`)."""
+is ``POST /search`` (:data:`~whygraph.api_v1.SEARCH_CAPABILITY`).
+``rationale_fast`` (plan 81) is not a route family either: ``/rationale``
+takes ``fast`` and may answer ``generating`` / ``not_generated``
+(:data:`~whygraph.api_v1.RATIONALE_FAST_CAPABILITY`)."""
 
 REDIRECT_URI_RE = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/connect/callback")
 """The only ``redirect_uri`` shape accepted (with a port of 1-65535).

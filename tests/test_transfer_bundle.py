@@ -1125,6 +1125,7 @@ NOT_EXPORTED: dict[str, dict[str, str]] = {
     },
     "rationale_cache": {
         "import_id": "target-side provenance, set by the importer (Q6)",
+        "built_head": "a commit of this checkout; the subset rule's own (plan 81)",
     },
     "commit": {
         "parent_shas": _SCAN,

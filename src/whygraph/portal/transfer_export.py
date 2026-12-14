@@ -598,6 +598,7 @@ def build_export(
                     deferred_shas=r.deferred_shas,
                     depth=r.depth,
                     context_shas=r.context_shas,
+                    ring0_shas=r.ring0_shas,
                     coverage=_json_object(r.coverage),
                 )
                 if rec is not None:

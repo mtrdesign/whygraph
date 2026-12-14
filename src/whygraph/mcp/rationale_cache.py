@@ -61,7 +61,7 @@ import dataclasses
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Iterator, Sequence
@@ -178,6 +178,35 @@ def ring0_fingerprint(evidence: Sequence[CommitEvidence]) -> str:
         64 lowercase hex characters.
     """
     return _fingerprint([i for i in evidence if i.source in LINE_LEVEL_SOURCES])
+
+
+def trusted_ring0(ring0_shas: str, fingerprint: str) -> frozenset[str] | None:
+    """The stored Ring 0 SHAs of a row, only when they hash to its fingerprint.
+
+    The trust invariant of plan 81 section 4.4: a stored list is used only
+    when ``sha256("\\n".join(sorted(shas)))`` equals ``evidence_fingerprint``,
+    so a forged or stale column never changes a read.
+
+    Parameters
+    ----------
+    ring0_shas : str
+        The row's space-joined ``ring0_shas``.
+    fingerprint : str
+        The row's ``evidence_fingerprint``.
+
+    Returns
+    -------
+    frozenset[str] or None
+        The SHAs, or ``None`` when the value is empty or does not hash to
+        ``fingerprint``.
+    """
+    shas = ring0_shas.split()
+    if not shas:
+        return None
+    payload = "\n".join(sorted(shas))
+    if hashlib.sha256(payload.encode("utf-8")).hexdigest() != fingerprint:
+        return None
+    return frozenset(shas)
 
 
 def _model_key(config_model: str | None) -> str:
@@ -366,6 +395,13 @@ class CachedCard:
         legacy row.
     context_shas : str
         Space-joined SHAs of the context commits the card rendered.
+    ring0_shas : str
+        Space-joined sorted SHAs of the line-level (Ring 0) commits the
+        fingerprint hashes; empty on a legacy row. Read it only through
+        :func:`trusted_ring0`.
+    built_head : str
+        The ``HEAD`` commit SHA the card's evidence was taken at; empty when
+        unknown (old, imported or raced rows). The subset rule needs it.
     context_stale : bool
         Set by :func:`lookup_cached` on a hit: 1 or 2 context commits
         committed after the card was built (:meth:`context_newer`).
@@ -381,6 +417,8 @@ class CachedCard:
     deferred_shas: str = ""
     depth: int | None = None
     context_shas: str = ""
+    ring0_shas: str = ""
+    built_head: str = ""
     context_stale: bool = False
 
     @classmethod
@@ -396,6 +434,8 @@ class CachedCard:
             deferred_shas=row.deferred_shas,
             depth=row.depth,
             context_shas=row.context_shas or "",
+            ring0_shas=row.ring0_shas or "",
+            built_head=row.built_head or "",
         )
 
     @property
@@ -421,6 +461,41 @@ class CachedCard:
         if self.depth is None:
             return _fingerprint(evidence) != self.evidence_fingerprint
         return ring0_fingerprint(evidence) != self.evidence_fingerprint
+
+    def ring0_delta(
+        self, evidence: Sequence[CommitEvidence]
+    ) -> tuple[frozenset[str], frozenset[str]] | None:
+        """How the current Ring 0 differs from the one the card was built on.
+
+        Parameters
+        ----------
+        evidence : Sequence[CommitEvidence]
+            The current evidence for the card's range.
+
+        Returns
+        -------
+        tuple of frozenset[str] or None
+            ``(added, removed)``: the line-level SHAs of ``evidence`` the
+            row did not store, and the stored ones ``evidence`` no longer
+            has. ``None`` when the stored list cannot be trusted (plan 81
+            section 4.4: a legacy row, an empty ``ring0_shas`` or one that
+            does not hash to the row's fingerprint, :func:`trusted_ring0`).
+
+        Notes
+        -----
+        :meth:`is_stale` does not use it: a changed Ring 0 is still stale.
+        Only the subset rule (``accept_subset`` of :func:`lookup_card`)
+        reads the delta.
+        """
+        if self.depth is None:
+            return None
+        stored = trusted_ring0(self.ring0_shas, self.evidence_fingerprint)
+        if stored is None:
+            return None
+        current = frozenset(
+            i.commit.sha for i in evidence if i.source in LINE_LEVEL_SOURCES
+        )
+        return current - stored, stored - current
 
     def context_newer(self, evidence: Sequence[CommitEvidence]) -> int:
         """How many current context commits are newer than the card itself.
@@ -462,14 +537,33 @@ class CachedCard:
         )
 
 
+AcceptSubset = Callable[[CachedCard], bool]
+"""Whether a row whose Ring 0 differs from the current one still counts as fresh.
+
+Built by :func:`whygraph.mcp.rationale.subset_acceptor` (plan 81 section
+4.5), so this module needs no git.
+"""
+
+
 def _judge(
-    card: CachedCard, evidence: Sequence[CommitEvidence], need: int
+    card: CachedCard,
+    evidence: Sequence[CommitEvidence],
+    need: int,
+    accept_subset: AcceptSubset | None = None,
 ) -> CachedCard | None:
-    """``card`` as a hit for a request of depth ``need`` (``context_stale`` set), else ``None``."""
+    """``card`` as a hit for a request of depth ``need`` (``context_stale`` set), else ``None``.
+
+    A Ring 0 that differs from the row's is a miss unless ``accept_subset``
+    accepts the row; a legacy row never asks it.
+    """
     if card.depth is None:
         fresh = _fingerprint(evidence) == card.evidence_fingerprint
         return card if fresh and need <= depth_of(LEGACY_LEVEL) else None
-    if card.depth < need or ring0_fingerprint(evidence) != card.evidence_fingerprint:
+    if card.depth < need:
+        return None
+    if ring0_fingerprint(evidence) != card.evidence_fingerprint and (
+        accept_subset is None or not accept_subset(card)
+    ):
         return None
     newer = card.context_newer(evidence)
     if newer >= CONTEXT_REFRESH_COMMITS:
@@ -490,10 +584,15 @@ class CacheLookup:
         (stale, too shallow, or too many newer context commits; possibly a
         row it just moved there by following the symbol), for
         :func:`store_cached`'s ``seen``. ``None`` when the key holds no row.
+    followed : bool
+        Whether ``seen`` is a row this lookup just moved to the key by
+        following the symbol (its Ring 0 equals the current one, or the
+        subset rule accepted it), rather than the row that was at the key.
     """
 
     card: CachedCard | None
     seen: CachedCard | None = None
+    followed: bool = False
 
 
 def _rank(target: Target):  # noqa: ANN202 - a sort key
@@ -544,6 +643,7 @@ def _follow(
     model_key: str,
     ring0: str,
     seen: CachedCard | None,
+    accept_subset: AcceptSubset | None = None,
 ) -> CachedCard | None:
     """Move the best same-symbol, Ring-0-equal row to ``target``'s range; the moved row.
 
@@ -553,7 +653,18 @@ def _follow(
     transaction the row at the new key (``seen``, which already missed) is
     deleted and the followed row's lines are updated, each guarded on the
     row still being the one read; if either moved, nothing changes.
+
+    With ``accept_subset``, rows that store their Ring 0 (``ring0_shas``)
+    are candidates too and are tested in Python: a Ring-0-equal row is
+    still chosen first, exactly as without it; only when there is none
+    does the best-ranked row ``accept_subset`` accepts follow.
     """
+    if accept_subset is None:
+        fresh = RationaleCache.evidence_fingerprint == ring0
+    else:
+        fresh = (RationaleCache.evidence_fingerprint == ring0) | (
+            col(RationaleCache.ring0_shas) != ""
+        )
     rows = [
         row
         for row in session.exec(
@@ -562,7 +673,7 @@ def _follow(
                 RationaleCache.provider == provider,
                 RationaleCache.model == model_key,
                 RationaleCache.qualified_name == target.qualified_name,
-                RationaleCache.evidence_fingerprint == ring0,
+                fresh,
                 col(RationaleCache.depth).is_not(None),
             )
         ).all()
@@ -571,7 +682,18 @@ def _follow(
     if not rows:
         return None
     newest_first = sorted(rows, key=lambda row: row.cached_at, reverse=True)
-    best = CachedCard.from_row(min(newest_first, key=_rank(target)))
+    equal = [row for row in newest_first if row.evidence_fingerprint == ring0]
+    if equal:
+        best = CachedCard.from_row(min(equal, key=_rank(target)))
+    elif accept_subset is None:  # unreachable: the SQL kept Ring-0-equal rows only
+        return None
+    else:
+        ranked = sorted(newest_first, key=_rank(target))  # stable: newest first
+        cards = (CachedCard.from_row(row) for row in ranked)
+        chosen = next((card for card in cards if accept_subset(card)), None)
+        if chosen is None:
+            return None
+        best = chosen
     session.expunge_all()
     here = _key_where(
         target.path, target.line_start, target.line_end, provider, model_key
@@ -614,6 +736,7 @@ def lookup_card(
     config_model: str | None,
     *,
     min_depth: str,
+    accept_subset: AcceptSubset | None = None,
 ) -> CacheLookup:
     """The one cache lookup of every caller (plan 62 section 13.5).
 
@@ -637,6 +760,13 @@ def lookup_card(
     already missed - and then checked like an exact row. A target without a
     qualified name (the platform's explicit-range branch) never follows.
 
+    With ``accept_subset`` (plan 81 section 4.5), a row with a ``depth``
+    whose Ring 0 differs from the current one is also fresh when the
+    callable accepts it - exactly and when following. The hit keeps the
+    row's own fingerprint, so a caller tells such a hit apart by comparing
+    it with :func:`ring0_fingerprint` of ``evidence``. Without it (the
+    default) the lookup is unchanged.
+
     Parameters
     ----------
     target : Target
@@ -651,6 +781,10 @@ def lookup_card(
     min_depth : str
         The shallowest level the caller accepts
         (:data:`~whygraph.analyze.card_bundle.LEVELS`).
+    accept_subset : callable, optional
+        Whether a row whose Ring 0 differs is still fresh
+        (:func:`whygraph.mcp.rationale.subset_acceptor`); ``None`` (the
+        default) accepts none.
 
     Returns
     -------
@@ -666,22 +800,35 @@ def lookup_card(
         )
         seen = None if row is None else CachedCard.from_row(row)
         if seen is not None:
-            hit = _judge(seen, evidence, need)
+            hit = _judge(seen, evidence, need, accept_subset)
             if hit is not None:
                 return CacheLookup(hit)
         ring0 = ring0_fingerprint(evidence)
         # Follow only when the lines moved: a row here with today's Ring 0 is
         # this symbol's card that missed on depth or context, and following
-        # could replace it with a shallower row of an older range.
+        # could replace it with a shallower row of an older range. A row the
+        # subset rule accepts is this symbol's card in the same way.
         if target.qualified_name is None or (
-            seen is not None and seen.evidence_fingerprint == ring0
+            seen is not None
+            and (
+                seen.evidence_fingerprint == ring0
+                or (
+                    accept_subset is not None
+                    and seen.depth is not None
+                    and accept_subset(seen)
+                )
+            )
         ):
             return CacheLookup(None, seen)
-        moved = _follow(session, target, provider, model_key, ring0, seen)
+        moved = _follow(
+            session, target, provider, model_key, ring0, seen, accept_subset
+        )
         if moved is None:
             return CacheLookup(None, seen)
-        hit = _judge(moved, evidence, need)
-        return CacheLookup(hit) if hit is not None else CacheLookup(None, moved)
+        hit = _judge(moved, evidence, need, accept_subset)
+        if hit is not None:
+            return CacheLookup(hit)
+        return CacheLookup(None, moved, followed=True)
 
 
 def lookup_cached(
@@ -691,6 +838,7 @@ def lookup_cached(
     config_model: str | None,
     *,
     min_depth: str,
+    accept_subset: AcceptSubset | None = None,
 ) -> CachedCard | None:
     """Return the cached card for ``target`` or ``None`` on miss.
 
@@ -699,7 +847,7 @@ def lookup_cached(
 
     Parameters
     ----------
-    target, evidence, provider, config_model, min_depth
+    target, evidence, provider, config_model, min_depth, accept_subset
         As for :func:`lookup_card`.
 
     Returns
@@ -709,7 +857,12 @@ def lookup_cached(
         and ``context_stale``), or ``None`` on a miss.
     """
     return lookup_card(
-        target, evidence, provider, config_model, min_depth=min_depth
+        target,
+        evidence,
+        provider,
+        config_model,
+        min_depth=min_depth,
+        accept_subset=accept_subset,
     ).card
 
 
@@ -812,6 +965,7 @@ def store_cached(
     seen: CachedCard | None = None,
     depth: int = _DEFAULT_DEPTH,
     context_shas: str = "",
+    built_head: str = "",
 ) -> str | None:
     """Upsert a freshly generated rationale; return its ``cached_at``.
 
@@ -853,6 +1007,9 @@ def store_cached(
         depth of :data:`~whygraph.analyze.card_bundle.DEFAULT_LEVEL`.
     context_shas : str, optional
         Space-joined SHAs of the context commits the card rendered.
+    built_head : str, optional
+        The ``HEAD`` commit SHA ``evidence`` was taken at; empty (the
+        default) when unknown, which keeps the subset rule off the row.
 
     Returns
     -------
@@ -886,7 +1043,11 @@ def store_cached(
         "deferred_shas": deferred_shas,
         "depth": depth,
         "context_shas": context_shas,
+        "ring0_shas": " ".join(
+            sorted(i.commit.sha for i in evidence if i.source in LINE_LEVEL_SOURCES)
+        ),
         "coverage": None if coverage is None else json.dumps(coverage.as_dict()),
+        "built_head": built_head,
     }
     pk = ("path", "line_start", "line_end", "provider", "model")
     stmt = sqlite_insert(RationaleCache).values(**values)
@@ -1450,6 +1611,12 @@ def _check_rationale(
     deferred_shas = _import_deferred(record.get("deferred_shas"))
     depth = _import_depth(record.get("depth"))
     context_shas = _import_deferred(record.get("context_shas"), "context_shas")
+    ring0_shas = _import_deferred(record.get("ring0_shas"), "ring0_shas")
+    if depth is None:
+        ring0_shas = ""
+    elif ring0_shas:
+        trusted = trusted_ring0(ring0_shas, fingerprint)
+        ring0_shas = " ".join(sorted(trusted)) if trusted is not None else ""
     coverage = _import_coverage(record.get("coverage"))
     # Format errors above win over skips; the skips follow.
     if path is None:
@@ -1481,6 +1648,7 @@ def _check_rationale(
         "deferred_shas": deferred_shas,
         "depth": depth,
         "context_shas": context_shas,
+        "ring0_shas": ring0_shas,
         "coverage": coverage,
     }
 

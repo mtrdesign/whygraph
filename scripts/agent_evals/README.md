@@ -251,3 +251,84 @@ uv run python scripts/agent_evals/whybench.py scripts/agent_evals/results/66 --a
 ## The `ui-bench` fixture
 
 `fixtures/ui/build.sh <dir>` builds the repo in eleven commits on fixed dates: a standard-library projects back end (`app/`, `tests/`, with JSON snapshots and their migrations in `app/snapshot.py`) and a React front end kept as source text (`web/`, never installed or built). Each of the seven components (`Button`, `Input`, `Field`, `Select`, `ConfirmAction`, `Toolbar`, `EmptyNotice`) is imported by at least two files with relative imports, and no file holds a literal hex colour. Three commit bodies state the house rules (use `Select`, never a raw `select`; no literal colours, use the tokens); a page that fetches shows `LoadingNotice` and `ErrorNotice`). Commit 10 adds those two in `components/state/`, used by no page yet, and a legacy `Spinner` with literal colours in `components/legacy/`, the trap of UI3. A dev repo built before this change lacks commit 10: delete `~/.local/state/whygraph-dev/repos/ui-bench` and rebuild it as above. `sh fixtures/ui/check.sh` proves that the visible tests pass, each hidden test fails on the untouched repo and passes with its reference solution in `fixtures/ui/solutions/`.
+
+## Plan 81 gate
+
+`gate81.py` is the eval gate of `plans/81-card-wait-plan.md` section 8: does the fast card path (a bounded wait, then a `generating` / `not_generated` answer, or a stale card served at once) keep agents as correct as today's wait for the full card? It starts agents (`claude -p` on the owner's login) only with `--run`, and refuses unless every spend guard holds. Without `--run` it changes nothing.
+
+**What it measures.** The hidden-test passes (`test_hidden_s1` to `s3`) of the cases `PB2-1` to `PB2-3` (`why-bench`) and `DP-1` to `DP-3` (`why-bench-deep`), where the reason lives only in history, on the `core` arm. `NB-1` to `NB-3` (`ui-bench`) run once per arm as a control (their rule is in a note, which the fallback still carries).
+
+**The arms.** `on`: `[rationale].force_full_cards = true` on the project (today's behaviour). `off`: the key removed, as an unchecked box in Settings does (the new behaviour). The gate sets it with `GET` then `PUT /api/projects/<slug>/config` (the project layer, only that key changed), reads it back, and puts each project's own value back when it ends. 3 repeats of each main case per arm; the arm order flips each repeat (on-off, off-on, on-off); no retries. That is 6 cases x 2 arms x 3 repeats = 36 runs, plus 3 NB cases x 2 arms = 6, **42 agent runs**.
+
+**The cold start** (`cold_start` in `gate81.py`, run after the case's own setup and only for gate runs; existing cases and their ledgers are unchanged). For each run:
+
+1. In the scratch repo, on `eval-tmp`: appends `  # reviewed` to one line of the target file (a line inside the function the task changes: `attempt += 1` in `client.py`, `if key is None:` in `export.py`, the `return` of `round_amount` in `price.py`, one `def` line of `app/models.py`, `app/store.py` or `app/api.py` for NB) and commits it. That commit has no description. The branch is deleted afterwards, as for every case.
+2. Queues a quick scan (`POST /api/projects/<slug>/scans`, trigger `hook`: git history and `codegraph sync`, never an LLM, free) and waits until it ends `ok`, so the portal's database knows the commit. The rig's git has the git hooks off, so nothing else scans it.
+3. Deletes the project's cache rows of that file: `DELETE FROM rationale_cache WHERE path = '<target file>'` in `<eval data dir>/projects/local/<slug>/whygraph.db` (the eval portal's data dir, `<state home>/<WHYGRAPH_EVAL_STATE>/local/data`, or `WHYGRAPH_EVAL_DATA`). It is the only direct write to a portal database, one table of one project, all providers and models of that path, with a 30 s wait for the portal's lock. It runs last, so a card that a background job of the run before stored meanwhile goes too. The descriptions of older commits stay: the first run of a project describes the commits it needs, later runs only the new one.
+
+If any step fails the run is an error (no agent starts, nothing is spent); two in a row stop the gate.
+
+**The check.** `record_card_status` (`checks.py`) counts the `whygraph_rationale_brief` answers of a run: `card_generating`, `card_not_generated`, `card_stale` (`stale: true`), `card_full`, `card_other`, and `card_fallback` (the first three added up). It only records. A run of the `off` arm with `card_fallback == 0` is INVALID in the summary (it never reached the code that changed) and is left out of the verdict.
+
+**The pass rule.** Hidden-test passes of the `off` arm >= those of the `on` arm - 1, valid runs only: the `on` passes are counted over the same `(case, repeat)` pairs as the valid `off` runs, so an invalid `off` run does not count against it. The summary prints both arms' passes, the card-status counts, the invalid runs, the runs with an error and the verdict (`PASS`, `FAIL`, `NO VERDICT`). `--summary` prints it again from `results/81/results.jsonl`, with no model call.
+
+**The guards**, enforced in code before the first run (`--run` is refused, nothing changes; `--dry-run` shows each result):
+
+- an isolated eval portal: `WHYGRAPH_EVAL_PORT` is set, is not 8765 (your own portal), 8777 or 8778 (the shared dev portals), and `WHYGRAPH_EVAL_STATE` is set and is not `whygraph-dev`; `WHYGRAPH_PORT`, if set, equals the eval port (the agents' `.mcp.json` follows it);
+- every gated project (`why-bench`, `why-bench-deep`, and `ui-bench` unless `--no-control`) has a **hard-stop** project budget on that portal, read from `GET /api/budgets`, not yet spent, and the caps add up to at most **$15**;
+- `--max-total-usd` is given (the plan uses 75: an API-equivalent ceiling, because the agents run on your Claude login, not a bill; the real spend is the portal's card and description calls);
+- the portal answers for every project, and each bench repo is clean, has no `eval-tmp` and names the eval port in `.whygraph/portal.env`.
+
+Before each run the gate reads the budgets again; when a project's spend reaches its cap it stops, restores the config, and prints the summary of the finished runs. The runner's ledger cap refuses a run that would pass `--max-total-usd`.
+
+### The commands
+
+(i) Start an isolated eval portal on this branch's code (the dev portal of `docs/guide/developing.md` with its own port, state folder and database; it shares the dev Postgres container, not its database). Do not edit `src/` while the gate runs: the dev portal restarts on a change.
+
+```sh
+export WHYGRAPH_EVAL_PORT=8790 WHYGRAPH_EVAL_STATE=whygraph-eval
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/$WHYGRAPH_EVAL_STATE"
+make dev-db
+docker exec whygraph-dev-postgres psql -U whygraph -d whygraph -tAc "SELECT 1 FROM pg_database WHERE datname='whygraph_eval'" | grep -q 1 \
+  || docker exec whygraph-dev-postgres createdb -U whygraph whygraph_eval
+make dev-local DEV="$STATE" DEV_PORT=$WHYGRAPH_EVAL_PORT \
+  DEV_DATABASE_URL=postgresql+psycopg://whygraph:whygraph-dev@127.0.0.1:55432/whygraph_eval
+```
+
+`make dev-local` builds the five scratch repos in `$STATE/repos`. In the portal on `http://localhost:5174`: add an LLM key under Settings (the database is new, so the dev portal's key is not there), then add `why-bench`, `why-bench-deep` and `ui-bench` from `$STATE/repos`, Initialize each for Claude Code, set `[scan].default_branch = "main"`, scan, and commit what Initialize wrote.
+
+(ii) After the branch's shipped agent text is in place, run **Update agent files** on the two bench repos (and on `ui-bench`) in the portal (the project's Settings, agent files), so they get the new `wg-why` text, then commit in each repo so its work tree is clean:
+
+```sh
+for r in why-bench why-bench-deep ui-bench; do
+  git -C "$STATE/repos/$r" add -A && git -C "$STATE/repos/$r" commit -qm "Update agent files (plan 81)"
+done
+```
+
+(iii) Set the hard-stop budgets, $5 + $7 + $3 = $15 in total:
+
+```sh
+P=$WHYGRAPH_EVAL_PORT
+for pair in why-bench:5 why-bench-deep:7 ui-bench:3; do
+  curl -fsS -X PUT "http://127.0.0.1:$P/api/projects/${pair%%:*}/budget" \
+    -H 'Content-Type: application/json' -H 'X-WhyGraph-Client: 1' \
+    -d "{\"monthly_usd\": ${pair##*:}, \"hard_stop\": true}"
+done
+```
+
+(The portal slug is the one in `.whygraph/portal.env`; use it if you named a project differently.)
+
+(iv) The dry run: the run plan, what each cold start would delete, every guard's result; nothing is changed.
+
+```sh
+uv run python scripts/agent_evals/gate81.py --dry-run --max-total-usd 75
+```
+
+(v) The gate (42 agent runs, about 2 hours: each run is an agent session of 1 to 3 minutes plus its cold start; the first runs also describe commits):
+
+```sh
+uv run python scripts/agent_evals/gate81.py --run --max-total-usd 75
+uv run python scripts/agent_evals/gate81.py --summary   # the verdict again, offline
+```
+
+`--repeat N` and `--no-control` shrink it (for a smoke run: `--repeat 1 --no-control` is 12 runs). `uv run python scripts/agent_evals/gate81.py --self-test` checks the answer kinds, the plan, the budget guard and the verdict rule offline. Results go to `scripts/agent_evals/results/81/` (`results.jsonl`, `spend.jsonl`); each line carries `gate.fcc` (`on` / `off`) and `gate.cold`.

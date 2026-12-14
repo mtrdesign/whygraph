@@ -773,12 +773,14 @@ def _results_append(
     model: str,
     stage: int,
     deny_tools: tuple[str, ...] = (),
+    extra: dict[str, Any] | None = None,
 ) -> None:
     """Append one JSON line per attempt and case: the check results, for summaries.
 
     Each line carries ``arm``, the per-prompt ``runs`` (``duration_s``,
     ``num_turns``, tokens, cost), the totals as ``duration_s`` / ``num_turns``
-    and the ``metrics`` the recording checks stored.
+    and the ``metrics`` the recording checks stored. ``extra`` keys (the plan 81
+    gate's ``gate``) are added to every line.
     """
     ts = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     for attempt in attempts:
@@ -787,6 +789,7 @@ def _results_append(
             _ledger_append(
                 path,
                 {
+                    **(extra or {}),
                     "ts": ts,
                     "case": current.id,
                     "arm": arm,

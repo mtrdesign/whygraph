@@ -875,6 +875,69 @@ def record_card_wait() -> Check:
     return Check("card wait", fn, record=True)
 
 
+CARD_KINDS = ("generating", "not_generated", "stale", "full", "other")
+"""The kinds ``classify_card_answer`` returns, in the order the metrics list them."""
+
+
+def classify_card_answer(value: Any) -> str:
+    """Return the kind of one ``whygraph_rationale_brief`` answer (plan 81).
+
+    Parameters
+    ----------
+    value : object
+        The parsed JSON of the tool result, or ``None`` for text that is not JSON.
+
+    Returns
+    -------
+    str
+        ``generating`` or ``not_generated`` (the fallback answers, by
+        ``status``), ``stale`` (a card served at once with ``stale: true``),
+        ``full`` (a card with a ``target`` and none of those), or ``other``
+        (an error text, ``not_cached``, ``no_evidence``, anything else).
+    """
+    if not isinstance(value, dict):
+        return "other"
+    status = value.get("status")
+    if status in ("generating", "not_generated"):
+        return str(status)
+    if status is not None:
+        return "other"
+    if value.get("stale") is True:
+        return "stale"
+    return "full" if "target" in value else "other"
+
+
+def record_card_status() -> Check:
+    """Record how the ``whygraph_rationale_brief`` answers of the run split (plan 81 section 8).
+
+    Metrics: ``card_calls`` and one count per kind of
+    :func:`classify_card_answer`: ``card_generating``, ``card_not_generated``,
+    ``card_stale``, ``card_full``, ``card_other``, and ``card_fallback``
+    (the first three added up). It only records. The gate's summary marks a
+    run of the new-behaviour arm with ``card_fallback == 0`` invalid, because
+    such a run never reached the code that changed.
+    """
+
+    def fn(ctx: Context) -> Outcome:
+        counts = dict.fromkeys(CARD_KINDS, 0)
+        for transcript in ctx.all_transcripts():
+            for result in transcript.tool_results():
+                if "whygraph_rationale_brief" not in result.name:
+                    continue
+                counts[classify_card_answer(_json_or_none(result.text))] += 1
+        fallback = counts["generating"] + counts["not_generated"] + counts["stale"]
+        ctx.metrics["card_calls"] = sum(counts.values())
+        for kind, count in counts.items():
+            ctx.metrics[f"card_{kind}"] = count
+        ctx.metrics["card_fallback"] = fallback
+        return True, (
+            ", ".join(f"{kind} {count}" for kind, count in counts.items())
+            + f" ({fallback} fallback)"
+        )
+
+    return Check("card status", fn, record=True)
+
+
 def record_notes_proposed() -> Check:
     """Record how many ``whygraph_propose_note`` calls the run made (``notes_proposed``)."""
 

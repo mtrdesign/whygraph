@@ -20,7 +20,7 @@ The tools are on the `whygraph` MCP server.
 4. Do not call the tool again for the same target. A new card can take one or two minutes.
    - If the `status` is `generating` or `not_generated`, the card is not ready. Use the notes and the `commits` of the answer.
    - Then skip step 6 for that target.
-   - If a card has `stale: true`, also read the commits in `changed_since`.
+   - If a card has `changed_since`, also read those commits.
 5. If a call returns an error, write "no card" for that target. Then go to the next target.
 6. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that target.
 7. When the task adds a behaviour or brings one back, call `whygraph_search_history` one time. Give the behaviour in a few words.

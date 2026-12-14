@@ -49,7 +49,7 @@ RATIONALE_BRIEF_DESCRIPTION = (
     "Target: `qualified_name` (CodeGraph's bare or `Class::method` form, not "
     "dotted) or `path` + `line_start` / `line_end`. "
     "`force_refresh=True` regenerates; `cached_only=True` never generates. "
-    "`status: generating`: no card yet. `stale`: see `changed_since`. "
+    "`status: generating`: no card yet. `changed_since`: read those commits. "
     "Each constraint and risk has a `basis`: `quoted` (a source in `refs` "
     "holds `quote`), `cited`, `inferred` (the model's reading of the diffs, "
     "not a recorded statement) or `unknown` (old card). `notes`: team notes. "

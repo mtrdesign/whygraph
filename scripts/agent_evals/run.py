@@ -87,7 +87,14 @@ from pathlib import Path
 from typing import Any
 
 from cases import ARMS, CASES, GIT_IDENTITY, Case, Workspace, validate
-from checks import SETUP_REF, Context, RunResult, load_transcripts
+from checks import (
+    SETUP_REF,
+    Context,
+    RunResult,
+    first_turn_counts,
+    load_transcripts,
+    needs_followup,
+)
 
 from whygraph.agents import apply_claude_hooks
 
@@ -107,6 +114,8 @@ RESULTS_DIR = ROOT / "scripts" / "agent_evals" / "results" / "66"
 # Ignored files the plain arm moves aside for a run (relative to the repo).
 ASIDE_PATHS = (".claude/settings.local.json", ".whygraph/ui-inventory.md")
 RUN_TIMEOUT_S = 3600
+# A conditional follow-up is sent only while this much of the case budget is left.
+FOLLOWUP_MIN_BUDGET = 0.5
 LATEST_STAGE = 5
 # Environment of every ``claude -p``; a case's ``env`` overrides it.
 # - ``CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`` (documented, Claude Code >= 2.1.182):
@@ -596,6 +605,7 @@ class Attempt:
     metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
     error: str | None = None
     refused: str | None = None
+    followup: bool = False
 
     def failed(self, case_id: str) -> bool:
         """Return whether this attempt failed for one case id."""
@@ -647,7 +657,9 @@ def run_attempt(
             # The session's whole cost as its last JSON result reported it: a
             # resumed run reports the earlier prompts' spend too.
             session_total = 0.0
-            for index, template in enumerate(case.prompts):
+            # The conditional follow-up is appended while the loop runs.
+            prompts = list(case.prompts)
+            for index, template in enumerate(prompts):
                 budget = round(case.budget - spent, 2)
                 if budget <= 0:
                     attempt.error = f"case budget ${case.budget:.2f} spent before prompt {index + 1}"
@@ -720,6 +732,16 @@ def run_attempt(
                 )
                 attempt.runs.append(run)
                 spent += run.cost
+                if (
+                    case.followup
+                    and index == len(case.prompts) - 1
+                    and case.budget - spent > FOLLOWUP_MIN_BUDGET
+                    and needs_followup(workspace.dir, attempt.runs)
+                ):
+                    # The first turn ended with no change (the path offer):
+                    # one resumed prompt answers it, in the same attempt.
+                    prompts.append(case.followup)
+                    attempt.followup = True
             if attempt.refused or attempt.error:
                 return attempt
             ctx = Context(workspace.dir, attempt.runs)
@@ -729,6 +751,13 @@ def run_attempt(
                 outcomes.append(CheckResult(check.name, ok, detail, check.record))
             attempt.results[case.id] = outcomes
             attempt.metrics[case.id] = dict(ctx.metrics)
+            if case.followup:
+                edits, asks = first_turn_counts(attempt.runs[0])
+                attempt.metrics[case.id].update(
+                    path_offer_followup=int(attempt.followup),
+                    first_turn_edits=edits,
+                    first_turn_ask_tool=asks,
+                )
             _keep_plans(
                 workspace.dir, out, f"{case.id}-r{args.current_repeat}-a{attempt_no}"
             )
@@ -915,6 +944,36 @@ def stage_skip_reason(case: Case, stage: int) -> str | None:
     return f"every check needs stage >= {lowest}, and --stage is {stage}"
 
 
+def followup_self_test() -> list[str]:
+    """Check the follow-up decision offline with fake first-run results.
+
+    Returns
+    -------
+    list of str
+        One line per failed assertion, empty when all held.
+    """
+    from checks import followup_decision
+
+    problems = []
+    with_session = [RunResult("p", session_id="s1")]
+    no_session = [RunResult("p")]
+    if not followup_decision([], with_session):
+        problems.append("no change and a session id must follow up")
+    if followup_decision(["app/models.py"], with_session):
+        problems.append("a changed workspace must not follow up")
+    if followup_decision([], no_session) or followup_decision([], []):
+        problems.append("a run with no session id cannot follow up")
+    edits = RunResult("p")
+    if first_turn_counts(edits) != (0, 0):
+        problems.append("a run with no transcript counts 0 edits and 0 asks")
+    for case in CASES:
+        if bool(case.followup) != (case.id[:3] in ("NB-", "NX-")):
+            problems.append(f"{case.id}: followup is on only for the NB and NX cases")
+        if case.followup and not (case.resume and case.resumes(len(case.prompts))):
+            problems.append(f"{case.id}: the follow-up would not resume the session")
+    return problems
+
+
 def dry_run(cases: list[Case], args: argparse.Namespace) -> int:
     """Report what would run, and why anything would not. Calls no model.
 
@@ -930,7 +989,7 @@ def dry_run(cases: list[Case], args: argparse.Namespace) -> int:
     int
         0 when every fixture is in place, otherwise 1.
     """
-    problems = validate()
+    problems = validate() + followup_self_test()
     for problem in problems:
         print(f"FIXTURE PROBLEM: {problem}")
     total = 0.0
@@ -961,11 +1020,16 @@ def dry_run(cases: list[Case], args: argparse.Namespace) -> int:
                     if case.prompt_turns
                     else []
                 ),
+                *([", conditional follow-up after no change"] if case.followup else []),
                 *(
                     [
                         ", resumes prompts "
                         + str(
-                            [i + 1 for i in range(len(case.prompts)) if case.resumes(i)]
+                            [
+                                i + 1
+                                for i in range(len(case.prompts) + bool(case.followup))
+                                if case.resumes(i)
+                            ]
                         )
                     ]
                     if case.resume

@@ -229,6 +229,29 @@ class CodeGraph:
         ).fetchone()
         return int(row[0]) if row else 0
 
+    def symbol_paths(self, qualified_name: str, limit: int = 5) -> list[str]:
+        """The files that define ``qualified_name``, for an error that names them.
+
+        Parameters
+        ----------
+        qualified_name : str
+            The name, e.g. ``"Class::method"``.
+        limit : int, optional
+            Maximum number of paths (default 5).
+
+        Returns
+        -------
+        list[str]
+            Distinct repository-relative paths, sorted; empty when the graph
+            has no such name.
+        """
+        rows = self._conn.execute(
+            "SELECT DISTINCT file_path FROM nodes WHERE qualified_name = ? "
+            "ORDER BY file_path LIMIT ?",
+            (qualified_name, limit),
+        ).fetchall()
+        return [row[0] for row in rows]
+
     def file_hash(self, path: str) -> str | None:
         """The sha256 CodeGraph recorded for a file when it last indexed it.
 

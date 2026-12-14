@@ -10,14 +10,15 @@ This module owns:
 
 - :class:`Target` — the dataclass itself.
 - :func:`resolve_target` — the central input validator that funnels both
-  targeting modes (``qualified_name`` vs ``(path, line_start, line_end)``)
-  into a single :class:`Target`.
+  targeting modes (``qualified_name``, optionally narrowed by ``path``, vs
+  ``(path, line_start, line_end)``) into a single :class:`Target`.
 - :func:`target_dict` — the JSON-payload serializer.
 - :func:`repo_root` — repository-root resolution, kept here because
   :func:`resolve_target` calls it to feed CodeGraph lookups and the
   feature modules call it for the same reason.
 
-Imports :mod:`whygraph.mcp.errors` for :class:`WhyGraphError`; imports no
+Imports :mod:`whygraph.mcp.errors` for :class:`WhyGraphError` and
+:mod:`whygraph.mcp.descriptions` for the inputs' schema text; imports no
 feature module, so it never closes an import cycle.
 """
 
@@ -25,9 +26,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import posixpath
 import shutil
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Annotated
+
+from pydantic import Field
 
 from whygraph.core import _resolve_root, get_config
 from whygraph.core.safe_paths import UnsafePathError, check_inside
@@ -41,6 +46,7 @@ from whygraph.services.codegraph import (
 )
 from whygraph.services.git.credentials import pass_through_env
 
+from .descriptions import TARGET_NAME_HELP, TARGET_PATH_HELP
 from .errors import WhyGraphError
 
 _log = logging.getLogger(__name__)
@@ -50,6 +56,12 @@ RESYNC_TIMEOUT_SEC = 30.0
 
 RESYNC_LOCK_WAIT_SEC = 5.0
 """How long a tool call waits for another call's re-sync of the same repo."""
+
+QualifiedNameInput = Annotated[str | None, Field(description=TARGET_NAME_HELP)]
+"""A target tool's ``qualified_name`` input, with its schema description."""
+
+PathInput = Annotated[str | None, Field(description=TARGET_PATH_HELP)]
+"""A target tool's ``path`` input, with its schema description."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,14 +129,19 @@ def resolve_target(
 ) -> Target:
     """Validate a tool's targeting arguments into a :class:`Target`.
 
-    Exactly one targeting mode must be supplied: a ``qualified_name`` (a
-    dotted symbol name, resolved to a file/line range via CodeGraph), or
-    the explicit ``(path, line_start, line_end)`` triple.
+    One targeting mode is enough: a ``qualified_name`` (a symbol name,
+    resolved to a file/line range via CodeGraph), or the explicit
+    ``(path, line_start, line_end)`` triple. With a ``qualified_name`` the
+    name wins: a ``path`` beside it only narrows the lookup to that file
+    (which also picks one definition of a name several files define), and
+    ``line_start`` / ``line_end`` are ignored.
 
     Parameters
     ----------
     path, line_start, line_end : str, int, int or None
-        The explicit-range targeting mode. All three required together.
+        The explicit-range targeting mode. All three required together
+        without a ``qualified_name``; with one, ``path`` narrows the lookup
+        and the lines are ignored.
     qualified_name : str or None
         The symbol-name targeting mode.
 
@@ -136,11 +153,19 @@ def resolve_target(
     Raises
     ------
     WhyGraphError
-        If both modes or neither mode is supplied, if the line range is
-        invalid, or if CodeGraph cannot resolve ``qualified_name``.
+        ``bad_target`` if no mode is complete, if the line range is invalid,
+        or if a narrowing ``path`` is outside the repository;
+        ``symbol_not_found`` if CodeGraph has no ``qualified_name`` (in
+        ``path``, when given: the message then names the files that define
+        it); ``not_indexed`` without a CodeGraph index.
 
     Notes
     -----
+    The narrowing ``path`` is compared with the index's repo-relative paths
+    as a string (a leading ``./`` and an absolute path inside the root are
+    normalised; letter case is kept, as git and CodeGraph keep it). It is
+    never read: the target's path is the indexed symbol's own.
+
     A ``qualified_name`` lookup first checks that the symbol's file still
     has the content CodeGraph indexed (sha256 vs ``files.content_hash``).
     If it changed, the index is re-synced (``codegraph sync``, bounded -
@@ -150,20 +175,26 @@ def resolve_target(
     target is marked :attr:`Target.index_stale`.
     """
     if qualified_name:
-        if path or line_start or line_end:
-            raise WhyGraphError(
-                "pass either qualified_name OR (path, line_start, line_end), not both",
-                code="bad_target",
-            )
         root = repo_root()
+        in_file = _repo_relative(root, path) if path else None
         codegraph_db = get_config().codegraph_db
+        elsewhere: list[str] = []
         try:
             with CodeGraph.for_repository(root, codegraph_db=codegraph_db) as graph:
-                symbol = graph.symbol(qualified_name)
+                symbol = _lookup(graph, qualified_name, in_file)
                 stale = symbol is not None and _is_stale(graph, root, symbol)
+                if symbol is None and in_file is not None:
+                    elsewhere = graph.symbol_paths(qualified_name)
         except CodeGraphError as exc:
             raise WhyGraphError.wrap(
                 "qualified_name targeting needs CodeGraph", exc, code="not_indexed"
+            )
+        if symbol is None and elsewhere:
+            raise WhyGraphError(
+                f"qualified_name {qualified_name!r} is not defined in {in_file!r}; "
+                f"CodeGraph has it in {', '.join(repr(p) for p in elsewhere)}. "
+                "Pass that path, or the name alone",
+                code="symbol_not_found",
             )
         if symbol is None:
             raise WhyGraphError(
@@ -172,7 +203,9 @@ def resolve_target(
             )
         index_stale = False
         if stale:
-            resynced, fresh = _resync_and_lookup(root, codegraph_db, qualified_name)
+            resynced, fresh = _resync_and_lookup(
+                root, codegraph_db, qualified_name, in_file
+            )
             if resynced is not None:
                 symbol = resynced
             index_stale = not fresh
@@ -201,7 +234,9 @@ def resolve_target(
     )
 
 
-def indexed_symbol_target(qualified_name: str) -> Target | None:
+def indexed_symbol_target(
+    qualified_name: str, path: str | None = None
+) -> Target | None:
     """The range CodeGraph's index holds for ``qualified_name``, as it stands.
 
     Unlike :func:`resolve_target` there is no freshness check and no
@@ -213,6 +248,10 @@ def indexed_symbol_target(qualified_name: str) -> Target | None:
     ----------
     qualified_name : str
         The dotted symbol name.
+    path : str, optional
+        A repo-relative file that should define it: its definition there is
+        preferred (a name several files define), else the name alone
+        decides, as without ``path``. Never an error.
 
     Returns
     -------
@@ -223,7 +262,9 @@ def indexed_symbol_target(qualified_name: str) -> Target | None:
         with CodeGraph.for_repository(
             repo_root(), codegraph_db=get_config().codegraph_db
         ) as graph:
-            symbol = graph.symbol(qualified_name)
+            symbol = graph.symbol_in_file(qualified_name, path) if path else None
+            if symbol is None:
+                symbol = graph.symbol(qualified_name)
     except CodeGraphError:
         return None
     if symbol is None:
@@ -234,6 +275,35 @@ def indexed_symbol_target(qualified_name: str) -> Target | None:
         line_end=symbol.end_line,
         qualified_name=qualified_name,
     )
+
+
+def _repo_relative(root: Path, path: str) -> str:
+    """``path`` in CodeGraph's form: repo-relative POSIX, no ``./`` or ``//``.
+
+    An absolute path inside ``root`` is made relative to it. Pure string
+    work, never a read; ``bad_target`` for a path that leaves the root.
+    """
+    given = PurePosixPath(path.strip())
+    if given.is_absolute():
+        for base in dict.fromkeys((root.as_posix(), root.resolve().as_posix())):
+            try:
+                given = given.relative_to(base)
+                break
+            except ValueError:
+                continue
+        else:
+            raise WhyGraphError("path must be inside the repository", code="bad_target")
+    rel = posixpath.normpath(given.as_posix())
+    if rel in (".", "..") or rel.startswith("../"):
+        raise WhyGraphError("path must be inside the repository", code="bad_target")
+    return rel
+
+
+def _lookup(graph: CodeGraph, qualified_name: str, path: str | None) -> Symbol | None:
+    """``qualified_name`` in ``path`` when given, else its first indexed row."""
+    if path is None:
+        return graph.symbol(qualified_name)
+    return graph.symbol_in_file(qualified_name, path)
 
 
 def _is_stale(graph: CodeGraph, root: Path, symbol: Symbol) -> bool:
@@ -258,9 +328,14 @@ def _is_stale(graph: CodeGraph, root: Path, symbol: Symbol) -> bool:
 
 
 def _resync_and_lookup(
-    root: Path, codegraph_db: Path | None, qualified_name: str
+    root: Path,
+    codegraph_db: Path | None,
+    qualified_name: str,
+    path: str | None = None,
 ) -> tuple[Symbol | None, bool]:
     """Re-sync CodeGraph for ``root`` and look ``qualified_name`` up again.
+
+    The lookup is narrowed to ``path`` when given, as in :func:`resolve_target`.
 
     Bounded, because it runs inside a tool call: only with a local
     ``codegraph`` binary (never the Docker fallback), only an incremental
@@ -287,7 +362,7 @@ def _resync_and_lookup(
             if not held:
                 return None, False
             with CodeGraph.for_repository(root, codegraph_db=codegraph_db) as graph:
-                symbol = graph.symbol(qualified_name)
+                symbol = _lookup(graph, qualified_name, path)
                 if symbol is not None and not _is_stale(graph, root, symbol):
                     return symbol, True
             refresh_codegraph_index(
@@ -298,7 +373,7 @@ def _resync_and_lookup(
                 env=pass_through_env(),
             )
             with CodeGraph.for_repository(root, codegraph_db=codegraph_db) as graph:
-                symbol = graph.symbol(qualified_name)
+                symbol = _lookup(graph, qualified_name, path)
                 # A sync that exits 0 without re-indexing the file leaves it stale.
                 return symbol, symbol is not None and not _is_stale(graph, root, symbol)
     except CodeGraphError as exc:  # includes CodeGraphBootstrapError

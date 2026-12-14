@@ -817,6 +817,14 @@ def summarize(lines: list[dict]) -> tuple[str, str]:
             )
     out.append("")
     out.append(
+        "Path-offer follow-ups (NB control runs that ended their first turn with no change): "
+        + "; ".join(
+            f"{fcc} {sum(int((r.get('metrics') or {}).get('path_offer_followup') or 0) for r in group(fcc, set(CONTROL_CASES)))} "
+            f"of {len(group(fcc, set(CONTROL_CASES)))}"
+            for fcc in ("on", "off")
+        )
+    )
+    out.append(
         "Per case and arm (hidden passes of runs): "
         + "; ".join(
             f"{case} {fcc} {sum(_hidden_ok(r) for r in rows)}/{len(rows)}"
@@ -1150,6 +1158,10 @@ def self_test() -> int:
     _, verdict = summarize(lines)
     assert verdict == "FAIL"  # off 1 of 4; on 4 over the same pairs; 1 < 3
     assert summarize([])[1] == "NO VERDICT"
+    followed = line("NB-1", "on", 1, True, 0)
+    followed["metrics"]["path_offer_followup"] = 1
+    assert "on 1 of 1" in summarize([followed])[0]
+    assert not rig.followup_self_test()
 
     for case_id in (*MAIN_CASES, *CONTROL_CASES):
         assert case_id in COLD_TARGETS and any(c.id == case_id for c in CASES), case_id

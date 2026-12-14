@@ -685,6 +685,28 @@ def _changed_paths(ctx: Context) -> list[str]:
     return sorted(set(changed) | set(new))
 
 
+def followup_decision(changed: list[str], runs: list[RunResult]) -> bool:
+    """Return whether the first turn ended without a change and can be resumed.
+
+    The signal is the git state of the workspace (``changed``, from
+    :func:`_changed_paths`): an agent that edited anything is finished and is
+    not prodded into more edits. A run with no session id cannot be resumed.
+    """
+    return not changed and bool(runs) and bool(runs[-1].session_id)
+
+
+def needs_followup(workdir: Path, runs: list[RunResult]) -> bool:
+    """Return :func:`followup_decision` for the work directory of a case."""
+    return followup_decision(_changed_paths(Context(workdir, runs)), runs)
+
+
+def first_turn_counts(run: RunResult) -> tuple[int, int]:
+    """Return the ``Edit`` / ``Write`` calls and the ``AskUserQuestion`` calls of one run."""
+    names = [u.name for t in run.transcripts for u in t.tool_uses()]
+    edits = sum(n in ("Edit", "Write", "MultiEdit") for n in names)
+    return edits, sum(n == "AskUserQuestion" for n in names)
+
+
 def _glob_re(glob: str) -> re.Pattern[str]:
     """Return the regex of a path glob: ``**`` crosses ``/``, ``*`` and ``?`` do not."""
     out, i = "", 0

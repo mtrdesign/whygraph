@@ -52,7 +52,14 @@ from .notes import NoteView, notes_for_target
 from .plans import attach_linked_plans, card_plan_shas, guarded_plans_for
 from .structured import structured
 from .errors import WhyGraphError, log_tool_errors
-from .targets import Target, repo_root, resolve_target, target_dict
+from .targets import (
+    PathInput,
+    QualifiedNameInput,
+    Target,
+    repo_root,
+    resolve_target,
+    target_dict,
+)
 from .evidence import (
     DescribeOutcome,
     EvidenceResult,
@@ -3209,10 +3216,10 @@ def card_read_outcome(answer: dict[str, Any], *, linked: bool = False) -> str:
 
 
 def _rationale_brief_tool(
-    path: str | None = None,
+    path: PathInput = None,
     line_start: int | None = None,
     line_end: int | None = None,
-    qualified_name: str | None = None,
+    qualified_name: QualifiedNameInput = None,
     force_refresh: bool = False,
     cached_only: bool | None = None,
     intent: IntentInput = None,

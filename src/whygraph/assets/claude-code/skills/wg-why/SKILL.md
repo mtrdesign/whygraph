@@ -14,6 +14,7 @@ The tools are on the `whygraph` MCP server.
 ## Steps
 
 1. Choose the targets: the skill argument, or the symbols that you will change. Use 3 targets at most.
+   - One form is enough for a target: a `qualified_name`, or a `path` with `line_start` and `line_end`.
 2. Call `whygraph_rationale_brief` for all targets in one message. Then the calls run at the same time.
 3. Give `intent: "edit"` before you change code. Give `intent: "explain"` when the user asks why.
    - Give `intent: "plan"` when you write a plan.

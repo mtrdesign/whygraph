@@ -34,10 +34,10 @@ run several calls at once.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `path` | str | - | Source file path, relative to the repo root. |
-| `line_start` | int | - | First line of the chunk (1-indexed, inclusive). |
-| `line_end` | int | - | Last line of the chunk (1-indexed, inclusive). |
-| `qualified_name` | str | - | Fully-qualified symbol name. Use instead of `path`/lines when you know the symbol. CodeGraph resolves it to a file/line range. |
+| `path` | str | - | Source file path, relative to the repo root. Beside `qualified_name` it only narrows the name to this file. |
+| `line_start` | int | - | First line of the chunk (1-indexed, inclusive). Ignored beside `qualified_name`. |
+| `line_end` | int | - | Last line of the chunk (1-indexed, inclusive). Ignored beside `qualified_name`. |
+| `qualified_name` | str | - | CodeGraph's symbol name (bare, or `Class::method`; never dotted). Enough on its own: CodeGraph resolves it to a file/line range. |
 | `limit` | int | `10` | Cap on the number of commits returned, 1 to 100. |
 | `detail` | `"compact"` \| `"full"` | `"compact"` | How much of each item to return - see [Evidence items](#evidence-items). |
 | `describe` | bool | `true` | Generate missing commit descriptions (bounded, see below). `false` never calls an LLM. |
@@ -46,6 +46,15 @@ Returns `{ "target": {...}, "evidence": [ ... ], "describing": 0 }`, newest firs
 `pull_requests` / `issues` maps with `detail="full"`). The items are
 described under [Evidence items](#evidence-items); `lines` is a list of `[start, end]` working-tree
 ranges the commit owns within the queried range, set on `blame` items and `null` otherwise.
+
+**One target form is enough:** `qualified_name`, or `path` with `line_start` and `line_end`. You may
+pass both, and the name wins. A `path` beside it narrows the lookup to that file, which picks one
+definition of a name that several files define; when that file does not define the name, the call
+fails with `symbol_not_found` and the message names the files that do. Lines beside a name are
+ignored. The `path` is repo-relative (a leading `./` or an absolute path inside the repo is accepted)
+and compared in its exact letter case, as git and CodeGraph keep it. A name with its own file is the
+same target as the name alone, so both read and write the same cached card. The same rules apply to
+[`whygraph_rationale_brief`](#whygraph_rationale_brief).
 
 With `qualified_name`, the symbol's file is first checked against the CodeGraph index: if it changed
 since it was indexed (you edited it and have not scanned yet), the index is re-synced and the symbol
@@ -261,10 +270,10 @@ idempotent and open-world (a miss calls the project's LLM provider).
 
 | Parameter | Type | Description |
 |---|---|---|
-| `path` | str | Source file path, relative to the repo root. |
-| `line_start` | int | First line of the chunk. |
-| `line_end` | int | Last line of the chunk. |
-| `qualified_name` | str | Fully-qualified symbol name, instead of `path`/lines. |
+| `path` | str | Source file path, relative to the repo root. Beside `qualified_name` it only narrows the name to this file. |
+| `line_start` | int | First line of the chunk. Ignored beside `qualified_name`. |
+| `line_end` | int | Last line of the chunk. Ignored beside `qualified_name`. |
+| `qualified_name` | str | CodeGraph's symbol name, enough on its own (see [one target form](#whygraph_evidence_for)). |
 | `force_refresh` | bool (default `false`) | Skip the cache and generate a new card (still stored; the same permission and budget checks apply). |
 | `intent` | `explain`, `edit`, `refactor`, `delete`, `review` or `plan` (optional) | The task the card is for. Under the project's `auto` depth it picks the level (see [Depth and intent](#depth-and-intent)). |
 | `depth` | `low` or `medium` (optional) | A level instead of `auto`. Capped at the project's ceiling, never refused. Omit it unless the card's `deeper` says the next level adds what the task needs. |
@@ -602,9 +611,9 @@ prefix.
 
 | Code | Scope | Meaning | What to do |
 |---|---|---|---|
-| `bad_target` | - | The target is malformed: both `qualified_name` and `path` were given, a required line is missing, or the lines are out of range. | Pass either `qualified_name` or `path` with `line_start` / `line_end`. |
+| `bad_target` | - | The target is malformed: no `qualified_name` and a `path` without both lines, lines out of range, or a `path` beside a `qualified_name` that is outside the repo. | Pass `qualified_name`, or `path` with `line_start` / `line_end`. One form is enough. |
 | `not_indexed` | - | A `qualified_name` was given but the project's CodeGraph index cannot be read. | Use `path` and lines instead, or scan the project from the WhyGraph portal. |
-| `symbol_not_found` | - | The `qualified_name` is not in the CodeGraph index. | Check the name (bare form, or `Class::method`), or use `path` and lines. |
+| `symbol_not_found` | - | The `qualified_name` is not in the CodeGraph index, or not in the `path` given beside it (the message then names the files that define it). | Check the name (bare form, or `Class::method`), pass a file the message names or the name alone, or use `path` and lines. |
 | `blame_failed` | - | `git blame` failed on the target file. | The file may be untracked or the repository damaged; try another target. |
 | `no_evidence` | - | The lines map to no scanned commit. | Scan the project from the WhyGraph portal, then retry. |
 | `generation_not_permitted` | - | No card is cached and your role on the project (viewer) cannot generate one. | Ask a contributor or admin to generate the card. |

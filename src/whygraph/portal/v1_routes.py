@@ -17,7 +17,8 @@ that project's context. Every answer carries ``project`` - the
   with a git budget of :data:`GIT_BUDGET` blame calls, then the lazy
   description backfill within the org's description budget.
 * ``POST /rationale`` - when ``target.qualified_name`` is in the
-  platform's own CodeGraph index (no freshness check, no re-sync), the
+  platform's own CodeGraph index (no freshness check, no re-sync; its
+  definition in ``target.path`` first, when that file defines it), the
   card is built from **the platform's** range and its own
   :func:`~whygraph.mcp.evidence.collect_evidence` of it - exactly what the
   Explorer does - so every checkout shares one cache row and the hunks are
@@ -588,7 +589,7 @@ def post_rationale(
     status = _status(project, principal)
     with _heavy_slot(state, project.org_id), _mapped_errors():
         name = body.target.qualified_name
-        target = indexed_symbol_target(name) if name else None
+        target = indexed_symbol_target(name, body.target.path) if name else None
         scope = None
         own_range = target is not None
         if own_range:

@@ -47,7 +47,14 @@ from .descriptions import (
 )
 from .structured import structured
 from .errors import WhyGraphError, log_tool_errors
-from .targets import Target, repo_root, resolve_target, target_dict
+from .targets import (
+    PathInput,
+    QualifiedNameInput,
+    Target,
+    repo_root,
+    resolve_target,
+    target_dict,
+)
 
 # Cap on how many rounds of "blame returned a boring commit; ignore it
 # and try again" the collector will run. Each round is one extra git
@@ -2642,10 +2649,10 @@ def evidence_payload(
 
 
 def whygraph_evidence_for(
-    path: str | None = None,
+    path: PathInput = None,
     line_start: int | None = None,
     line_end: int | None = None,
-    qualified_name: str | None = None,
+    qualified_name: QualifiedNameInput = None,
     limit: Annotated[int, Field(ge=1, le=100)] = 10,
     detail: Detail = "compact",
     describe: bool = True,

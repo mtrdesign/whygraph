@@ -151,3 +151,18 @@ def test_the_history_search_is_in_the_skills_that_use_it() -> None:
     assert "mcp__whygraph__whygraph_search_history" in (deep / "SKILL.md").read_text(
         encoding="utf-8"
     )
+
+
+def test_the_card_wait_wording_is_in_the_skills() -> None:
+    """Plan 81: wg-why names the card-less statuses; planning reads full cards."""
+    assets = files("whygraph") / "assets"
+    for tree in ("claude-code", "cursor"):
+        text = (assets / tree / "skills" / "wg-why" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        for word in ("generating", "not_generated", "changed_since", 'intent: "plan"'):
+            assert word in text, (tree, word)
+    planning = (
+        assets / "claude-code" / "skills" / "wg-plan-deep" / "planning.md"
+    ).read_text(encoding="utf-8")
+    assert 'whygraph_rationale_brief` with `intent: "plan"`' in planning

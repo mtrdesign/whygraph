@@ -2920,7 +2920,8 @@ INTENT_HELP = (
     "level up for a symbol with many callers, one down near the budget "
     "limit, never above medium. review also "
     "accepts a cached card of any depth and makes cached_only default to "
-    "true. Omit when none fits."
+    "true. edit, refactor or delete may return `status: generating` after "
+    "about 10 s. Omit when none fits."
 )
 """The ``intent`` input's description (the tool's ``inputSchema``)."""
 

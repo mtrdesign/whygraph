@@ -22,7 +22,7 @@ Code and history answer a question about facts. Do not ask the user such a quest
 1. Tell the user about uncommitted changes in the repository.
 2. Find the main symbols of the task with `codegraph_search`.
 3. Call `codegraph_impact` for each symbol that the task changes.
-4. Call `whygraph_rationale_brief` with `intent: "edit"` for each of these symbols. Send the calls in one message.
+4. Call `whygraph_rationale_brief` with `intent: "plan"` for each of these symbols. Send the calls in one message.
 5. If a call returns an error, write "no card" for that symbol.
 6. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that symbol.
 7. Call `whygraph_search_history` one time for each behaviour that the task adds.

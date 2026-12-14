@@ -612,6 +612,8 @@ def test_tools_carry_titles_annotations_and_server_instructions() -> None:
     assert WHYGRAPH_INSTRUCTIONS.startswith("WhyGraph")
     assert "`partial: true`" in WHYGRAPH_INSTRUCTIONS
     assert len(WHYGRAPH_INSTRUCTIONS) <= 2200
+    assert "`status: generating`" in WHYGRAPH_INSTRUCTIONS
+    assert "generating" in brief and "changed_since" in brief
     assert "`plans`: plans that built this code." in brief
     assert "`plans` lists committed plans" in tools["whygraph_area_history"].description
     assert "plans" not in tools["whygraph_evidence_for"].description

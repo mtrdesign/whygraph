@@ -177,8 +177,8 @@ A card read for `edit`, `refactor` or `delete` does not wait for a cold card: wh
 `rationale_fast` capability in `GET /api/v1/meta`, your portal sends a `fast` flag and the platform
 answers after at most 10 seconds, with the card or with the commits and `status: "generating"`, and
 finishes the card in the background. It also serves a slightly stale or shallow card at once. That uses
-the platform project's **Force full rationale cards** setting, which shows read-only in your Settings and
-decides for every linked teammate. An older platform or portal waits for the full card, as before. See
+the platform project's **Force full rationale cards** setting. A platform project admin sets it on the
+platform; your local Settings do not show it, and its value decides for every linked teammate. An older platform or portal waits for the full card, as before. See
 [Fast intents](../reference/mcp.md#fast-intents).
 
 Which depth a card is built at is the platform's choice too: the project's **Depth** and **Ceiling**

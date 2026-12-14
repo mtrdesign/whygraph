@@ -85,8 +85,8 @@ reads or writes. You can also call it yourself, for example
    the card is finished in the background (generating can take one or two minutes on code that has no
    cached description). With `intent: "explain"` or `"plan"` the call waits for the full card. Each
    generation costs an LLM call that counts against the project's [budget](../portal/usage.md). The skill
-   does not call the tool again for the same target; it uses the commits and the notes, and says when a
-   card is `stale`. `/wg-plan-deep` reads its cards with `intent: "plan"`, so it waits for the full card.
+   does not call the tool again for the same target; it uses the commits and the notes, and, when a card has
+   `changed_since`, also reads those commits. `/wg-plan-deep` reads its cards with `intent: "plan"`, so it waits for the full card.
 4. A call that fails (a role, a budget, no evidence, a platform refusal) becomes "no card" for that
    target, and the skill goes on. A card with no constraint and no risk gets one
    `whygraph_evidence_for` call.

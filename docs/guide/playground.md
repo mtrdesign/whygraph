@@ -137,7 +137,8 @@ above your organization's is disabled. A depth above the ceiling is capped. **Fo
 cards** makes an agent's card read wait for the whole card instead of returning after about 10 seconds
 with the commits (see [Fast intents](../reference/mcp.md#fast-intents)). See
 [Configuration](../reference/configuration.md#rationale-depth). A [linked](../portal/platform-projects.md)
-project shows these read-only, from the platform.
+project shows Depth and Ceiling read-only, from the platform; **Force full rationale cards** is set on the
+platform project only.
 
 ### Notes { #notes }
 

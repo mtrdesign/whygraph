@@ -397,7 +397,7 @@ and `cached_only` are unchanged. There is no input that sets the wait.
 
 If the card is stored within the 10 seconds, it is returned as usual. If not, the call answers at once
 with a card-less result, and the generation goes on in the background, so the next read of the same
-target is a cache hit:
+target is a cache hit (callers whose lines have the same commits share one background generation):
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -416,7 +416,8 @@ beyond that answers `not_generated` with `busy`.
 
 **A card that can be served at once.** For the same three intents, a card whose lines gained 1 to 3
 commits since it was written is returned immediately with `stale: true` and `changed_since` (the new
-commits, in the shape of `commits`). A card that is only shallower than the level asked for, or
+commits, in the shape of `commits`). `changed_since` is present only on a card served at once for these
+intents; a `cached_only` or `review` card can have `stale: true` without it. A card that is only shallower than the level asked for, or
 `context_stale`, is returned immediately as it is. In both cases `completing` says whether a background
 regeneration was started; a caller who may not spend (a viewer, or a hard budget stop) gets the card
 with `completing: false`.

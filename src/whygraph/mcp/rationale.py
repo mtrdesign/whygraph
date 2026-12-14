@@ -730,6 +730,18 @@ def _head_sha() -> str:
     return head if head and _FULL_SHA.fullmatch(head) else ""
 
 
+def _evidence_head(evidence_head: str | None) -> str:
+    """The caller's ``evidence_head``, or ``HEAD`` read now when it passed none.
+
+    A caller that collected the evidence with
+    :func:`~whygraph.mcp.evidence.collect_evidence_result` passes the
+    ``HEAD`` read before its blame (``""`` when that read failed, which
+    keeps it ``""``). A caller that passes ``None`` (``/api/v1``, a test)
+    gets the late read of before.
+    """
+    return _head_sha() if evidence_head is None else evidence_head
+
+
 def _built_head(evidence_head: str) -> str:
     """``evidence_head`` when ``HEAD`` is still that commit at store time, else ``""``.
 
@@ -2350,6 +2362,7 @@ def _regenerate_served(
     target_range: tuple[int, int] | None,
     owner: int | None,
     owner_max: int | None,
+    evidence_head: str | None = None,
 ) -> bool:
     """Start or join the regeneration of a row served at once; whether one runs.
 
@@ -2358,6 +2371,7 @@ def _regenerate_served(
     (:func:`_recent_failure`), the registry is full, or
     :func:`_start_generation` raises (a ``before_generate`` refusal; on a
     platform an API error): the served card then says ``completing: false``.
+    ``evidence_head`` is as for :func:`rationale_card`.
     """
     if not _may_spend():
         return False
@@ -2380,7 +2394,7 @@ def _regenerate_served(
             target_range=target_range,
             owner=owner,
             owner_max=owner_max,
-            evidence_head=_head_sha(),
+            evidence_head=_evidence_head(evidence_head),
         )
     except Exception as exc:  # noqa: BLE001 - the served card says completing: false
         _log.info(
@@ -2413,6 +2427,7 @@ def _served_at_once(
     mark_generated: bool,
     resolution: DepthResolution | None,
     note: Callable[[str], None] | None,
+    evidence_head: str | None = None,
 ) -> dict | None:
     """Step 3 of plan 81 section 4.3: the rejected row ``seen``, served at once (4.6).
 
@@ -2461,6 +2476,7 @@ def _served_at_once(
         target_range=target_range,
         owner=owner,
         owner_max=owner_max,
+        evidence_head=evidence_head,
     )
     card = _format_response(
         target,
@@ -2504,6 +2520,7 @@ def rationale_card(
     owner: int | None = None,
     owner_max: int | None = None,
     accept_subset: AcceptSubset | None = None,
+    evidence_head: str | None = None,
 ) -> dict:
     """The rationale card of ``target`` from ``evidence``: cached, or generated and cached.
 
@@ -2585,6 +2602,12 @@ def rationale_card(
         Ring 0; the ``card read`` log line says ``hit_subset``. ``None``
         (default; ``/api/v1`` and background jobs) leaves the lookup as
         before.
+    evidence_head : str, optional
+        The ``HEAD`` commit read before ``evidence`` was blamed
+        (:attr:`~whygraph.mcp.evidence.EvidenceResult.head`). A card stores
+        it as its ``built_head`` only if ``HEAD`` is still that commit at
+        store time (plan 81 section 4.5, condition 6); ``""`` stores none.
+        ``None`` (default) reads ``HEAD`` here, after the lookup.
 
     Returns
     -------
@@ -2683,7 +2706,7 @@ def rationale_card(
                 depth=cached.depth,
                 review_scope=review_scope,
                 target_range=target_range,
-                evidence_head=_head_sha(),
+                evidence_head=_evidence_head(evidence_head),
             )
         card = _format_response(
             target,
@@ -2733,6 +2756,7 @@ def rationale_card(
             mark_generated=mark_generated,
             resolution=resolution,
             note=note,
+            evidence_head=evidence_head,
         )
         if served is not None:
             return served
@@ -2749,9 +2773,9 @@ def rationale_card(
     blocked = usage_blocked()
     if blocked is not None:
         raise GenerationNotPermitted(reason=BUDGET_EXCEEDED, scope=blocked)
-    # The HEAD the caller's evidence was just taken at (plan 81 section 4.5,
+    # The HEAD the caller's evidence was taken at (plan 81 section 4.5,
     # condition 6): stored only if it is still HEAD when the card is stored.
-    evidence_head = _head_sha()
+    head = _evidence_head(evidence_head)
     if wait_sec is not None and not force_refresh:
         return _waited_card(
             target,
@@ -2771,7 +2795,7 @@ def rationale_card(
             progress=progress,
             mark_generated=mark_generated,
             resolution=resolution,
-            evidence_head=evidence_head,
+            evidence_head=head,
         )
     level = _lifted_level(level, seen, evidence)
     if not force_refresh:
@@ -2851,7 +2875,7 @@ def rationale_card(
         seen=seen,
         depth=depth_of(level),
         context_shas=_rendered_context(bundle, rationale),
-        built_head=_built_head(evidence_head),
+        built_head=_built_head(head),
     )
     if cached_at is None:
         # A deeper card of the same lines landed meanwhile: it stays, this
@@ -2872,7 +2896,7 @@ def rationale_card(
                 depth=depth_of(level),
                 review_scope=review_scope,
                 target_range=target_range,
-                evidence_head=evidence_head,
+                evidence_head=head,
             )
         )
     card = _format_response(
@@ -3054,6 +3078,7 @@ def _brief(
     depth: str | None = None,
     wait_sec: float | None = None,
     accept_subset: AcceptSubset | None = None,
+    evidence_head: str | None = None,
 ) -> RationaleCard:
     """The non-linked half of :func:`whygraph_rationale_brief`.
 
@@ -3081,6 +3106,10 @@ def _brief(
     accept_subset : callable or None, optional
         Passed to :func:`rationale_card` (:func:`subset_acceptor` of the
         caller's evidence); built here when ``evidence`` is collected here.
+    evidence_head : str or None, optional
+        Passed to :func:`rationale_card`: the ``HEAD`` read before the
+        caller's blame; taken from the evidence result when ``evidence``
+        is collected here.
 
     Returns
     -------
@@ -3096,6 +3125,7 @@ def _brief(
         result = collect_evidence_result(target, limit=20)
         evidence = result.evidence
         accept_subset = subset_acceptor(target, result)
+        evidence_head = result.head
     if progress is not None:
         progress(1, f"evidence collected ({len(evidence)} commits)")
     # No evidence raises in rationale_card before anything is resolved.
@@ -3120,6 +3150,7 @@ def _brief(
         target_range=(target.line_start, target.line_end),
         wait_sec=wait_sec,
         accept_subset=accept_subset,
+        evidence_head=evidence_head,
     )
 
 
@@ -3306,6 +3337,7 @@ def _rationale_brief_read(
             evidence=evidence,
             wait_sec=card_wait_for(intent),
             accept_subset=subset_acceptor(target, result),
+            evidence_head=result.head,
         )
     except NoEvidenceError:
         if not notes and not plans:

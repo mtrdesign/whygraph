@@ -181,11 +181,16 @@ class EvidenceResult:
     uncommitted : bool
         Whether any of the given hunks is uncommitted (working-tree lines
         no commit owns yet). The subset rule of plan 81 section 4.5 needs it.
+    head : str
+        The ``HEAD`` commit SHA read just before the blame
+        (:func:`collect_evidence_result`); ``""`` when it could not be read
+        or the hunks came from elsewhere.
     """
 
     evidence: list[CommitEvidence] = field(default_factory=list)
     unknown: list[BlameHunk] = field(default_factory=list)
     uncommitted: bool = False
+    head: str = ""
 
 
 class _Blamer:
@@ -338,9 +343,11 @@ def collect_evidence_result(target: Target, *, limit: int = 20) -> EvidenceResul
 
     :func:`collect_evidence`'s run, returning the whole
     :class:`EvidenceResult`: the evidence, the blamed SHAs the WhyGraph DB
-    does not know (``unknown``) and whether the working tree has
-    uncommitted lines in the range (``uncommitted``). The rationale
-    cache's subset rule (plan 81 section 4.5) reads the last two.
+    does not know (``unknown``), whether the working tree has uncommitted
+    lines in the range (``uncommitted``) and the ``HEAD`` commit read just
+    before the blame (``head``). The rationale cache's subset rule (plan 81
+    section 4.5) reads the last three: a card stores ``head`` as its
+    ``built_head`` only while ``HEAD`` is still that commit.
 
     Parameters
     ----------
@@ -352,7 +359,8 @@ def collect_evidence_result(target: Target, *, limit: int = 20) -> EvidenceResul
     Returns
     -------
     EvidenceResult
-        As :func:`evidence_from_hunks` returns it for the working-tree blame.
+        As :func:`evidence_from_hunks` returns it for the working-tree blame,
+        with ``head`` set.
 
     Raises
     ------
@@ -360,12 +368,17 @@ def collect_evidence_result(target: Target, *, limit: int = 20) -> EvidenceResul
         If ``git blame`` fails, or the WhyGraph DB is missing/unscanned.
     """
     repo = Repository(repo_root())
+    # Read before the blame: a HEAD that is still this commit when a card
+    # is stored means the blame ran on it (or on its working tree).
+    head = repo.head_commit() or ""
     try:
         try:
             initial = repo.blame(target.path, target.line_start, target.line_end)
         except GitError as exc:
             raise WhyGraphError.wrap("git blame failed", exc, code="blame_failed")
-        return evidence_from_hunks(repo, target, initial, limit=limit)
+        result = evidence_from_hunks(repo, target, initial, limit=limit)
+        result.head = head
+        return result
     except OperationalError as exc:
         raise WhyGraphError(
             "WhyGraph DB is missing or unscanned — scan from the WhyGraph portal first"

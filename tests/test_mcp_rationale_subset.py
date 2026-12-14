@@ -790,3 +790,86 @@ def test_repository_unchanged_between(repo: Path) -> None:
         git.unchanged_between("HEAD", b, ["sample.py"])
     with pytest.raises(GitError):
         git.unchanged_between(a, b, [])
+
+
+# ---- built_head: HEAD is read before the blame (review fix) ----------------
+
+
+def _commit_line_four(root: Path) -> str:
+    """Commit one more line below the symbol (a pull landing); the new ``HEAD``."""
+    sample = root / "sample.py"
+    lines = sample.read_text().splitlines()
+    sample.write_text("\n".join([*lines, f"line {len(lines) + 1}"]) + "\n")
+    _git(root, "commit", "-am", "one more line")
+    return _git(root, "rev-parse", "HEAD")
+
+
+def test_collect_evidence_result_returns_the_head(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _a, b = _shas(repo)
+    assert collect_evidence_result(SYM, limit=20).head == b
+    monkeypatch.setattr(Repository, "head_commit", lambda self: None)
+    assert collect_evidence_result(SYM, limit=20).head == ""
+
+
+def test_the_head_the_evidence_was_collected_at_is_stored(
+    repo: Path, whygraph_db_initialized: Path, calls: list[int]
+) -> None:
+    _a, b = _shas(repo)
+    with use_project(_ctx(repo, whygraph_db_initialized)):
+        result = collect_evidence_result(SYM, limit=20)
+        rationale_card(SYM, result.evidence, evidence_head=result.head)
+        assert _row(SYM).built_head == b
+
+
+def test_head_moving_between_the_evidence_and_the_card_stores_no_built_head(
+    repo: Path, whygraph_db_initialized: Path, calls: list[int]
+) -> None:
+    with use_project(_ctx(repo, whygraph_db_initialized)):
+        result = collect_evidence_result(SYM, limit=20)
+        _commit_line_four(repo)  # a pull landing after the blame
+        rationale_card(SYM, result.evidence, evidence_head=result.head)
+        assert _row(SYM).built_head == ""
+
+
+def test_a_caller_without_an_evidence_head_reads_head_late_as_before(
+    repo: Path, whygraph_db_initialized: Path, calls: list[int]
+) -> None:
+    with use_project(_ctx(repo, whygraph_db_initialized)):
+        evidence = collect_evidence(SYM, limit=20)
+        moved = _commit_line_four(repo)
+        rationale_card(SYM, evidence)
+        assert _row(SYM).built_head == moved
+
+
+def test_the_tool_stores_the_head_read_before_its_blame(
+    repo: Path,
+    whygraph_db_initialized: Path,
+    calls: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from whygraph.mcp import rationale
+
+    def collect_then_pull(target: Target, *, limit: int = 20) -> EvidenceResult:
+        result = collect_evidence_result(target, limit=limit)
+        _commit_line_four(repo)
+        return result
+
+    monkeypatch.setattr(rationale, "resolve_target", lambda **kwargs: SYM)
+    monkeypatch.setattr(rationale, "notes_for_target", lambda target: [])
+    monkeypatch.setattr(rationale, "guarded_plans_for", lambda *a, **k: [])
+    monkeypatch.setattr(rationale, "collect_evidence_result", collect_then_pull)
+    with use_project(_ctx(repo, whygraph_db_initialized)):
+        rationale._rationale_brief_tool(qualified_name="sample.f", intent="plan")
+        assert _row(SYM).built_head == ""
+        _row_delete()
+        rationale.whygraph_rationale_brief(qualified_name="sample.f")
+        assert _row(SYM).built_head == ""
+
+
+def _row_delete() -> None:
+    from sqlalchemy import delete
+
+    with get_session() as session:
+        session.exec(delete(RationaleCache))  # type: ignore[call-overload]

@@ -333,3 +333,25 @@ uv run python scripts/agent_evals/gate81.py --summary   # the verdict again, off
 ```
 
 `--repeat N` and `--no-control` shrink it (for a smoke run: `--repeat 1 --no-control` is 12 runs). `uv run python scripts/agent_evals/gate81.py --self-test` checks the answer kinds, the plan, the budget guard and the verdict rule offline. Results go to `scripts/agent_evals/results/81/` (`results.jsonl`, `spend.jsonl`); a run's raw output is named `<case>-fcc-<on|off>-r<repeat>-a1-p1` (the arm is in the stem, so the two arms never overwrite each other); move a finished folder aside (for example `results/81-smoke`) before the next gate, so its ledger starts empty; each line carries `gate.fcc` (`on` / `off`) and `gate.cold`.
+
+### Plan 81 gate: stale mode and control repeats
+
+The section 8 cold start deletes the target file's cache rows, so a read can only miss (`generating`); it never reaches the code that serves a stored card whose lines gained one commit (`stale: true` with `changed_since`, plan 4.6). `gate81_stale.py` tests that path: the six main cases, `force_full_cards` off, 3 repeats = 18 runs, results in `results/81-stale/`.
+
+Three things can turn a stale hit into a miss, and the mode is built around each:
+
+1. **The key is the target's path and line range** (a `qualified_name` read is the symbol's range). The commit appends `  # reviewed` to a line and adds none, so no range moves. The mode warms every target the agents of the full gate asked for (`WARM_TARGETS`: `fetch`, `MAX_ATTEMPTS`, `round_amount` and the ranges 1-12, 5-5, 1-24 of `client.py` and 4-13, 1-14 of `export.py`). A read whose range does not hold the tagged line stays a plain hit, and a read of a target that was not warmed (`write`, the symbol, in `PB2-2`) misses: that run is invalid unless another read turned stale.
+2. **The warm rows are built on the clean `main` tree**, with `force_full_cards` on (so each read blocks for the full card) and `intent: "edit"` (the depth, provider and model of the agents' read), after the file's rows are deleted (a row of an earlier run holds a temporary commit, which would count as a removed commit). One `whygraph_rationale_brief` call per target goes through `/mcp/<slug>`; the rows are then copied in memory.
+3. **A stale run's background regeneration replaces the served row**, so before each run the mode waits until the file's rows have been quiet for 20 s, deletes them and puts the copy back (a direct write to `rationale_cache` rows of that file in the project's `whygraph.db`, as the section 8 cold start does), then makes the one commit and the quick scan and does not delete the rows.
+
+A run is valid only if it got an answer with `stale: true` and `changed_since`. The verdict compares the passes of the valid runs with the full gate's `on` arm over the same `(case, repeat)` pairs (`results/81`), with the same rule (>= minus 1).
+
+```sh
+uv run python scripts/agent_evals/gate81_stale.py --dry-run --max-total-usd 75
+uv run python scripts/agent_evals/gate81_stale.py --probe PB2-3 --max-total-usd 75   # warm one case, one direct read; no agent
+uv run python scripts/agent_evals/gate81_stale.py --run --max-total-usd 75           # 18 agent runs, about 16 minutes
+uv run python scripts/agent_evals/gate81_stale.py --summary
+# control repeats with the section 8 cold start, both arms:
+uv run python scripts/agent_evals/gate81.py --run --only NB-1 NB-2 --repeat 3 --max-total-usd 75 \
+  --out scripts/agent_evals/results/81-control --ledger scripts/agent_evals/results/81-control/spend.jsonl
+```

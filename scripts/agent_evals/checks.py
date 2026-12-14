@@ -917,26 +917,31 @@ def record_card_status() -> Check:
 
     Metrics: ``card_calls`` and one count per kind of
     :func:`classify_card_answer`: ``card_generating``, ``card_not_generated``,
-    ``card_stale``, ``card_full``, ``card_error``, ``card_other``, and ``card_fallback``
-    (the first three added up). It only records. The gate's summary marks a
+    ``card_stale``, ``card_full``, ``card_error``, ``card_other``, ``card_fallback``
+    (the first three added up) and ``card_changed_since`` (the most commits a
+    stale answer's ``changed_since`` listed). It only records. The gate's summary marks a
     run of the new-behaviour arm with ``card_fallback == 0`` invalid, because
     such a run never reached the code that changed.
     """
 
     def fn(ctx: Context) -> Outcome:
         counts = dict.fromkeys(CARD_KINDS, 0)
+        changed = 0
         for transcript in ctx.all_transcripts():
             for result in transcript.tool_results():
                 if "whygraph_rationale_brief" not in result.name:
                     continue
-                counts[
-                    classify_card_answer(_json_or_none(result.text), result.text)
-                ] += 1
+                parsed = _json_or_none(result.text)
+                kind = classify_card_answer(parsed, result.text)
+                counts[kind] += 1
+                if kind == "stale" and isinstance(parsed.get("changed_since"), list):
+                    changed = max(changed, len(parsed["changed_since"]))
         fallback = counts["generating"] + counts["not_generated"] + counts["stale"]
         ctx.metrics["card_calls"] = sum(counts.values())
         for kind, count in counts.items():
             ctx.metrics[f"card_{kind}"] = count
         ctx.metrics["card_fallback"] = fallback
+        ctx.metrics["card_changed_since"] = changed
         return True, (
             ", ".join(f"{kind} {count}" for kind, count in counts.items())
             + f" ({fallback} fallback)"

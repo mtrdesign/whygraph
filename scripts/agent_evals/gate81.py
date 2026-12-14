@@ -128,6 +128,7 @@ def build_plan(
     repeats: int = REPEATS,
     main: tuple[str, ...] = MAIN_CASES,
     control: tuple[str, ...] = CONTROL_CASES,
+    arms: tuple[str, ...] = ("on", "off"),
 ) -> list[GateRun]:
     """Return the runs in order: per repeat, one arm after the other.
 
@@ -143,6 +144,8 @@ def build_plan(
         The main case ids.
     control : tuple of str
         The control case ids, run once per arm.
+    arms : tuple of str
+        The arms to run, ``on`` and / or ``off``.
 
     Returns
     -------
@@ -152,6 +155,8 @@ def build_plan(
     plan = []
     for repeat in range(1, repeats + 1):
         for fcc in ("on", "off") if repeat % 2 else ("off", "on"):
+            if fcc not in arms:
+                continue
             ids = main + (control if repeat == 1 else ())
             plan.extend(GateRun(repeat, fcc, case_id) for case_id in ids)
     return plan
@@ -810,6 +815,24 @@ def summarize(lines: list[dict]) -> tuple[str, str]:
                 + f" | {sum(_fallbacks(r) > 0 for r in ok_rows)} | "
                 + f"{(sum(waits) / len(waits)) if waits else 0:.1f} |"
             )
+    out.append("")
+    out.append(
+        "Per case and arm (hidden passes of runs): "
+        + "; ".join(
+            f"{case} {fcc} {sum(_hidden_ok(r) for r in rows)}/{len(rows)}"
+            for case in sorted({ln["case"] for ln in lines})
+            for fcc in ("on", "off")
+            if (
+                rows := [
+                    ln
+                    for ln in lines
+                    if ln["case"] == case
+                    and ln["gate"]["fcc"] == fcc
+                    and not ln.get("error")
+                ]
+            )
+        )
+    )
     invalid = [ln for ln in lines if is_invalid(ln)]
     out.append("")
     out.append(
@@ -1181,6 +1204,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Leave out the NB control cases (and the ui-bench budget guard).",
     )
     parser.add_argument(
+        "--only",
+        nargs="+",
+        metavar="CASE",
+        help="Run only these case ids, all repeats (for example NB-1 NB-2); no control cases.",
+    )
+    parser.add_argument(
         "--model",
         default="opus",
         help="The main session's model (default opus, as run.py).",
@@ -1202,7 +1231,14 @@ def main(argv: list[str] | None = None) -> int:
     args.assets = args.assets.resolve()
     args.repo = args.repo.expanduser().resolve()
     args.ledger = args.ledger.expanduser()
-    plan = build_plan(args.repeat, control=() if args.no_control else CONTROL_CASES)
+    if args.only:
+        known = {case.id for case in CASES} & set(COLD_TARGETS)
+        unknown = [c for c in args.only if c not in known]
+        if unknown:
+            parser.error(f"no cold start for: {', '.join(unknown)}")
+        plan = build_plan(args.repeat, main=tuple(args.only), control=())
+    else:
+        plan = build_plan(args.repeat, control=() if args.no_control else CONTROL_CASES)
     problems = validate()
     for problem in problems:
         print(f"FIXTURE PROBLEM: {problem}")

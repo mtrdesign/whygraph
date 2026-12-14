@@ -26,7 +26,12 @@ that project's context. Every answer carries ``project`` - the
   card budget first; a hit is served either way. The optional ``intent``,
   ``depth`` and ``cached_only`` choose the card's depth with the platform
   project's settings (plan 62 section 14.4); a ``cached_only`` miss answers
-  ``{"status": "not_cached", "target"}``.
+  ``{"status": "not_cached", "target"}``. A request with ``fast: true``
+  (plan 81 section 4.8) and a fast intent waits at most the bounded wait,
+  unless the platform project forces full cards: a miss not ready by then
+  answers ``generating`` (or ``not_generated``) with the card's commits,
+  and its generation goes on after the answer, as one of the org's
+  :data:`~whygraph.mcp.rationale.GENERATIONS_PER_ORG_MAX` jobs.
 * ``GET /history``, ``/commits/{sha}``, ``/prs/{number}``,
   ``/issues/{number}``, ``/overview`` - the MCP resource bodies.
 * ``POST /search`` - the history search of ``whygraph_search_history``
@@ -121,10 +126,12 @@ from whygraph.mcp.history_search import search_history_payload
 from whygraph.mcp.path_history import area_history_commits
 from whygraph.mcp.plans import _plan_resource, _plan_section_resource, plans_for
 from whygraph.mcp.rationale import (
+    GENERATIONS_PER_ORG_MAX,
     ORG_SUSPENDED,
     GenerationNotPermitted,
     NoEvidenceError,
     RationaleGenerationError,
+    card_wait_for,
     rationale_card,
 )
 from whygraph.mcp.rationale_depth import effective_ceiling, resolve_for_target
@@ -569,8 +576,15 @@ def post_rationale(
     body: RationaleIn = Depends(_json_body(RationaleIn)),
     _count: None = Depends(_counted("v1:rationale")),
 ) -> dict:
-    """A rationale card: the platform's own symbol range when it knows the name."""
+    """A rationale card: the platform's own symbol range when it knows the name.
+
+    With ``fast`` (plan 81 section 4.8) a miss of a fast intent may answer
+    ``generating`` / ``not_generated`` instead; the heavy slot covers the
+    wait only, and the job runs on without it.
+    """
     state = portal_state(request)
+    # The platform project's merged config decides (its force_full_cards).
+    wait_sec = card_wait_for(body.intent) if body.fast else None
     status = _status(project, principal)
     with _heavy_slot(state, project.org_id), _mapped_errors():
         name = body.target.qualified_name
@@ -622,6 +636,9 @@ def post_rationale(
             ),
             review_scope=scope,
             target_range=(target.line_start, target.line_end),
+            wait_sec=wait_sec,
+            owner=project.org_id,
+            owner_max=GENERATIONS_PER_ORG_MAX,
         )
     return {**card, "project": status}
 

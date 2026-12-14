@@ -1231,6 +1231,7 @@ def test_meta_is_public_on_every_host(cn: SimpleNamespace) -> None:
                 "notes",
                 "note_instructions",
                 "search",
+                "rationale_fast",
             ],
             "base_origin": PROD_BASE,  # the same on every host
         }

@@ -126,6 +126,7 @@ class FakePlatform:
         notes_supported: bool = True,
         instructions_supported: bool = True,
         search_supported: bool = True,
+        fast_supported: bool = True,
     ) -> None:
         self.platform_origin = platform_origin
         self.host = httpx.URL(platform_origin).netloc.decode()
@@ -138,6 +139,9 @@ class FakePlatform:
         self.instructions_supported = instructions_supported
         # Plan 76: whether ``meta`` lists ``search``.
         self.search_supported = search_supported
+        # Plan 81: whether ``meta`` lists ``rationale_fast`` and ``/rationale``
+        # takes ``fast`` (an older platform refuses it: ``422 bad_request``).
+        self.fast_supported = fast_supported
         self.instructions: list[dict] = []
         # Canned notes replies (plan 63 step 4): ``notes`` is what ``notes/for``
         # and ``notes/project`` list, ``note_status`` / ``note_error`` make the
@@ -265,6 +269,7 @@ class FakePlatform:
                         else []
                     ),
                     *(["search"] if self.search_supported else []),
+                    *(["rationale_fast"] if self.fast_supported else []),
                 ],
                 "base_origin": self.platform_origin,
             },
@@ -334,6 +339,11 @@ class FakePlatform:
                 {"evidence": [], "unknown_shas": [], "project": project},
             )
         if method == "POST" and tail == "rationale":
+            body = json.loads(request.content or b"{}")
+            if "fast" in body and not self.fast_supported:
+                return httpx.Response(
+                    422, json=error_body("bad_request", "invalid request")
+                )
             return self._out("rationale", 200, _rationale_body(project))
         if method == "GET" and tail == "history":
             return self._out("history", 200, {"commits": [], "project": project})

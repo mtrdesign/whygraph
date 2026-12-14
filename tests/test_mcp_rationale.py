@@ -2444,9 +2444,15 @@ def test_card_read_outcome_mapping() -> None:
         ({"stale": False}, True, "linked"),
         ({"stale": True}, True, "stale_served"),
     ]
-    for answer, linked, word in cases:
-        assert card_read_outcome(answer, linked=linked) == word
-        assert word in CARD_OUTCOMES
+    # A direct rationale_card call of an earlier test on this thread may have
+    # left a detail behind (only the registered tool resets it).
+    clean = _card_read_detail.set(None)
+    try:
+        for answer, linked, word in cases:
+            assert card_read_outcome(answer, linked=linked) == word
+            assert word in CARD_OUTCOMES
+    finally:
+        _card_read_detail.reset(clean)
     for word in ("hit_subset", "shallow_served"):
         token = _card_read_detail.set(word)
         try:

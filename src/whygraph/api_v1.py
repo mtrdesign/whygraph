@@ -104,6 +104,11 @@ RATIONALE_DEPTH_CAPABILITY = "rationale_depth"
 """The ``meta`` capability of a platform whose ``/rationale`` takes ``intent``,
 ``depth`` and ``cached_only`` (plan 62 section 14.4)."""
 
+RATIONALE_FAST_CAPABILITY = "rationale_fast"
+"""The ``meta`` capability of a platform whose ``/rationale`` takes ``fast``
+and may answer a card-less ``generating`` / ``not_generated`` (plan 81
+section 4.8)."""
+
 NOTES_CAPABILITY = "notes"
 """The ``meta`` capability of a platform that serves the four ``/notes``
 routes (plan 63)."""
@@ -344,12 +349,17 @@ class RationaleIn(_In):
     cached_only : bool or None
         Never generate; ``None`` means ``True`` for ``intent="review"`` and
         ``False`` otherwise.
+    fast : bool or None
+        This client accepts a card-less ``generating`` answer (plan 81
+        section 4.8): a miss of a fast intent waits at most the platform's
+        bound, unless the platform project forces full cards.
 
     Notes
     -----
-    The three are sent only to a platform whose ``meta`` lists
-    :data:`RATIONALE_DEPTH_CAPABILITY` (an older one refuses an unknown
-    field), and a ``None`` one is left out of the body.
+    ``intent``, ``depth`` and ``cached_only`` are sent only to a platform
+    whose ``meta`` lists :data:`RATIONALE_DEPTH_CAPABILITY`, ``fast`` only
+    to one that lists :data:`RATIONALE_FAST_CAPABILITY` (an older one
+    refuses an unknown field), and a ``None`` one is left out of the body.
     """
 
     target: TargetIn
@@ -357,13 +367,14 @@ class RationaleIn(_In):
     intent: Intent | None = None
     depth: DepthLevel | None = None
     cached_only: StrictBool | None = None
+    fast: StrictBool | None = None
 
     @model_serializer(mode="wrap")
     def _drop_unset_depth_inputs(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data = handler(self)
-        for key in ("intent", "depth", "cached_only"):
+        for key in ("intent", "depth", "cached_only", "fast"):
             if data.get(key) is None:
                 data.pop(key, None)
         return data
@@ -808,17 +819,78 @@ class RationaleCoverageOut(_Out):
 NOT_CACHED = "not_cached"
 """The ``status`` of a ``cached_only`` miss: ``{"status", "target"}`` only."""
 
+GENERATING = "generating"
+"""The ``status`` of a fast miss whose card was not ready inside the wait (plan 81)."""
+
+NOT_GENERATED = "not_generated"
+"""The ``status`` of a fast miss that started no generation (plan 81)."""
+
+CARD_LESS_STATUSES = frozenset({NOT_CACHED, GENERATING, NOT_GENERATED})
+"""The ``status`` values of a :class:`RationaleOut` that carries no card."""
+
+CARD_COMMITS_MAX = 8
+"""Most ``commits`` / ``changed_since`` items an answer carries (mirrors
+``mcp.rationale.FALLBACK_COMMITS_MAX``; a test keeps them equal)."""
+
+
+class CardLinkRefOut(_Out):
+    """A PR or issue of a :class:`CardCommitOut` (``mcp.evidence._link_ref``)."""
+
+    number: int
+    title: str | None = None
+    html_url: str | None = None
+    resource: str | None = None
+
+
+class CardCommitOut(_Out):
+    """One commit of a card-less answer or of ``changed_since`` (``mcp.rationale.card_commits``).
+
+    The compact item of ``whygraph_evidence_for`` plus ``body``. Its strings
+    carry no length cap: the platform has already cut ``llm_description``
+    and ``body``, the client caps every reply string before validation
+    (:func:`~whygraph.portal.platform_client.cap_strings`), and a reply that
+    fails validation would mark the link ``unreachable``.
+
+    Attributes
+    ----------
+    sha : str
+        The commit.
+    llm_description, subject, body, author, date, source : str or None
+        As ``card_commits`` sends them; ``None`` when unset.
+    lines : list[list[int]] or None
+        The ``[start, end]`` ranges the commit owns, or ``None``.
+    pull_requests, issues : list[CardLinkRefOut]
+        The linked PRs and issues as compact links.
+    """
+
+    sha: str
+    llm_description: str | None = None
+    subject: str | None = None
+    author: str | None = None
+    date: str | None = None
+    lines: list[list[int]] | None = None
+    source: str | None = None
+    pull_requests: list[CardLinkRefOut] = Field(default_factory=list)
+    issues: list[CardLinkRefOut] = Field(default_factory=list)
+    body: str | None = None
+
 
 class RationaleOut(_Out):
-    """A rationale card (``mcp.rationale._format_response``), or a ``cached_only`` miss.
+    """A rationale card (``mcp.rationale._format_response``), or an answer without one.
 
-    A card carries every required field; a miss (``status`` is
-    :data:`NOT_CACHED`, only for a request with ``cached_only``) carries
-    ``target`` alone. ``depth``, ``coverage`` and ``deeper`` (plan 62
+    A card carries every required field. An answer whose ``status`` is in
+    :data:`CARD_LESS_STATUSES` carries no card: a ``cached_only`` miss
+    (:data:`NOT_CACHED`) only ``target``; a fast miss (:data:`GENERATING`
+    or :data:`NOT_GENERATED`, only for a request with ``fast``, plan 81
+    section 4.8) ``target``, ``completing``, ``commits``,
+    ``commits_omitted`` and, for ``not_generated``, ``reason`` and maybe
+    ``error_code``. ``depth``, ``coverage`` and ``deeper`` (plan 62
     section 14.4) are ``None`` from a platform that predates them, and a
     ``None`` one is left out when serialized (:data:`_OPTIONAL_CARD_KEYS`),
     as a connected portal leaves out a ``None`` ``partial``. ``match``,
-    ``stale`` and ``card_range`` come with a ``cached_only`` card.
+    ``stale`` and ``card_range`` come with a ``cached_only`` card; ``stale``
+    and ``changed_since`` also with a card a fast request was served at
+    once (plan 81 section 4.6).
     """
 
     target: TargetOut
@@ -843,10 +915,19 @@ class RationaleOut(_Out):
     match: str | None = None
     stale: bool | None = None
     card_range: dict[str, int] | None = None
+    commits: list[CardCommitOut] | None = Field(
+        default=None, max_length=CARD_COMMITS_MAX
+    )
+    commits_omitted: int | None = None
+    changed_since: list[CardCommitOut] | None = Field(
+        default=None, max_length=CARD_COMMITS_MAX
+    )
+    reason: str | None = None
+    error_code: str | None = None
 
     @model_validator(mode="after")
     def _a_card_or_a_miss(self) -> RationaleOut:
-        if self.status == NOT_CACHED:
+        if self.status in CARD_LESS_STATUSES:
             return self
         missing = [
             name
@@ -881,6 +962,11 @@ _OPTIONAL_CARD_KEYS = (
     "match",
     "stale",
     "card_range",
+    "commits",
+    "commits_omitted",
+    "changed_since",
+    "reason",
+    "error_code",
 )
 """:class:`RationaleOut` keys left out of its dump when ``None``.
 
@@ -1315,6 +1401,8 @@ def blame_hunks_from_in(hunks: Sequence[HunkIn]) -> tuple[BlameHunk, ...]:
 
 __all__ = [
     "API_VERSION",
+    "CARD_COMMITS_MAX",
+    "CARD_LESS_STATUSES",
     "MAX_HUNKS",
     "MAX_LIMIT",
     "MAX_LINE",
@@ -1329,14 +1417,19 @@ __all__ = [
     "InstructionsOut",
     "NOTES_CAPABILITY",
     "NOTE_INSTRUCTIONS_CAPABILITY",
+    "GENERATING",
     "NOT_CACHED",
+    "NOT_GENERATED",
     "PLAN_SECTION_TEXT_MAX",
     "PLAN_STEM_PATTERN",
     "PLAN_TITLE_MAX",
     "PLATFORM_BUDGET_MESSAGE",
     "RATIONALE_DEPTH_CAPABILITY",
+    "RATIONALE_FAST_CAPABILITY",
     "AnchorKind",
     "Basis",
+    "CardCommitOut",
+    "CardLinkRefOut",
     "CommitOut",
     "DepthLevel",
     "DroppedRefOut",

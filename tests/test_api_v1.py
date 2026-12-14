@@ -569,6 +569,88 @@ def test_rationale_out_is_a_card_or_a_not_cached_miss() -> None:
         RationaleOut.model_validate({"target": target, "why": "w"})
 
 
+@pytest.mark.parametrize("status", ["not_cached", "generating", "not_generated"])
+def test_rationale_out_accepts_the_three_card_less_statuses(status: str) -> None:
+    """Plan 81 section 4.8: a card-less answer parses; a card still needs ``purpose``."""
+    target = {"path": "a.py", "line_start": 1, "line_end": 2}
+    answer = RationaleOut.model_validate({"status": status, "target": target})
+    assert answer.status == status and answer.purpose is None
+    with pytest.raises(ValidationError, match="a card needs purpose"):
+        RationaleOut.model_validate({"status": "other", "target": target})
+
+
+def test_rationale_out_round_trips_the_card_less_answer_and_a_stale_card() -> None:
+    """The new optional keys mirror ``card_commits``; ``None`` ones are left out."""
+    from whygraph.api_v1 import CARD_COMMITS_MAX, CardCommitOut, CardLinkRefOut
+    from whygraph.mcp.rationale import FALLBACK_COMMITS_MAX, card_commits
+
+    assert CARD_COMMITS_MAX == FALLBACK_COMMITS_MAX
+
+    item = _evidence()
+    lined = CommitEvidence(
+        item.commit, item.pull_requests, item.issues, source="blame", lines=((1, 2),)
+    )
+    commits, omitted = card_commits([lined, item])
+    assert commits[0]["lines"] == [[1, 2]] and commits[1]["lines"] is None
+    assert commits[0]["pull_requests"] and commits[0]["issues"]
+    for row in commits:
+        assert CardCommitOut.model_validate(row).model_dump(mode="json") == row
+    ref = commits[0]["pull_requests"][0]
+    assert CardLinkRefOut.model_validate(ref).model_dump(mode="json") == ref
+    target = {"path": "a.py", "line_start": 1, "line_end": 2}
+    generating = {
+        "status": "generating",
+        "target": target,
+        "completing": True,
+        "commits": commits,
+        "commits_omitted": omitted,
+    }
+    dumped = RationaleOut.model_validate(generating).model_dump(mode="json")
+    assert dumped["commits"] == commits and dumped["commits_omitted"] == 0
+    assert "reason" not in dumped and "error_code" not in dumped
+    refused = {
+        **generating,
+        "status": "not_generated",
+        "completing": False,
+        "reason": "failed_recently",
+        "error_code": "provider_error",
+    }
+    dumped = RationaleOut.model_validate(refused).model_dump(mode="json")
+    assert (dumped["reason"], dumped["error_code"]) == (
+        "failed_recently",
+        "provider_error",
+    )
+    with pytest.raises(ValidationError):
+        RationaleOut.model_validate({**generating, "commits": commits * 5})
+
+    card = _format_response(
+        Target("a.py", 1, 2, None),
+        Rationale("p", "w", (), (), (), "m", "stub"),
+        [item],
+        "2026-01-01T00:00:00+00:00",
+    )
+    stale = {**card, "stale": True, "changed_since": commits[:1]}
+    dumped = RationaleOut.model_validate(stale).model_dump(mode="json")
+    assert dumped["stale"] is True and dumped["changed_since"] == commits[:1]
+    plain = RationaleOut.model_validate(card).model_dump(mode="json")
+    new_keys = {"commits", "changed_since", "commits_omitted", "reason", "error_code"}
+    assert not new_keys & set(plain)
+
+
+def test_rationale_in_fast_flag() -> None:
+    """``fast`` is strict, optional and left out of the body when unset."""
+    from whygraph.api_v1 import RATIONALE_FAST_CAPABILITY
+
+    assert RATIONALE_FAST_CAPABILITY == "rationale_fast"
+    assert "RATIONALE_FAST_CAPABILITY" in api_v1.__all__
+    assert "fast" not in RationaleIn(target=_target()).model_dump(mode="json")
+    sent = RationaleIn(target=_target(), intent="edit", fast=True)
+    assert sent.model_dump(mode="json")["fast"] is True
+    for bad in ({"fast": "yes"}, {"fast": 1}, {"wait": 10}):
+        with pytest.raises(ValidationError):
+            RationaleIn.model_validate({"target": _target(), **bad})
+
+
 def test_rationale_in_depth_fields() -> None:
     """Optional, strict, left out of the body when unset (an older platform refuses them)."""
     from typing import get_args

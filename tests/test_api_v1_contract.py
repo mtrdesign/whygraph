@@ -527,3 +527,49 @@ def test_replayed_error_envelopes_refuse(tmp_path: Path) -> None:
         assert caught.value.code == "not_found"
     finally:
         client.close()
+
+
+def test_a_fast_generating_answer_round_trips_the_wire_models(
+    world: V1World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan 81 section 4.8: the platform's real card-less answer, PR and issue refs too.
+
+    Not recorded: the answer depends on a job's timing. ``RationaleOut``
+    must accept it and dump its ``commits`` back unchanged, key by key.
+    """
+    from test_mcp_rationale_jobs import _gated_generator
+
+    from whygraph.mcp import rationale as rationale_mod
+
+    monkeypatch.setattr(rationale_mod, "CARD_WAIT_SEC", 0.2)
+    gated = _gated_generator(monkeypatch)
+    try:
+        response = run_case(
+            world,
+            Case(
+                "rationale",
+                "POST",
+                "/rationale",
+                kwargs={
+                    "json": {
+                        "target": target_body(name="sample.fn"),
+                        "hunks": [],
+                        "intent": "edit",
+                        "fast": True,
+                    }
+                },
+            ),
+        )
+        jobs = list(rationale_mod._generations.values())
+    finally:
+        gated.gate.set()
+    for job in jobs:
+        assert job.done.wait(10)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "generating"
+    refs = [ref for c in body["commits"] for ref in c["pull_requests"] + c["issues"]]
+    assert {ref["number"] for ref in refs} == {PR_NUMBER, ISSUE_NUMBER}
+    card = RationaleOut.model_validate(body).model_dump(mode="json")
+    assert card["commits"] == body["commits"]
+    assert card["commits_omitted"] == body["commits_omitted"]

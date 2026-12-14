@@ -11,7 +11,8 @@
       "rationale_depth",
       "notes",
       "note_instructions",
-      "search"
+      "search",
+      "rationale_fast"
     ],
     "min_client": "2.0.0"
   },

@@ -653,7 +653,12 @@ def _linked_rationale(
         made for. The card is the platform's plus a ``platform`` block. Its ``target`` is
         the platform's own range for the symbol, which is what the card
         describes. ``plans`` (symbol scope, from the platform) when any;
-        ``platform.plans = "unsupported"`` on an older platform.
+        ``platform.plans = "unsupported"`` on an older platform. For a fast
+        intent the platform may answer ``generating`` / ``not_generated``
+        (plan 81 section 4.8), relayed card-less with its ``commits``, or a
+        card served at once with ``stale`` and ``changed_since``; whether
+        it waits is the platform project's ``force_full_cards``, never this
+        portal's.
 
     Raises
     ------

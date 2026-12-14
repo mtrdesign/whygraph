@@ -7,6 +7,7 @@ test sleeps for a fixed time.
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import time
 from collections.abc import Sequence
@@ -37,16 +38,22 @@ class _Gated:
     """What :func:`_gated_generator` records, and how its ``generate`` behaves.
 
     ``gate`` holds each ``generate`` until it is set; ``started`` is set when
-    one is inside; ``calls`` lists the level of each bundle rendered;
-    ``raises`` is raised once the gate opens.
+    one is inside; ``calls`` lists the level of each bundle rendered and
+    ``shas`` the sorted SHAs of each call's evidence; ``raises`` is raised
+    once the gate opens. ``hold(level, shas)``, when set, decides which
+    calls the gate holds (the others pass at once). ``name_purpose`` makes
+    each card's ``purpose`` the space-joined sorted SHAs it was built from.
     """
 
     def __init__(self) -> None:
         self.gate = threading.Event()
         self.started = threading.Event()
         self.calls: list[str] = []
+        self.shas: list[tuple[str, ...]] = []
         self.lock = threading.Lock()
         self.raises: BaseException | None = None
+        self.hold = None
+        self.name_purpose = False
 
 
 def _gated_generator(
@@ -69,13 +76,20 @@ def _gated_generator(
             bundle: object = None,
             **_: object,
         ) -> Rationale:
+            level = getattr(bundle, "level", "")
+            shas = tuple(sorted(item.commit.sha for item in evidence))
             with gated.lock:
-                gated.calls.append(getattr(bundle, "level", ""))
+                gated.calls.append(level)
+                gated.shas.append(shas)
             gated.started.set()
-            gated.gate.wait(30)
+            if gated.hold is None or gated.hold(level, shas):
+                gated.gate.wait(30)
             if gated.raises is not None:
                 raise gated.raises
-            return super().generate(evidence)
+            card = super().generate(evidence)
+            if gated.name_purpose:
+                card = dataclasses.replace(card, purpose=" ".join(shas))
+            return card
 
     monkeypatch.setattr("whygraph.mcp.rationale.RationaleGenerator", _GatedGenerator)
     return gated
@@ -169,7 +183,7 @@ def test_a_job_generates_stores_and_leaves_the_registry_and_a_second_start_joins
     assert started is True
     assert gated.started.wait(_WAIT)
     assert job.phase == 3 and job.running is True
-    assert list(rationale._generations) == [job.key]
+    assert list(rationale._generations) == [(job.key, job.fingerprint)]
 
     joined = _start(evidence, before_generate=lambda: charged.append("b"))
     shallower = _start(
@@ -192,7 +206,7 @@ def test_a_job_generates_stores_and_leaves_the_registry_and_a_second_start_joins
     assert row.depth == 1 and row.deferred_shas == ""
     assert gated.calls == ["medium"]
     assert rationale._generations == {}
-    assert rationale._running_generation(job.key) is None
+    assert rationale._running_generation(job.key, job.fingerprint) is None
 
 
 def test_a_refused_starter_releases_its_joiner_at_once(
@@ -312,12 +326,14 @@ def test_a_queued_job_ends_on_its_own_lookup_and_is_not_a_running_one(
         assert gated.started.wait(_WAIT)
         queued, started = _start(evidence)
         assert started is True
-        assert rationale._running_generation(queued.key) is None
-        assert rationale._running_generation(running.key) is running
-        # A shallower blocking caller of the running job's lines joins it.
-        assert (
-            rationale._running_generation(_key(_other_target(), level="low")) is running
-        )
+        fp = running.fingerprint
+        assert rationale._running_generation(queued.key, fp) is None
+        assert rationale._running_generation(running.key, fp) is running
+        # A shallower blocking caller of the running job's lines joins it,
+        # and only with the same Ring 0.
+        low = _key(_other_target(), level="low")
+        assert rationale._running_generation(low, fp) is running
+        assert rationale._running_generation(low, "0" * 64) is None
         # The queued job's card is stored meanwhile (an inline caller).
         _store_row(evidence, depth=1, purpose="stored meanwhile")
     finally:
@@ -1216,3 +1232,208 @@ def test_the_fallback_commits_keep_the_cap_and_the_budget(
     else:
         assert len(commits) == min(8, total)
     _validate(answer)
+
+
+# ---- plan 81 review: a job is joined only by a caller with the same Ring 0 ----
+
+
+def test_a_caller_with_another_ring0_starts_its_own_job(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A commit on the lines scanned while a job runs: same key, other Ring 0."""
+    from whygraph.mcp import rationale
+    from whygraph.mcp.rationale_cache import ring0_fingerprint
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(monkeypatch)
+    gated.name_purpose = True
+    shas = _described(3)
+    older, newer = _evidence(shas[1:]), _evidence(shas)
+    try:
+        first, _ = _start(older)
+        assert gated.started.wait(_WAIT)
+        second, started = _start(newer)
+        assert started is True and second is not first
+        assert second.key == first.key
+        assert second.fingerprint == ring0_fingerprint(newer) != first.fingerprint
+        assert len(rationale._generations) == 2
+    finally:
+        gated.gate.set()
+
+    one, two = _finished(first), _finished(second)
+    assert one.rationale.purpose == " ".join(sorted(shas[1:]))
+    assert two.rationale.purpose == " ".join(sorted(shas))
+    assert sorted(gated.shas) == sorted([tuple(sorted(shas[1:])), tuple(sorted(shas))])
+    assert rationale._generations == {}
+
+
+def test_a_caller_with_the_same_ring0_and_other_area_commits_joins(
+    whygraph_db_initialized: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from whygraph.mcp import rationale
+
+    gated = _gated_generator(monkeypatch)
+    starter, other = _ring_evidence(), _ring_evidence([2])
+    _seed_ring(other)
+    try:
+        job, _ = _start(starter)
+        assert gated.started.wait(_WAIT)
+        assert _start(other) == (job, False)
+        assert rationale._running_generation(job.key, job.fingerprint) is job
+    finally:
+        gated.gate.set()
+    assert isinstance(_finished(job), rationale.Generated)
+    assert len(gated.calls) == 1
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_a_rationale_card_with_another_ring0_never_joins_the_running_job(
+    fast: bool,
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(monkeypatch)
+    gated.name_purpose = True
+    shas = _described(3)
+    held = shas[2]
+    gated.hold = lambda level, used: held in used  # only the first job waits
+    first_shas, own_shas = [shas[1], shas[2]], [shas[0], shas[1]]
+    results: list = []
+    try:
+        first, _ = _start(_evidence(first_shas))
+        assert gated.started.wait(_WAIT)
+        assert first.running is True
+        kwargs = {"wait_sec": 5.0} if fast else {}
+        caller = _in_thread(lambda: _rc(_evidence(own_shas), **kwargs), results)
+        caller.join(_WAIT)
+        assert not caller.is_alive()
+        assert not first.done.is_set()
+    finally:
+        gated.gate.set()
+
+    card = results[0]
+    assert "status" not in card and card["generated"] is True
+    assert card["purpose"] == " ".join(sorted(own_shas))
+    outcome = _finished(first)
+    assert outcome.rationale.purpose == " ".join(sorted(first_shas))
+    assert len(gated.calls) == 2
+    assert rationale._generations == {}
+
+
+@pytest.mark.parametrize("hook", ["store_cached", "_may_spend"])
+def test_a_stop_after_the_store_starts_no_completion(
+    hook: str,
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The project is removed between the job's store and its completion."""
+    from whygraph.mcp import rationale
+    from whygraph.mcp.evidence import drain_describes, stop_describes
+
+    monkeypatch.chdir(temp_git_repo)
+    fake = _fake_describes(monkeypatch)
+    fake.unavailable = True  # the job's card is partial
+    gated = _gated_generator(monkeypatch, open_gate=True)
+    monkeypatch.setattr(rationale, "CARD_RETRY_COOLDOWN_SEC", 0)
+    shas = _seed_undescribed(2)
+    real = getattr(rationale, hook)
+
+    def stop_then(*args: object, **kwargs: object):  # noqa: ANN202
+        result = real(*args, **kwargs)
+        stop_describes(whygraph_db_initialized)
+        fake.unavailable = False  # a completion could describe now
+        return result
+
+    monkeypatch.setattr(rationale, hook, stop_then)
+
+    job, _ = _start(_evidence(shas))
+    outcome = _finished(job)
+    assert drain_describes(timeout=30)
+
+    assert isinstance(outcome, rationale.Generated)
+    assert outcome.waiting == tuple(sorted(shas))
+    if hook == "store_cached":
+        assert outcome.completing is False
+    assert fake.described == []
+    assert gated.calls == ["medium"]
+    assert _row().deferred_shas == " ".join(sorted(shas))
+
+
+def test_a_non_llm_error_reaches_waiting_callers_as_new_errors(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+    from whygraph.services.git import GitError
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(monkeypatch, raises=GitError("bad object"))
+    joins = _recorded(monkeypatch, "_running_generation")
+    shas = _described(2)
+    fast: list = []
+    blocking: list = []
+    try:
+        starter = _in_thread(lambda: _rc(_evidence(shas), wait_sec=_WAIT), fast)
+        assert gated.started.wait(_WAIT)
+        job = _only_job()
+        joiner = _in_thread(lambda: _rc(_evidence(shas)), blocking)
+        assert _until(lambda: joins == [job])
+    finally:
+        gated.gate.set()
+    starter.join(_WAIT)
+    joiner.join(_WAIT)
+
+    stored = _finished(job)
+    assert isinstance(stored, GitError)
+    errors = [fast[0], blocking[0]]
+    for error in errors:
+        assert isinstance(error, rationale.RationaleGenerationError)
+        assert error is not stored and error.__cause__ is stored
+    assert errors[0] is not errors[1]
+    assert rationale._generation_failures == {}
+    assert gated.calls == ["medium"]
+    assert _row() is None
+
+
+def test_a_shallower_fast_job_started_first_never_replaces_the_deeper_card(
+    temp_git_repo: Path,
+    whygraph_db_initialized: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_mcp_rationale import _rc
+
+    from whygraph.mcp import rationale
+
+    monkeypatch.chdir(temp_git_repo)
+    gated = _gated_generator(monkeypatch)
+    gated.hold = lambda level, used: level == "low"  # the low job stores last
+    shas = _described(2)
+    try:
+        shallow = _rc(_evidence(shas), wait_sec=_FAST_WAIT, level="low")
+        assert shallow["status"] == "generating"
+        low_job = _only_job()
+        assert gated.started.wait(_WAIT)
+        deep = _rc(_evidence(shas), wait_sec=_WAIT, level="medium")
+        assert "status" not in deep and deep["generated"] is True
+        assert not low_job.done.is_set()
+    finally:
+        gated.gate.set()
+
+    low = _finished(low_job)
+    assert isinstance(low, rationale.Generated) and low.level == "low"
+    row = _row()
+    assert row.depth == 1 and row.cached_at == deep["cached_at"]
+    assert sorted(gated.calls) == ["low", "medium"]
+    assert rationale._generations == {}

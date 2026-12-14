@@ -154,7 +154,10 @@ STALE_ADDED_MAX = 3
 """The most new Ring 0 commits a row may lack and still be served at once (plan 81 D4)."""
 
 _generations_lock = threading.Lock()
-_generations: dict[_CompletionKey, "_Generation"] = {}
+_generations: dict[tuple[_CompletionKey, str], "_Generation"] = {}
+"""The registry, keyed by ``(key, ring0 fingerprint)``: jobs of the same lines and
+depth over other Ring 0 commits coexist, and only a caller with the same Ring 0
+joins one."""
 _generation_failures: dict[tuple[_CompletionKey, str], tuple[float, str]] = {}
 _generation_slots: threading.BoundedSemaphore | None = None
 
@@ -1034,6 +1037,7 @@ def _start_completion(
     review_scope: ReviewScope | None = None,
     target_range: tuple[int, int] | None = None,
     evidence_head: str = "",
+    stop: threading.Event | None = None,
 ) -> bool:
     """Start completing a partial card in the background, unless one may not start.
 
@@ -1069,6 +1073,10 @@ def _start_completion(
         The ``HEAD`` commit ``evidence`` was taken at (:func:`_head_sha`);
         stored as the row's ``built_head`` only if ``HEAD`` has not moved
         by the store (:func:`_built_head`).
+    stop : threading.Event or None, optional
+        The stop event the completion watches: a generation job passes the
+        one it was started with, so a project removed since its start is
+        seen. ``None`` (default) takes the project's current event.
 
     Returns
     -------
@@ -1104,7 +1112,8 @@ def _start_completion(
         _completions_running.add(key)
     # Taken now: once the project is removed its event is replaced, and the
     # completion must see the one that was set.
-    stop = _stop_event(db_key)
+    if stop is None:
+        stop = _stop_event(db_key)
 
     def run() -> None:
         try:
@@ -1388,7 +1397,8 @@ class _Generation:
     ``phase`` is 1 while queued or looking up, 2 while describing
     ``describing`` commits, 3 while generating (``describing`` keeps the
     count, so a waiter that wakes late knows step 2 ran). ``fingerprint`` is the
-    Ring 0 fingerprint of the starter's evidence (the failure key).
+    Ring 0 fingerprint of the starter's evidence: with ``key`` it is the
+    job's registry entry (:attr:`slot`) and its failure key.
     """
 
     key: _CompletionKey
@@ -1407,6 +1417,11 @@ class _Generation:
         self.describing = describing
         self.phase = phase
 
+    @property
+    def slot(self) -> tuple[_CompletionKey, str]:
+        """The job's registry key: ``(key, fingerprint)``."""
+        return self.key, self.fingerprint
+
 
 def _generation_key(
     target: Target, provider: str, model: str | None, level: str
@@ -1423,18 +1438,24 @@ def _generation_key(
     )
 
 
-def _covers(job_key: _CompletionKey, key: _CompletionKey) -> bool:
-    """Whether a job keyed ``job_key`` builds the card ``key`` asks for (same lines, depth >=)."""
+def _covers(job: _Generation, key: _CompletionKey, fingerprint: str) -> bool:
+    """Whether ``job`` builds the card a caller of ``key`` over Ring 0 ``fingerprint`` wants.
+
+    Same lines, provider and model, at least as deep, and the same Ring 0:
+    a caller whose evidence differs (a commit on the lines scanned since,
+    another teammate's pushed hunks) never gets another evidence's card.
+    """
     return (
-        job_key[:6] == key[:6]
-        and job_key[6] is not None
+        job.fingerprint == fingerprint
+        and job.key[:6] == key[:6]
+        and job.key[6] is not None
         and key[6] is not None
-        and job_key[6] >= key[6]
+        and job.key[6] >= key[6]
     )
 
 
-def _running_generation(key: _CompletionKey) -> _Generation | None:
-    """A job of the same lines, provider and model, at least as deep, that is running.
+def _running_generation(key: _CompletionKey, fingerprint: str) -> _Generation | None:
+    """A running job of the same lines, provider, model and Ring 0, at least as deep.
 
     What a blocking caller joins (plan 81 section 4.3 step 6); a job that is
     still queued is never returned.
@@ -1443,6 +1464,9 @@ def _running_generation(key: _CompletionKey) -> _Generation | None:
     ----------
     key : _CompletionKey
         :func:`_generation_key` of the caller's card.
+    fingerprint : str
+        :func:`~whygraph.mcp.rationale_cache.ring0_fingerprint` of the
+        caller's evidence; only a job of the same Ring 0 is returned.
 
     Returns
     -------
@@ -1450,8 +1474,8 @@ def _running_generation(key: _CompletionKey) -> _Generation | None:
         The job, or ``None``.
     """
     with _generations_lock:
-        for job_key, job in _generations.items():
-            if job.running and _covers(job_key, key):
+        for job in _generations.values():
+            if job.running and _covers(job, key, fingerprint):
                 return job
     return None
 
@@ -1518,10 +1542,10 @@ def _waiter_error(exc: BaseException) -> WhyGraphError:
 
 
 def _drop_generation(job: _Generation) -> None:
-    """Remove ``job`` from the registry if its key still holds this job."""
+    """Remove ``job`` from the registry if its entry still holds this job."""
     with _generations_lock:
-        if _generations.get(job.key) is job:
-            del _generations[job.key]
+        if _generations.get(job.slot) is job:
+            del _generations[job.slot]
 
 
 def _generation_permits() -> threading.BoundedSemaphore:
@@ -1590,7 +1614,8 @@ def _start_generation(
     -------
     tuple[_Generation, bool] or None
         The job and whether this call started it (``False``: it joined a
-        job of the same lines, provider and model at least as deep;
+        job of the same lines, provider, model and Ring 0 fingerprint, at
+        least as deep;
         ``before_generate`` is not called then). ``None`` (``busy``) when
         :data:`GENERATIONS_PENDING_MAX` jobs are registered or ``owner``
         has ``owner_max``.
@@ -1610,8 +1635,8 @@ def _start_generation(
     # job must see the one that was set.
     stop = _stop_event(key[0])
     with _generations_lock:
-        for job_key, job in _generations.items():
-            if _covers(job_key, key):
+        for job in _generations.values():
+            if _covers(job, key, fingerprint):
                 return job, False
         if len(_generations) >= GENERATIONS_PENDING_MAX:
             return None
@@ -1625,7 +1650,7 @@ def _start_generation(
             requested_depth=requested_depth,
             owner=owner,
         )
-        _generations[key] = job
+        _generations[job.slot] = job
     if before_generate is not None:
         try:
             before_generate()
@@ -1760,8 +1785,11 @@ def _run_generation(
             cached_at = _now_iso()
             completing = False
         else:
+            # A stop since the store (the project removed): no completion,
+            # and one started now watches this job's event, never a new one.
             completing = (
                 bool(waiting)
+                and not stop.is_set()
                 and _may_spend()
                 and _start_completion(
                     target,
@@ -1774,6 +1802,7 @@ def _run_generation(
                     review_scope=review_scope,
                     target_range=target_range,
                     evidence_head=evidence_head,
+                    stop=stop,
                 )
             )
         job.outcome = Generated(
@@ -2090,7 +2119,9 @@ def _job_card(
             row.cached_at,
             generated=False if mark_generated else None,
             completing=False,
-            context_stale=row.context_stale,
+            # The job's lookup judged the row by the starter's evidence: the
+            # same Ring 0, but the context ring may differ.
+            context_stale=row.context_newer(evidence) > 0,
             **_partial_fields(row),
         )
         return _with_depth(card, resolution, row.level, evidence)
@@ -2747,7 +2778,8 @@ def rationale_card(
         # A blocking caller joins a running job of these lines at least as
         # deep; a queued one is not joined (its re-lookup finds this card).
         job = _running_generation(
-            _generation_key(target, provider, pinned_model, level)
+            _generation_key(target, provider, pinned_model, level),
+            ring0_fingerprint(evidence),
         )
         if job is not None:
             card = _joined_card(

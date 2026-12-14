@@ -668,8 +668,10 @@ def run_attempt(
                 if resume and RESUMED_BUDGET_IS_TOTAL:
                     flag_budget = round(budget + session_total, 2)
                 prompt = template.replace("{dir}", str(workspace.dir))
+                tag = getattr(args, "raw_tag", "")
                 stem = (
-                    out / f"{case.id}-r{args.current_repeat}-a{attempt_no}-p{index + 1}"
+                    out
+                    / f"{case.id}{tag}-r{args.current_repeat}-a{attempt_no}-p{index + 1}"
                 )
                 run = invoke(
                     prompt,

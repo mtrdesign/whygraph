@@ -268,7 +268,7 @@ uv run python scripts/agent_evals/whybench.py scripts/agent_evals/results/66 --a
 
 If any step fails the run is an error (no agent starts, nothing is spent); two in a row stop the gate.
 
-**The check.** `record_card_status` (`checks.py`) counts the `whygraph_rationale_brief` answers of a run: `card_generating`, `card_not_generated`, `card_stale` (`stale: true`), `card_full`, `card_other`, and `card_fallback` (the first three added up). It only records. A run of the `off` arm with `card_fallback == 0` is INVALID in the summary (it never reached the code that changed) and is left out of the verdict.
+**The check.** `record_card_status` (`checks.py`) counts the `whygraph_rationale_brief` answers of a run: `card_generating`, `card_not_generated`, `card_stale` (`stale: true`), `card_full`, `card_error` (the tool answered with an error such as `bad_target` or `not_indexed`; never a fallback), `card_other` (`not_cached`, anything else), and `card_fallback` (generating, not generated and stale added up). It only records. A run of the `off` arm with `card_fallback == 0` is INVALID in the summary (it never reached the code that changed) and is left out of the verdict.
 
 **The pass rule.** Hidden-test passes of the `off` arm >= those of the `on` arm - 1, valid runs only: the `on` passes are counted over the same `(case, repeat)` pairs as the valid `off` runs, so an invalid `off` run does not count against it. The summary prints both arms' passes, the card-status counts, the invalid runs, the runs with an error and the verdict (`PASS`, `FAIL`, `NO VERDICT`). `--summary` prints it again from `results/81/results.jsonl`, with no model call.
 
@@ -277,6 +277,7 @@ If any step fails the run is an error (no agent starts, nothing is spent); two i
 - an isolated eval portal: `WHYGRAPH_EVAL_PORT` is set, is not 8765 (your own portal), 8777 or 8778 (the shared dev portals), and `WHYGRAPH_EVAL_STATE` is set and is not `whygraph-dev`; `WHYGRAPH_PORT`, if set, equals the eval port (the agents' `.mcp.json` follows it);
 - every gated project (`why-bench`, `why-bench-deep`, and `ui-bench` unless `--no-control`) has a **hard-stop** project budget on that portal, read from `GET /api/budgets`, not yet spent, and the caps add up to at most **$15**;
 - `--max-total-usd` is given (the plan uses 75: an API-equivalent ceiling, because the agents run on your Claude login, not a bill; the real spend is the portal's card and description calls);
+- every gated repo has a CodeGraph index (`.codegraph/codegraph.db`; without it a `qualified_name` card call answers `not_indexed`, so the portal needs `codegraph` on its PATH and a full scan of each project);
 - the portal answers for every project, and each bench repo is clean, has no `eval-tmp` and names the eval port in `.whygraph/portal.env`.
 
 Before each run the gate reads the budgets again; when a project's spend reaches its cap it stops, restores the config, and prints the summary of the finished runs. The runner's ledger cap refuses a run that would pass `--max-total-usd`.
@@ -324,11 +325,11 @@ done
 uv run python scripts/agent_evals/gate81.py --dry-run --max-total-usd 75
 ```
 
-(v) The gate (42 agent runs, about 2 hours: each run is an agent session of 1 to 3 minutes plus its cold start; the first runs also describe commits):
+(v) The gate (42 agent runs). The smoke gate (12 runs) took 6 minutes, so expect about 25 to 40 minutes for 42 (a run is an agent session of 15 to 35 s plus a cold start with a quick scan, plus the card wait):
 
 ```sh
 uv run python scripts/agent_evals/gate81.py --run --max-total-usd 75
 uv run python scripts/agent_evals/gate81.py --summary   # the verdict again, offline
 ```
 
-`--repeat N` and `--no-control` shrink it (for a smoke run: `--repeat 1 --no-control` is 12 runs). `uv run python scripts/agent_evals/gate81.py --self-test` checks the answer kinds, the plan, the budget guard and the verdict rule offline. Results go to `scripts/agent_evals/results/81/` (`results.jsonl`, `spend.jsonl`); each line carries `gate.fcc` (`on` / `off`) and `gate.cold`.
+`--repeat N` and `--no-control` shrink it (for a smoke run: `--repeat 1 --no-control` is 12 runs). `uv run python scripts/agent_evals/gate81.py --self-test` checks the answer kinds, the plan, the budget guard and the verdict rule offline. Results go to `scripts/agent_evals/results/81/` (`results.jsonl`, `spend.jsonl`); a run's raw output is named `<case>-fcc-<on|off>-r<repeat>-a1-p1` (the arm is in the stem, so the two arms never overwrite each other); move a finished folder aside (for example `results/81-smoke`) before the next gate, so its ledger starts empty; each line carries `gate.fcc` (`on` / `off`) and `gate.cold`.

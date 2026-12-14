@@ -490,6 +490,23 @@ def evaluate_guards(
         reason = rig.portal_skip_reason(by_id[ids[0]], args.repo)
         if reason:
             problems.append(f"{name}: {reason}")
+    missing = [
+        name
+        for name, (directory, _) in repos.items()
+        if not (directory / ".codegraph" / "codegraph.db").is_file()
+    ]
+    guards.append(
+        Guard(
+            "codegraph index",
+            not missing,
+            "every gated repo has .codegraph/codegraph.db"
+            if not missing
+            else "no .codegraph/codegraph.db in "
+            + ", ".join(missing)
+            + " (a qualified_name card call answers not_indexed; run a full scan on a "
+            "portal that has codegraph on its PATH)",
+        )
+    )
     guards.append(
         Guard(
             "bench repos and portal",
@@ -949,6 +966,7 @@ def run_gate(args: argparse.Namespace, plan: list[GateRun]) -> int:
         deny_tools=(),
         stage=rig.LATEST_STAGE,
         current_repeat=1,
+        raw_tag="",
     )
     stopped = ""
     setup_errors = 0
@@ -961,6 +979,7 @@ def run_gate(args: argparse.Namespace, plan: list[GateRun]) -> int:
             switch.set(slug_of[item.case_id], item.fcc == "on")
             case = cases[item.case_id]
             run_args.current_repeat = item.repeat
+            run_args.raw_tag = f"-fcc-{item.fcc}"
             print(f"\n[{number}/{len(plan)}] {item.label}")
             attempt = rig.run_attempt(case, 1, run_args, raw)
             rig._print_attempt(case.id, attempt, case.name)
@@ -1028,6 +1047,13 @@ def self_test() -> int:
     assert classify_card_answer(card) == "full"
     assert classify_card_answer({"status": "not_cached"}) == "other"
     assert classify_card_answer(None) == "other"
+    assert (
+        classify_card_answer(
+            None,
+            "Error executing tool whygraph_rationale_brief: [WhyGraph] x (code: bad_target)",
+        )
+        == "error"
+    )
 
     plan = build_plan()
     assert len(plan) == 6 * 2 * 3 + 3 * 2 == 42, len(plan)

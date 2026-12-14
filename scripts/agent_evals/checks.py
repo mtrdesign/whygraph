@@ -875,28 +875,33 @@ def record_card_wait() -> Check:
     return Check("card wait", fn, record=True)
 
 
-CARD_KINDS = ("generating", "not_generated", "stale", "full", "other")
+CARD_KINDS = ("generating", "not_generated", "stale", "full", "error", "other")
 """The kinds ``classify_card_answer`` returns, in the order the metrics list them."""
 
 
-def classify_card_answer(value: Any) -> str:
+def classify_card_answer(value: Any, text: str = "") -> str:
     """Return the kind of one ``whygraph_rationale_brief`` answer (plan 81).
 
     Parameters
     ----------
     value : object
         The parsed JSON of the tool result, or ``None`` for text that is not JSON.
+    text : str
+        The result's text; a tool error (``Error executing tool ...``) is told
+        apart from other non-card answers by it.
 
     Returns
     -------
     str
         ``generating`` or ``not_generated`` (the fallback answers, by
         ``status``), ``stale`` (a card served at once with ``stale: true``),
-        ``full`` (a card with a ``target`` and none of those), or ``other``
-        (an error text, ``not_cached``, ``no_evidence``, anything else).
+        ``full`` (a card with a ``target`` and none of those), ``error`` (the
+        tool answered with an error, for example ``bad_target`` or
+        ``not_indexed``; never a fallback), or ``other`` (``not_cached``,
+        ``no_evidence``, anything else).
     """
     if not isinstance(value, dict):
-        return "other"
+        return "error" if text.lstrip().startswith("Error executing tool") else "other"
     status = value.get("status")
     if status in ("generating", "not_generated"):
         return str(status)
@@ -912,7 +917,7 @@ def record_card_status() -> Check:
 
     Metrics: ``card_calls`` and one count per kind of
     :func:`classify_card_answer`: ``card_generating``, ``card_not_generated``,
-    ``card_stale``, ``card_full``, ``card_other``, and ``card_fallback``
+    ``card_stale``, ``card_full``, ``card_error``, ``card_other``, and ``card_fallback``
     (the first three added up). It only records. The gate's summary marks a
     run of the new-behaviour arm with ``card_fallback == 0`` invalid, because
     such a run never reached the code that changed.
@@ -924,7 +929,9 @@ def record_card_status() -> Check:
             for result in transcript.tool_results():
                 if "whygraph_rationale_brief" not in result.name:
                     continue
-                counts[classify_card_answer(_json_or_none(result.text))] += 1
+                counts[
+                    classify_card_answer(_json_or_none(result.text), result.text)
+                ] += 1
         fallback = counts["generating"] + counts["not_generated"] + counts["stale"]
         ctx.metrics["card_calls"] = sum(counts.values())
         for kind, count in counts.items():

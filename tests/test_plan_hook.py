@@ -258,7 +258,17 @@ def test_a_typed_answer_approves_without_the_dialog(project: Path) -> None:
         ("yep", True),
         ("yeah", True),
         ("proceed", True),
-        ("continue", True),
+        ("continue", False),  # only a plan that is already APPROVED
+        ("please continue", False),
+        ("Approve: yes", True),
+        ("Approve", True),
+        ("nope", False),
+        ("nah", False),
+        ("hold on, change step 3", False),
+        ("Approve: no, change step 3. Commits: yes.", False),
+        ("Approved: not yet", False),
+        ("Yes. No commits.", False),
+        ("Yes. Wait, change step 3.", False),
         ("Looks great, go ahead", True),
         ("No commits. Approved.", True),
         ("No. Yes to commits.", False),
@@ -322,6 +332,75 @@ def test_the_typed_reply_check_is_linear_in_the_message(
     run(project, "prompt", {"prompt": "x" + filler * 60000 + "y"})
     assert time.monotonic() - started < 2
     assert approval(project) is None
+
+
+@pytest.mark.parametrize("reply", ["continue", "Please continue"])
+def test_continue_approves_a_plan_that_is_already_approved(
+    project: Path, reply: str
+) -> None:
+    see(project, write_plan(project, _plan()))
+    run(project, "prompt", {"prompt": reply})
+    assert approval(project)["by"] == "message"
+
+
+def _answer(project: Path, question: str, answer, options, header: str = "Plan"):
+    """Answer a question whose options are in the tool input, as Claude Code sends it."""
+    questions = [{"question": question, "header": header, "options": options}]
+    return run(
+        project,
+        "seen",
+        {
+            "tool_name": "AskUserQuestion",
+            "tool_input": {"questions": questions},
+            "tool_response": {"questions": questions, "answers": {question: answer}},
+        },
+    )
+
+
+_Q = "Approve the plan docs/plans/p.md (2 steps)?"
+_OFFER = [{"label": "Approve (Recommended)"}, {"label": "Change the plan"}]
+
+
+def _typed_yes(project: Path) -> None:
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    run(project, "prompt", {"prompt": "ok"})
+    assert approval(project)["by"] == "message"
+
+
+def test_a_free_text_answer_takes_the_approval_back(project: Path) -> None:
+    _typed_yes(project)
+    _answer(project, _Q, "Make step 2 smaller", _OFFER)
+    assert "by" not in approval(project)
+
+
+@pytest.mark.parametrize(
+    ("question", "options", "header"),
+    [
+        (_Q, [{"label": "Yes"}, {"label": "No"}], "Plan"),  # no Approve option
+        ("Which commits for the work?", _OFFER, "Plan"),  # not a question of the plan
+        (
+            "Unlock the tests of docs/plans/p.md?",
+            [{"label": "Change the tests"}],
+            "Red tests",
+        ),
+    ],
+)
+def test_another_question_keeps_the_approval(
+    project: Path, question: str, options: list, header: str
+) -> None:
+    _typed_yes(project)
+    _answer(project, question, "Make step 2 smaller", options, header)
+    assert approval(project)["by"] == "message"
+
+
+@pytest.mark.parametrize(
+    "options", ["Approve", [None, 3, {"label": None}, {"label": ["Approve"]}], {"a": 1}]
+)
+def test_an_unexpected_question_shape_never_crashes(project: Path, options) -> None:
+    _typed_yes(project)
+    _answer(project, _Q, ["Approve", "x"], options)
+    _answer(project, _Q, "free text", options)
+    assert approval(project)["by"] == "message"
 
 
 def test_a_typed_no_after_a_typed_yes_takes_the_approval_back(project: Path) -> None:

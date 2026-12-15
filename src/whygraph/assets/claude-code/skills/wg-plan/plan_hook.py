@@ -21,13 +21,17 @@ stdin. The modes:
   with "Approve" to a question that names the plan file approves the plan,
   "Change the plan" or "Move steps to Follow-ups" takes an approval back, and
   "Change the tests" under the header "Red tests" unlocks the tests of step 1.
+  Any other answer to a question that names the plan and offers an option that
+  starts with "Approve" takes the approval back too.
 * ``prompt`` (UserPromptSubmit): a message that the user types while the
   session's plan has no recorded approval records one. This is the approval
   route when the question dialog is not available (``claude -p``): the agent
   can never approve a plan in the turn that wrote it. Without ``Depth`` a
   sentence of the message must start with a yes (approve, yes, ok, sure,
-  lgtm, go ahead, go) and not be a question; after a sentence that starts with
-  a refusal (no, not, wait, stop) only "approve" counts. Pasted text and
+  lgtm, go ahead, go; "continue" only when the plan is APPROVED) and not be a
+  question; a sentence that starts with a refusal (no, nope, not, wait, stop,
+  hold on) anywhere in the message limits the yes to "approve", and "Approve:
+  no" is a refusal. Pasted text and
   closed code fences are ignored. A later message that does not approve takes
   the approval of a PROPOSAL back (a command or an agent notice does not); an
   APPROVED plan keeps it. A deep plan needs "approve".
@@ -110,13 +114,16 @@ _NOT_ANSWERS = ("/", "<task-notification", "<system-reminder")
 """Prompt starts that are not an answer of the user: a command, an agent notice."""
 _YES_RE = re.compile(
     r"(?:i\s+approved?\b|(?:please\s+)?(?:approved?|yes|yep|yeah|ok(?:ay)?|sure|lgtm"
-    r"|looks\s+(?:good|great)|go\s+ahead|go\s+for\s+it|do\s+it|proceed|continue)\b"
+    r"|looks\s+(?:good|great)|go\s+ahead|go\s+for\s+it|do\s+it|proceed)\b"
     r"|(?:please\s+)?go(?=,|$))",
     re.I,
 )
+_CONTINUE_RE = re.compile(r"(?:please\s+)?continue\b", re.I)
 _APPROVE_RE = re.compile(r"(?:(?:i|please)\s+)?approved?\b", re.I)
 _REFUSAL_RE = re.compile(
-    r"(?:i\s+)?(?:no|not|don['\u2019]t|do\s+not|wait|stop)\b", re.I
+    r"(?:(?:i\s+)?|approved?\s*[:,-]\s*)"
+    r"(?:no|nope|nah|not|don['\u2019]t|do\s+not|wait|stop|hold\s+on)\b",
+    re.I,
 )
 _PASTE_RE = re.compile(r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>", re.S)
 _FENCE_RE = re.compile(r"(```|~~~).*?\1", re.S)
@@ -378,6 +385,24 @@ def _names_plan(question: str, plan_path: Path, rel: str) -> bool:
     )
 
 
+def _offered(data: dict, response: dict, question: str) -> set[str]:
+    """Return ``{"approve"}`` when the question has an option that starts with Approve."""
+    found: set[str] = set()
+    for source in (data.get("tool_input"), response):
+        questions = source.get("questions") if isinstance(source, dict) else None
+        for item in questions if isinstance(questions, list) else []:
+            options = item.get("options") if isinstance(item, dict) else None
+            if not isinstance(item, dict) or item.get("question") != question:
+                continue
+            for option in options if isinstance(options, list) else []:
+                label = option.get("label") if isinstance(option, dict) else None
+                if isinstance(label, str) and label.strip().lower().startswith(
+                    "approve"
+                ):
+                    found.add("approve")
+    return found
+
+
 def _record_answers(data: dict, project: Path, session: str) -> None:
     """Record an approval or a Red unlock from the answers of the question dialog.
 
@@ -416,9 +441,9 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
             changed = True
             if plan.deep:
                 _set_active(project, session, True)
-        elif (
+        elif names_plan and (
             label.startswith(("change the plan", "move steps to follow-ups"))
-            and names_plan
+            or "approve" in _offered(data, response, question)
         ):
             changed = record.pop("by", None) is not None or changed
             _set_active(project, session, False)
@@ -433,11 +458,13 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
         _write_approval(project, rel, record)
 
 
-def _approves(text: str) -> bool:
+def _approves(text: str, approved: bool = False) -> bool:
     """Whether the message has a sentence that starts with a yes and is no question.
 
-    Pasted text and closed code fences are cut first. After a sentence that
-    starts with a refusal, only "approve" counts.
+    Pasted text and closed code fences are cut first. A sentence that starts
+    with a refusal anywhere in the message restricts the yes to "approve", and
+    a sentence that is itself a refusal ("Approve: no") never approves.
+    "continue" counts as a yes only when ``approved`` (the plan is APPROVED).
     """
     sentences = []
     if "</pasted_content" in text:
@@ -446,10 +473,14 @@ def _approves(text: str) -> bool:
         sentence = _LEAD_RE.sub("", sentence).rstrip(_TRAIL_CHARS)
         if sentence and not sentence.endswith("?"):
             sentences.append(sentence.rstrip(".!"))
-    pattern = _YES_RE
-    if any(_REFUSAL_RE.match(sentence) for sentence in sentences):
-        pattern = _APPROVE_RE
-    return any(pattern.match(sentence) for sentence in sentences)
+    refused = [bool(_REFUSAL_RE.match(sentence)) for sentence in sentences]
+    for sentence, no in zip(sentences, refused):
+        if any(refused):
+            if not no and _APPROVE_RE.match(sentence):
+                return True
+        elif _YES_RE.match(sentence) or (approved and _CONTINUE_RE.match(sentence)):
+            return True
+    return False
 
 
 def prompt(data: dict, project: Path, session: str) -> None:
@@ -470,7 +501,7 @@ def prompt(data: dict, project: Path, session: str) -> None:
         return
     rel = plan_path.relative_to(project).as_posix()
     record = _read_approval(project, rel)
-    if not plan.deep and not _approves(text):
+    if not plan.deep and not _approves(text, plan.status == "APPROVED"):
         if plan.status == "PROPOSAL" and record.pop("by", None) is not None:
             _write_approval(project, rel, record)
         return

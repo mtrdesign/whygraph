@@ -22,7 +22,9 @@ The tools are on the `whygraph` MCP server.
    - If the `status` is `generating` or `not_generated`, the card is not ready. Use the notes and the `commits` of the answer.
    - Then skip step 6 for that target.
    - If a card has `changed_since`, also read those commits.
-5. If a call returns an error, write "no card" for that target. Then go to the next target.
+5. If a call returns an error, write "no card" and the error for that target. Then go to the next target.
+   - If the `whygraph` tools are missing or do not answer, tell the user. Then continue without the cards.
+   - Write "WhyGraph did not answer" for these targets, not "no card".
 6. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that target.
 7. When the task adds a behaviour or brings one back, call `whygraph_search_history` one time. Give the behaviour in a few words.
 8. If a commit removed that behaviour, tell the user its reason and its SHA before you change code.

@@ -23,7 +23,9 @@ Code and history answer a question about facts. Do not ask the user such a quest
 2. Find the main symbols of the task with `codegraph_search`.
 3. Call `codegraph_impact` for each symbol that the task changes.
 4. Call `whygraph_rationale_brief` with `intent: "plan"` for each of these symbols. Send the calls in one message.
-5. If a call returns an error, write "no card" for that symbol.
+5. If a call returns an error, write "no card" and the error for that symbol.
+   - If the `whygraph` tools are missing or do not answer, tell the user. Then continue without the cards.
+   - Write "WhyGraph did not answer" under "Assumptions", not "no card".
 6. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that symbol.
 7. Call `whygraph_search_history` one time for each behaviour that the task adds.
 8. Collect each constraint, each risk and each note of the cards, with its source and its `basis`.
@@ -90,6 +92,7 @@ For a change that the user sees, also do these things:
 3. For a UI change, add each UI rule of the project instructions and each convention note to the brief.
 4. Do not give your reasons to the agent.
 5. For a gap of the kind `fact`, read the code. Then correct each place that the agent names.
+   - Call `codegraph_impact` for each symbol under `Not checked:`.
 6. For a `blocker` or `major` gap of the kind `decision`, ask the user.
 7. For a `minor` gap of the kind `decision`, use your default. Do not ask the user.
 8. Write that default as a row of "Resolved decisions" with the mark `(default)`.

@@ -19,12 +19,14 @@ stdin. The modes:
   open plan that the agent only reads never becomes the session's plan. For
   ``AskUserQuestion`` it records the user's answers: an answer that starts
   with "Approve" to a question that names the plan file approves the plan,
-  and "Change the tests" under the header "Red tests" unlocks the tests of
-  step 1.
+  "Change the plan" takes an approval back, and "Change the tests" under the
+  header "Red tests" unlocks the tests of step 1.
 * ``prompt`` (UserPromptSubmit): a message that the user types while the
   session's plan has no recorded approval records one. This is the approval
   route when the question dialog is not available (``claude -p``): the agent
-  can never approve a plan in the turn that wrote it.
+  can never approve a plan in the turn that wrote it. Without ``Depth`` a
+  sentence of the message must start with a yes (approve, yes, ok, sure,
+  lgtm, go ahead, go) and not be a question; a deep plan needs "approve".
 * ``edit`` (PreToolUse, ``Edit|Write|NotebookEdit|MultiEdit``): deny a change
   to any file but the plan while the session's plan has no ``Approved`` line
   or no recorded approval; after the ``Red`` commit, deny a change to a file
@@ -34,8 +36,11 @@ stdin. The modes:
 * ``stop`` (Stop): block the end of the turn one time while the session's plan
   is approved and has open steps, after the session changed a file other than
   the plan. It never blocks before that change, so the agent can ask the user to
-  continue a plan, and never while an agent does the next step. Its reason lets
-  the agent end the turn with one question for the user.
+  continue a plan, never while a subagent runs (``background_tasks`` of the
+  input; an older Claude Code names none, then the ``Model`` line of the next
+  step decides), and never once a step failed twice: the checker prints STOP
+  and the agent asks the user. Its reason lets the agent end the turn with one
+  question for the user.
 
 A deep plan (``Depth: deep``, plan 70) runs without questions. Its approval
 needs the ``Audit`` line, and a typed approval must start with "approve". Its
@@ -51,7 +56,8 @@ pointer file ``<session id>.json`` and the plan's approval record
 ``<plan name>.approval``, which a later session of the same plan reads.
 ``WHYGRAPH_PLAN_HOOKS`` switches it: unset means every hook, ``off`` means
 none, and a comma list keeps the hooks it names (``ask``, ``edit``, ``red``,
-``stop``, ``ui``). Python standard library only.
+``stop``, ``ui``); ``seen`` and ``prompt`` run unless it is ``off``. Python
+standard library only.
 """
 
 from __future__ import annotations
@@ -98,6 +104,10 @@ RED_HEADER = "red tests"
 """The header of the question that unlocks the tests of step 1 (lower case)."""
 _NOT_ANSWERS = ("/", "<task-notification", "<system-reminder")
 """Prompt starts that are not an answer of the user: a command, an agent notice."""
+_YES_RE = re.compile(
+    r"(?:approved?|yes|ok(?:ay)?|sure|lgtm|looks good|go ahead|do it)\b|go$", re.I
+)
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _CHECK_ARG_RE = re.compile(
     r"""plan_check\.py["']?\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))"""
 )
@@ -391,10 +401,10 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
             changed = True
             if plan.deep:
                 _set_active(project, session, True)
-        elif plan.deep and label.startswith("change the plan") and names_plan:
-            record.pop("by", None)
-            changed = True
-            _set_active(project, session, False)
+        elif label.startswith("change the plan") and names_plan:
+            changed = record.pop("by", None) is not None or changed
+            if plan.deep:
+                _set_active(project, session, False)
         elif (
             label.startswith("change the tests") and headers.get(question) == RED_HEADER
         ):
@@ -406,8 +416,17 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
         _write_approval(project, rel, record)
 
 
+def _approves(text: str) -> bool:
+    """Whether a sentence of the message starts with a yes and is not a question."""
+    return any(
+        _YES_RE.match(sentence.strip().rstrip(".!"))
+        for sentence in _SENTENCE_RE.split(text)
+        if not sentence.rstrip().endswith("?")
+    )
+
+
 def prompt(data: dict, project: Path, session: str) -> None:
-    """Record a typed answer of the user as the approval route without the dialog."""
+    """Record a typed yes (``approve`` for a deep plan) as the approval, without the dialog."""
     text = data.get("prompt")
     if not isinstance(text, str) or not text.strip():
         return
@@ -421,6 +440,8 @@ def prompt(data: dict, project: Path, session: str) -> None:
     if text.startswith(_NOT_ANSWERS):
         return
     if plan.deep and not (plan.audited and text.lower().startswith("approve")):
+        return
+    if not plan.deep and not _approves(text):
         return
     rel = plan_path.relative_to(project).as_posix()
     record = _read_approval(project, rel)
@@ -520,7 +541,8 @@ def edit(data: dict, project: Path, session: str) -> None:
             f"plan_hook: the user has not approved the plan {rel}. An Approved "
             "line is not an approval. Ask the approval question with "
             "AskUserQuestion and name the plan file in the question. Without "
-            "the tool, ask in text and end the turn."
+            'the tool, ask in text for a reply that starts with "Approve" and '
+            "end the turn."
         )
         return
     red = _red_commit(plan)
@@ -570,6 +592,14 @@ def _delegated(model: str) -> bool:
     return bool(words) and words[0] != "lead"
 
 
+def _agent_runs(data: dict) -> bool:
+    """Whether a subagent works in the background; its report starts the next turn."""
+    tasks = data.get("background_tasks")
+    return isinstance(tasks, list) and any(
+        isinstance(task, dict) and task.get("type") == "subagent" for task in tasks
+    )
+
+
 def _stop_deep(data: dict, project: Path, session: str, plan_path: Path, plan) -> None:
     """Keep a deep run going while it makes progress (plan 70)."""
     pointer = _read_pointer(project, session) or {}
@@ -578,12 +608,8 @@ def _stop_deep(data: dict, project: Path, session: str, plan_path: Path, plan) -
         return
     if not plan.header.get("Approved") or not _read_approval(project, rel).get("by"):
         return
-    tasks = data.get("background_tasks")
-    if any(
-        isinstance(task, dict) and task.get("type") == "subagent"
-        for task in (tasks if isinstance(tasks, list) else [])
-    ):
-        return  # an agent works; its report starts the next turn
+    if _agent_runs(data):
+        return
     progress = [
         sorted(k for k, done in plan.done.items() if done),
         sorted(plan.parked),
@@ -628,7 +654,10 @@ def stop(data: dict, project: Path, session: str) -> None:
         return
     if data.get("stop_hook_active"):
         return
-    if not plan.header.get("Approved") or plan.stopped:
+    if not plan.header.get("Approved") or plan.stopped or plan.to_park():
+        # ``to_park`` is the two-attempt limit: the checker prints STOP, ask the user.
+        return
+    if _agent_runs(data):
         return
     if not pointer.get("active"):
         # No step work in this session yet: a continue run waits for the
@@ -639,9 +668,13 @@ def stop(data: dict, project: Path, session: str) -> None:
         return
     ready = next_steps(plan)
     by_k = {step.k: step for step in plan.steps}
-    if ready and _delegated(by_k[ready[0]].fields.get("Model", "")):
-        # The lead ends a turn while a background agent does the step; a
-        # block would only make it poll (step 6.1 smoke run).
+    if (
+        ready
+        and not isinstance(data.get("background_tasks"), list)
+        and _delegated(by_k[ready[0]].fields.get("Model", ""))
+    ):
+        # An older Claude Code does not name its background agents. The lead can
+        # wait for one; a block would only make it poll (step 6.1 smoke run).
         return
     if not ready and all(plan.is_done(step.k) for step in plan.steps):
         what = "Finish: run the acceptance checks and set the Status line"
@@ -691,8 +724,6 @@ def main(argv: list[str]) -> int:
         if os.environ.get("WHYGRAPH_PLAN_HOOKS", "").strip().lower() == "off":
             return 0
         if mode in ("ask", "stop") and not enabled(mode):
-            return 0
-        if mode == "prompt" and not enabled("edit"):
             return 0
         if mode == "edit" and not (enabled("edit") or enabled("red")):
             return 0

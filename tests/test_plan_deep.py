@@ -430,3 +430,30 @@ def test_no_mode_note_when_nothing_can_stop_the_run(project: Path) -> None:
     assert check_plan(project) == ""
     write(project, deep("PROPOSAL", audit=""))
     assert check_plan(project, permission_mode="default") == ""
+
+
+ASK_STOP = {"WHYGRAPH_PLAN_HOOKS": "ask,stop"}
+
+
+def test_a_typed_message_switches_the_gates_off_without_the_edit_hook(
+    project: Path,
+) -> None:
+    """Plan 82 (F8): ``prompt`` runs whatever the list names."""
+    start(project)
+    step_edit(project)
+    assert "deny" in ask(project, env=ASK_STOP) and "block" in stop(
+        project, env=ASK_STOP
+    )
+    run(project, "prompt", env=ASK_STOP, prompt="Stop. Why did you change the API?")
+    assert ask(project, env=ASK_STOP) == "" and stop(project, env=ASK_STOP) == ""
+    step_edit(project)
+    assert "deny" in ask(project, env=ASK_STOP)
+
+
+def test_a_typed_approve_turns_the_ask_gate_on_without_the_edit_hook(
+    project: Path,
+) -> None:
+    write(project, deep("PROPOSAL"))
+    run(project, "prompt", env=ASK_STOP, prompt="Approve, with commits")
+    write(project, deep())
+    assert "runs without questions" in ask(project, env=ASK_STOP)

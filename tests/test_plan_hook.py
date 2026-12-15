@@ -238,6 +238,54 @@ def test_a_typed_answer_approves_without_the_dialog(project: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("reply", "approves"),
+    [
+        ("Approved. Commits: yes.", True),
+        ("OK, no commits", True),
+        ("go", True),
+        ("Answers: A, B. Take your default. Approved.", True),
+        ("Take your default for every open question. Approved. Commits: yes.", True),
+        ("yes, but change step 3", True),  # known limit: the agent reads the rest
+        ("no, change step 3", False),
+        ("Not yet.", False),
+        ("wait", False),
+        ("what does step 3 do?", False),
+        ("ok, but what about step 3?", False),
+        ("1", False),
+        ("da", False),
+    ],
+)
+def test_a_typed_reply_approves_only_with_a_yes(
+    project: Path, reply: str, approves: bool
+) -> None:
+    """Plan 82 (F2): a sentence that starts with a yes and is no question."""
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    run(project, "prompt", {"prompt": reply})
+    path.write_text(_plan(), encoding="utf-8")  # an Approved line alone opens nothing
+    if approves:
+        assert approval(project)["by"] == "message"
+        assert try_edit(project, "src/a.py") == ""
+    else:
+        assert approval(project) is None
+        reason = json.loads(try_edit(project, "src/a.py"))["hookSpecificOutput"][
+            "permissionDecisionReason"
+        ]
+        assert 'starts with "Approve"' in reason
+
+
+def test_change_the_plan_takes_a_typed_approval_back(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    run(project, "prompt", {"prompt": "ok"})
+    assert approval(project)["by"] == "message"
+    approve(project, answer="Change the plan")
+    assert "by" not in approval(project)
+    path.write_text(_plan(), encoding="utf-8")
+    assert json.loads(try_edit(project, "src/a.py"))
+
+
+@pytest.mark.parametrize(
     "text",
     ["/wg-plan docs/plans/p.md", "<task-notification>done</task-notification>", ""],
 )
@@ -609,6 +657,7 @@ def test_the_stop_gate_waits_while_an_agent_does_the_next_step(project: Path) ->
         "   - **Model:** lead (test)\n", "   - **Model:** sonnet (test)\n"
     )
     see(project, write_plan(project, text))
+    act(project)
     assert run(project, "stop", {}) == ""
     assert pointer(project)["blocks"] == 0
 
@@ -623,3 +672,46 @@ def test_the_stop_gate_lets_a_continue_run_wait_for_the_answer(project: Path) ->
     act(project)
     assert pointer(project)["active"] is True
     assert json.loads(run(project, "stop", {}))["decision"] == "block"
+
+
+_AGENT = [{"id": "a", "type": "subagent", "status": "running"}]
+_SHELL = [{"id": "b", "type": "shell", "status": "running"}]
+_TWO_FAILED = "- Step 1: attempt 1 failed: x\n- Step 1: attempt 2 failed: y\n"
+
+
+@pytest.mark.parametrize(
+    ("log", "blocks"),
+    [
+        ("- Step 1: attempt 1 failed: x\n", True),
+        (_TWO_FAILED, False),
+        (_TWO_FAILED + "- Resumed: the user let it go\n", True),
+    ],
+)
+def test_the_stop_gate_follows_the_two_attempt_limit(
+    project: Path, log: str, blocks: bool
+) -> None:
+    """Plan 82 (F4): the checker prints STOP, so the gate lets the agent ask."""
+    see(project, write_plan(project, _plan(log=log)))
+    act(project)
+    assert bool(run(project, "stop", {})) is blocks
+
+
+@pytest.mark.parametrize(
+    ("tasks", "waits"),
+    [
+        ({"background_tasks": _AGENT}, True),
+        ({"background_tasks": []}, False),
+        ({"background_tasks": _SHELL}, False),
+        ({}, True),
+    ],
+)
+def test_the_stop_gate_trusts_the_running_agents_when_it_can(
+    project: Path, tasks: dict, waits: bool
+) -> None:
+    """Plan 82 (F7): the Model line decides only when the input names no tasks."""
+    text = _plan().replace(
+        "   - **Model:** lead (test)\n", "   - **Model:** sonnet (test)\n"
+    )
+    see(project, write_plan(project, text))
+    act(project)
+    assert (run(project, "stop", tasks) == "") is waits

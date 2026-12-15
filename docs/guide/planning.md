@@ -333,11 +333,9 @@ the agent tells you so in the approval question:
 
 - **Approval gate.** A change to any file but the plan is refused until you approve the plan, and the
   agent is told to ask you. An `Approved` line that the agent writes is not enough: the hook records
-  your answer itself. There are two routes:
-    - the "Approve" option of the approval question, which names the plan file;
-    - without the question dialog (`claude -p`), a message that you type.
-
-  So the agent cannot approve a plan in the turn that wrote it. In a plan without `Depth`, a message
+  your answer itself. There are two routes: the "Approve" option of the approval question, which
+  names the plan file, or, without the question dialog (`claude -p`), a message that you type. So the
+  agent cannot approve a plan in the turn that wrote it. In a plan without `Depth`, a message
   approves when one of its sentences starts with a yes ("Approve", "yes", "OK", "go ahead") and is not
   a question. When the message also has a refusal ("No. Yes to commits."), only "approve" counts.
   Pasted text and closed code fences do not count. Until the plan is marked APPROVED, the latest

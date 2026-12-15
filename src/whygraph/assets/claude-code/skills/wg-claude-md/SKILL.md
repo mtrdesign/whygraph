@@ -32,7 +32,7 @@ Run the tool with `start`.
 
 - On a `STOP` line, show the line to the user and stop.
 - If `python3` is missing, do steps 2 to 5 in the chat only. Say that no check ran. Write no file.
-- Without `python3`, do not offer "Write" in step 5. Stop after the draft.
+- Without `python3`, show the draft in step 5. Do not offer "Write". Then stop.
 
 `RULES` names a list of the rules of the old file, each with an id such as `R12`.
 `STATE` says if git holds the current file. `BLOCK` names a block of another tool. `NESTED` names other `CLAUDE.md` files.

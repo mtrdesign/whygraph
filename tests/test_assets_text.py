@@ -543,6 +543,10 @@ def test_wg_plan_review_adds_new_files_before_the_diff() -> None:
     assert items[1].startswith("If `Commits` is no, run `git add -N`")
     assert items[2].startswith("Write the diff from the `Base` commit")
     assert "do items 1 and 2 again" in items[9]
+    assert items[8] == (
+        "Correct each defect that has all four parts. "
+        "If `Commits` is yes, commit the corrections."
+    )
 
 
 def test_the_deep_review_does_the_diff_items_again() -> None:
@@ -556,11 +560,17 @@ def test_the_deep_review_does_the_diff_items_again() -> None:
 def test_wg_plan_commits_a_changed_test_into_the_red_line() -> None:
     """F6: an approved test correction is a commit that the Red line names."""
     skill = _read("claude-code/skills/wg-plan/SKILL.md")
-    assert (
-        "After you change a test, commit the test. "
-        "Write that commit in the `Red` line." in skill
+    sentence = (
+        "If `Commits` is yes, commit the changed test. "
+        "Write that commit in the `Red` line."
     )
-    assert skill.index("Change the tests") < skill.index("After you change a test")
+    assert sentence in skill
+    assert skill.index("Change the tests") < skill.index(sentence)
+    deep = _read("claude-code/skills/wg-plan-deep/SKILL.md")
+    assert (
+        "After the user lets you change a test and `Commits` is yes, "
+        "commit the test. Write that commit in the `Red` line." in deep
+    )
 
 
 def test_wg_plan_says_which_typed_reply_approves() -> None:
@@ -569,6 +579,9 @@ def test_wg_plan_says_which_typed_reply_approves() -> None:
     assert (
         "A reply approves when one of its sentences starts with a yes, "
         'such as "Approve" or "OK".' in skill
+    )
+    assert (
+        "If the reply also asks for a change, change the plan and ask again." in skill
     )
     assert (
         'For an approval in text, ask for a reply that starts with "Approve".' in skill
@@ -610,15 +623,24 @@ def test_the_scout_and_the_auditor_report_a_failed_codegraph_call() -> None:
     assert "If a CodeGraph call fails, do the call one more time." in scout
     assert 'write "not checked" and the error' in scout
     planning = _read("claude-code/skills/wg-plan-deep/planning.md")
-    assert "Call `codegraph_impact` for each symbol under `Not checked:`." in planning
+    part = planning.split("## 5. Audit the plan", 1)[1]
+    assert (
+        "Call `codegraph_impact` for each symbol under" not in part.split("5. For")[1]
+    )
+    item4 = part.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
+    assert (
+        "If the report has `Not checked:`, call `codegraph_impact` "
+        "for each symbol of that list." in item4
+    )
+    assert "Add each caller that the change breaks to the plan." in item4
 
 
 def test_wg_claude_md_offers_no_write_without_python() -> None:
     """F13: without python3 the skill stops after the draft."""
     skill = _read("claude-code/skills/wg-claude-md/SKILL.md")
     assert (
-        'Without `python3`, do not offer "Write" in step 5. Stop after the draft.'
-        in skill
+        'Without `python3`, show the draft in step 5. Do not offer "Write". '
+        "Then stop." in skill
     )
 
 

@@ -118,7 +118,7 @@ Start one `wg-reviewer` agent after the last step that is not parked.
 4. Write `- Resumed:` with the date and the reason in the log.
 5. Write the `- Parked:` line again for each step without an answer.
 6. Change `Status` back to APPROVED. A step gets 2 new attempts after the `- Resumed:` line.
-7. After the user lets you change a test, commit the test. Write that commit in the `Red` line.
+7. After the user lets you change a test and `Commits` is yes, commit the test. Write that commit in the `Red` line.
 8. Then go to "Do the steps".
 9. If the user changes a decision that you made alone, correct the code in a new step.
 10. If the user corrects the plan with a rule, offer the `wg-note` skill.

@@ -91,8 +91,9 @@ For a change that the user sees, also do these things:
 2. Start one `wg-auditor` agent. Put only the path of the plan into the brief.
 3. For a UI change, add each UI rule of the project instructions and each convention note to the brief.
 4. Do not give your reasons to the agent.
+   - If the report has `Not checked:`, call `codegraph_impact` for each symbol of that list.
+   - Add each caller that the change breaks to the plan.
 5. For a gap of the kind `fact`, read the code. Then correct each place that the agent names.
-   - Call `codegraph_impact` for each symbol under `Not checked:`.
 6. For a `blocker` or `major` gap of the kind `decision`, ask the user.
 7. For a `minor` gap of the kind `decision`, use your default. Do not ask the user.
 8. Write that default as a row of "Resolved decisions" with the mark `(default)`.

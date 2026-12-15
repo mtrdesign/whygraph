@@ -208,7 +208,7 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
 5. **A reviewer reads the diff.** The agent writes the diff from `Base` to
    `.whygraph/plan-runs/<plan name>.diff`, and one `wg-reviewer` agent reads it with the acceptance items
    and the constraints, but not the agent's reasons. A defect it reports must name the file and line,
-   the trigger, the result and the smallest correction. The agent corrects those. The reviewer runs a
+   the trigger, the result and the smallest correction. The agent corrects those, and commits the corrections when `Commits` is yes. The reviewer runs a
    second time only after a correction, and the agent asks you about what is still open after that.
    The same reviewer checks the diff against the team notes of each changed file (the
    [notes lens](#wg-plan-notes-lens)) and, when the diff changes a UI file, applies the
@@ -333,12 +333,18 @@ the agent tells you so in the approval question:
 
 - **Approval gate.** A change to any file but the plan is refused until you approve the plan, and the
   agent is told to ask you. An `Approved` line that the agent writes is not enough: the hook records
-  your answer itself. That is the "Approve" option of the approval question, which names the plan
-  file, or, without the question dialog (`claude -p`), a message that you type. In a plan without
-  `Depth`, a message approves when one of its sentences starts with a yes ("Approve", "yes", "OK",
-  "go ahead") and is not a question. "Yes, but change step 3" still approves. A yes in another
-  language does not, so the agent asks again. "Change the plan" takes an approval back. So the agent
-  cannot approve a plan in the turn that wrote it.
+  your answer itself. There are two routes:
+    - the "Approve" option of the approval question, which names the plan file;
+    - without the question dialog (`claude -p`), a message that you type.
+
+  So the agent cannot approve a plan in the turn that wrote it. In a plan without `Depth`, a message
+  approves when one of its sentences starts with a yes ("Approve", "yes", "OK", "go ahead") and is not
+  a question. When the message also has a refusal ("No. Yes to commits."), only "approve" counts.
+  Pasted text and closed code fences do not count. Until the plan is marked APPROVED, the latest
+  message decides: a later message without a yes takes the approval back, and so do the dialog options
+  "Change the plan" and "Move steps to Follow-ups". Two limits stay. "Yes, but change step 3" approves;
+  the agent is told to change the plan and ask again. A yes in another language does not approve, so
+  the agent asks again.
 - **Test lock.** After the `Red` commit, a change to a file of step 1 (the failing tests) is refused,
   for worker agents too. If a test is wrong, the agent asks you in a question with the header "Red
   tests"; your answer "Change the tests" unlocks them until the next `Red` commit.
@@ -473,7 +479,7 @@ only the gates it names:
 
 | Value | Gate it keeps |
 |---|---|
-| `edit` | The [approval gate](#wg-plan-hooks), and the typed approval (the `UserPromptSubmit` hook) |
+| `edit` | The [approval gate](#wg-plan-hooks) |
 | `red` | The test lock after the `Red` commit |
 | `stop` | The stop gate |
 | `ask` | The question gate of a deep plan |

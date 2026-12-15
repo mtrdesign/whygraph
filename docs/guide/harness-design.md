@@ -336,8 +336,7 @@ on each edit, shell call, typed message, question and end of a turn (the hooks r
 trusted a line that the agent writes itself, and that a step-1 test changed after its `Red` commit in
 1 of 3 runs. So the gate now reads your answer, and a test lock guards the `Red` files. They are command hooks, not model-judged hooks, because a command is cheap and predictable
 ([G12](#src-g12), [G13](#src-g13)). They came last, after the checker script, and each one names the
-failure that it guards against. For `/wg-plan` the stop gate blocks at most once per stop and three times per run, and stays quiet while a
-worker does the next step; a deep plan has its [own limits](planning.md#wg-plan-deep-hooks). A gate checks the form of the work, not that the work is right
+failure that it guards against. For `/wg-plan` the stop gate blocks at most once per stop and three times per run, and stays quiet while any worker or review agent runs and after a step failed two times; a deep plan has its [own limits](planning.md#wg-plan-deep-hooks). A gate checks the form of the work, not that the work is right
 ([G11](#src-g11)), so the review and the tests stay in place.
 
 ### Why the limits are numbers { #why-limits }

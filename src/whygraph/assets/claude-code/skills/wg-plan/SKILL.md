@@ -33,7 +33,7 @@ The hooks in `.claude/settings.json` guard the plan.
 - A hook refuses a change before the user approves the plan. An `Approved` line alone is not an approval.
 - The user approves with the "Approve" option of the approval question, or with a reply in text.
 - A reply approves when one of its sentences starts with a yes, such as "Approve" or "OK".
-- If the reply also asks for a change, change the plan and ask again.
+- If the reply also asks for a change that answers no question of yours, change the plan and ask again.
 - A hook refuses a change to the tests of step 1 after the `Red` commit.
 - If the user declines the plan, change `Status` to STOPPED. Write the reason in the log.
 - A hook can refuse the end of a turn. Then do the next step, or ask the user one question.

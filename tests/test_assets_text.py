@@ -581,8 +581,9 @@ def test_wg_plan_says_which_typed_reply_approves() -> None:
         'such as "Approve" or "OK".' in skill
     )
     assert (
-        "If the reply also asks for a change, change the plan and ask again." in skill
-    )
+        "If the reply also asks for a change that answers no question "
+        "of yours, change the plan and ask again."
+    ) in skill
     assert (
         'For an approval in text, ask for a reply that starts with "Approve".' in skill
     )

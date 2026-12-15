@@ -121,7 +121,7 @@ _YES_RE = re.compile(
 _CONTINUE_RE = re.compile(r"(?:please\s+)?continue\b", re.I)
 _APPROVE_RE = re.compile(r"(?:(?:i|please)\s+)?approved?\b", re.I)
 _REFUSAL_RE = re.compile(
-    r"(?:(?:i\s+)?|approved?\s*[:,-]\s*)"
+    r"(?:(?:i\s+)?|approved?\s*:\s*)"
     r"(?:no|nope|nah|not|don['\u2019]t|do\s+not|wait|stop|hold\s+on)\b",
     re.I,
 )

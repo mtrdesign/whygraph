@@ -623,16 +623,16 @@ def test_the_scout_and_the_auditor_report_a_failed_codegraph_call() -> None:
     assert "If a CodeGraph call fails, do the call one more time." in scout
     assert 'write "not checked" and the error' in scout
     planning = _read("claude-code/skills/wg-plan-deep/planning.md")
-    part = planning.split("## 5. Audit the plan", 1)[1]
-    assert (
-        "Call `codegraph_impact` for each symbol under" not in part.split("5. For")[1]
-    )
+    part = planning.split("## 5. Audit the plan", 1)[1].split("\n## ", 1)[0]
     item4 = part.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
-    assert (
+    assert "Not checked" not in item4
+    item5 = part.split("\n5. ", 1)[1].split("\n6. ", 1)[0]
+    assert item5.startswith(
         "If the report has `Not checked:`, call `codegraph_impact` "
-        "for each symbol of that list." in item4
+        "for each symbol of that list."
     )
-    assert "Add each caller that the change breaks to the plan." in item4
+    assert "\n   - Add each caller that the change breaks to the plan." in item5
+    assert part.split("\n6. ", 1)[1].startswith("For a gap of the kind `fact`")
 
 
 def test_wg_claude_md_offers_no_write_without_python() -> None:

@@ -261,6 +261,9 @@ def test_a_typed_answer_approves_without_the_dialog(project: Path) -> None:
         ("continue", False),  # only a plan that is already APPROVED
         ("please continue", False),
         ("Approve: yes", True),
+        ("Approve, no commits.", True),
+        ("Approved, no commits", True),
+        ("Approve - no commits", True),
         ("Approve", True),
         ("nope", False),
         ("nah", False),

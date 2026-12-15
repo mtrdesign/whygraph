@@ -246,6 +246,33 @@ def test_a_typed_answer_approves_without_the_dialog(project: Path) -> None:
         ("Answers: A, B. Take your default. Approved.", True),
         ("Take your default for every open question. Approved. Commits: yes.", True),
         ("yes, but change step 3", True),  # known limit: the agent reads the rest
+        ('"Approve"', True),
+        ("\u201cApprove\u201d", True),
+        ("**Approve**", True),
+        ("- Approve", True),
+        ("1) Approve", True),
+        ("I approve the plan.", True),
+        ("Please go ahead", True),
+        ("go for it", True),
+        ("go, commits yes", True),
+        ("yep", True),
+        ("yeah", True),
+        ("proceed", True),
+        ("continue", True),
+        ("Looks great, go ahead", True),
+        ("No commits. Approved.", True),
+        ("No. Yes to commits.", False),
+        ("1. No, change step 3.\n2. Yes", False),
+        ("Not yet. OK for the commits.", False),
+        ("I don't approve. Do it later.", False),
+        ("I do it myself", False),
+        ("go through step 3 again", False),
+        (
+            'what does step 3 do?\n<pasted_content id="x">\nok  github.com/x/y 0.012s\n'
+            '</pasted_content id="x">',
+            False,
+        ),
+        ("what does step 3 do?\n```\nOK (12 tests, 34 assertions)\n```", False),
         ("no, change step 3", False),
         ("Not yet.", False),
         ("wait", False),
@@ -283,6 +310,54 @@ def test_change_the_plan_takes_a_typed_approval_back(project: Path) -> None:
     assert "by" not in approval(project)
     path.write_text(_plan(), encoding="utf-8")
     assert json.loads(try_edit(project, "src/a.py"))
+
+
+def test_a_typed_no_after_a_typed_yes_takes_the_approval_back(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    run(project, "prompt", {"prompt": "ok"})
+    assert approval(project)["by"] == "message"
+    run(project, "prompt", {"prompt": "No, change step 3 first."})
+    assert "by" not in approval(project)
+    path.write_text(_plan(), encoding="utf-8")
+    assert json.loads(try_edit(project, "src/a.py"))
+
+
+def test_a_command_after_a_typed_yes_keeps_the_approval(project: Path) -> None:
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    run(project, "prompt", {"prompt": "ok"})
+    run(project, "prompt", {"prompt": "/wg-plan docs/plans/p.md"})
+    assert approval(project)["by"] == "message"
+
+
+def test_a_question_keeps_the_approval_of_an_approved_plan(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    run(project, "prompt", {"prompt": "ok"})
+    path.write_text(_plan(), encoding="utf-8")
+    run(project, "prompt", {"prompt": "what does step 3 do?"})
+    assert approval(project)["by"] == "message"
+    assert try_edit(project, "src/a.py") == ""
+
+
+def test_move_steps_to_follow_ups_takes_a_typed_approval_back(project: Path) -> None:
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    run(project, "prompt", {"prompt": "ok"})
+    approve(project, answer="Move steps to Follow-ups")
+    assert "by" not in approval(project)
+
+
+def test_change_the_plan_during_a_run_gates_both_hooks(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    approve(project)
+    path.write_text(_plan(), encoding="utf-8")
+    see(project, path)
+    act(project)
+    assert pointer(project)["active"] is True
+    approve(project, answer="Change the plan")
+    assert json.loads(try_edit(project, "src/a.py"))
+    assert run(project, "stop", {}) == ""
 
 
 @pytest.mark.parametrize(

@@ -19,14 +19,18 @@ stdin. The modes:
   open plan that the agent only reads never becomes the session's plan. For
   ``AskUserQuestion`` it records the user's answers: an answer that starts
   with "Approve" to a question that names the plan file approves the plan,
-  "Change the plan" takes an approval back, and "Change the tests" under the
+  "Change the plan" or "Move steps to Follow-ups" takes an approval back, and "Change the tests" under the
   header "Red tests" unlocks the tests of step 1.
 * ``prompt`` (UserPromptSubmit): a message that the user types while the
   session's plan has no recorded approval records one. This is the approval
   route when the question dialog is not available (``claude -p``): the agent
   can never approve a plan in the turn that wrote it. Without ``Depth`` a
   sentence of the message must start with a yes (approve, yes, ok, sure,
-  lgtm, go ahead, go) and not be a question; a deep plan needs "approve".
+  lgtm, go ahead, go) and not be a question; after a sentence that starts with
+  a refusal (no, not, wait, stop) only "approve" counts. Pasted text and
+  closed code fences are ignored. A later message that does not approve takes
+  the approval of a PROPOSAL back (a command or an agent notice does not); an
+  APPROVED plan keeps it. A deep plan needs "approve".
 * ``edit`` (PreToolUse, ``Edit|Write|NotebookEdit|MultiEdit``): deny a change
   to any file but the plan while the session's plan has no ``Approved`` line
   or no recorded approval; after the ``Red`` commit, deny a change to a file
@@ -105,8 +109,20 @@ RED_HEADER = "red tests"
 _NOT_ANSWERS = ("/", "<task-notification", "<system-reminder")
 """Prompt starts that are not an answer of the user: a command, an agent notice."""
 _YES_RE = re.compile(
-    r"(?:approved?|yes|ok(?:ay)?|sure|lgtm|looks good|go ahead|do it)\b|go$", re.I
+    r"(?:i\s+approved?\b|(?:please\s+)?(?:approved?|yes|yep|yeah|ok(?:ay)?|sure|lgtm"
+    r"|looks\s+(?:good|great)|go\s+ahead|go\s+for\s+it|do\s+it|proceed|continue)\b"
+    r"|(?:please\s+)?go(?=,|$))",
+    re.I,
 )
+_APPROVE_RE = re.compile(r"(?:(?:i|please)\s+)?approved?\b", re.I)
+_REFUSAL_RE = re.compile(
+    r"(?:i\s+)?(?:no|not|don['\u2019]t|do\s+not|wait|stop)\b", re.I
+)
+_PASTE_RE = re.compile(
+    r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>|(```|~~~).*?\1", re.S
+)
+_LEAD_RE = re.compile(r"^(?:[\s\"'\u201c\u201d\u2018\u2019>*_`-]|\d+[.)](?=\s))*")
+_TRAIL_RE = re.compile(r"[\s\"'\u201c\u201d\u2018\u2019*_`]+$")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _CHECK_ARG_RE = re.compile(
     r"""plan_check\.py["']?\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))"""
@@ -401,10 +417,12 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
             changed = True
             if plan.deep:
                 _set_active(project, session, True)
-        elif label.startswith("change the plan") and names_plan:
+        elif (
+            label.startswith(("change the plan", "move steps to follow-ups"))
+            and names_plan
+        ):
             changed = record.pop("by", None) is not None or changed
-            if plan.deep:
-                _set_active(project, session, False)
+            _set_active(project, session, False)
         elif (
             label.startswith("change the tests") and headers.get(question) == RED_HEADER
         ):
@@ -417,12 +435,20 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
 
 
 def _approves(text: str) -> bool:
-    """Whether a sentence of the message starts with a yes and is not a question."""
-    return any(
-        _YES_RE.match(sentence.strip().rstrip(".!"))
-        for sentence in _SENTENCE_RE.split(text)
-        if not sentence.rstrip().endswith("?")
-    )
+    """Whether the message has a sentence that starts with a yes and is no question.
+
+    Pasted text and closed code fences are cut first. After a sentence that
+    starts with a refusal, only "approve" counts.
+    """
+    sentences = []
+    for sentence in _SENTENCE_RE.split(_PASTE_RE.sub("\n", text)):
+        sentence = _TRAIL_RE.sub("", _LEAD_RE.sub("", sentence))
+        if sentence and not sentence.endswith("?"):
+            sentences.append(sentence.rstrip(".!"))
+    pattern = _YES_RE
+    if any(_REFUSAL_RE.match(sentence) for sentence in sentences):
+        pattern = _APPROVE_RE
+    return any(pattern.match(sentence) for sentence in sentences)
 
 
 def prompt(data: dict, project: Path, session: str) -> None:
@@ -441,10 +467,12 @@ def prompt(data: dict, project: Path, session: str) -> None:
         return
     if plan.deep and not (plan.audited and text.lower().startswith("approve")):
         return
-    if not plan.deep and not _approves(text):
-        return
     rel = plan_path.relative_to(project).as_posix()
     record = _read_approval(project, rel)
+    if not plan.deep and not _approves(text):
+        if plan.status == "PROPOSAL" and record.pop("by", None) is not None:
+            _write_approval(project, rel, record)
+        return
     if record.get("by"):
         return
     record.update(by="message", at=int(time.time()), session=session)

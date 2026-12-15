@@ -338,9 +338,9 @@ the agent tells you so in the approval question:
   agent cannot approve a plan in the turn that wrote it. In a plan without `Depth`, a message
   approves when one of its sentences starts with a yes ("Approve", "yes", "OK", "go ahead") and is not
   a question. When the message also has a refusal ("No. Yes to commits."), only "approve" counts.
-  Pasted text and closed code fences do not count. Until the plan is marked APPROVED, the latest
-  message decides: a later message without a yes takes the approval back, and so do the dialog options
-  "Change the plan" and "Move steps to Follow-ups". Two limits stay. "Yes, but change step 3" approves;
+  Text that Claude Code marks as pasted and closed code fences do not count. Until the plan is marked APPROVED, the latest
+  message decides: a later message without a yes takes the approval back, and so does any other
+  answer to the approval question, such as "Change the plan" or "Move steps to Follow-ups". Two limits stay. "Yes, but change step 3" approves;
   the agent is told to change the plan and ask again. A yes in another language does not approve, so
   the agent asks again.
 - **Test lock.** After the `Red` commit, a change to a file of step 1 (the failing tests) is refused,

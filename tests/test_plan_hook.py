@@ -312,6 +312,18 @@ def test_change_the_plan_takes_a_typed_approval_back(project: Path) -> None:
     assert json.loads(try_edit(project, "src/a.py"))
 
 
+@pytest.mark.parametrize("filler", [" ", "*"])
+def test_the_typed_reply_check_is_linear_in_the_message(
+    project: Path, filler: str
+) -> None:
+    """The hook has a 3 second limit: a long run of one character must be cheap."""
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    started = time.monotonic()
+    run(project, "prompt", {"prompt": "x" + filler * 60000 + "y"})
+    assert time.monotonic() - started < 2
+    assert approval(project) is None
+
+
 def test_a_typed_no_after_a_typed_yes_takes_the_approval_back(project: Path) -> None:
     path = write_plan(project, _plan("PROPOSAL", approved=False))
     see(project, path)

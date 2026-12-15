@@ -19,8 +19,8 @@ stdin. The modes:
   open plan that the agent only reads never becomes the session's plan. For
   ``AskUserQuestion`` it records the user's answers: an answer that starts
   with "Approve" to a question that names the plan file approves the plan,
-  "Change the plan" or "Move steps to Follow-ups" takes an approval back, and "Change the tests" under the
-  header "Red tests" unlocks the tests of step 1.
+  "Change the plan" or "Move steps to Follow-ups" takes an approval back, and
+  "Change the tests" under the header "Red tests" unlocks the tests of step 1.
 * ``prompt`` (UserPromptSubmit): a message that the user types while the
   session's plan has no recorded approval records one. This is the approval
   route when the question dialog is not available (``claude -p``): the agent
@@ -118,11 +118,10 @@ _APPROVE_RE = re.compile(r"(?:(?:i|please)\s+)?approved?\b", re.I)
 _REFUSAL_RE = re.compile(
     r"(?:i\s+)?(?:no|not|don['\u2019]t|do\s+not|wait|stop)\b", re.I
 )
-_PASTE_RE = re.compile(
-    r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>|(```|~~~).*?\1", re.S
-)
+_PASTE_RE = re.compile(r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>", re.S)
+_FENCE_RE = re.compile(r"(```|~~~).*?\1", re.S)
 _LEAD_RE = re.compile(r"^(?:[\s\"'\u201c\u201d\u2018\u2019>*_`-]|\d+[.)](?=\s))*")
-_TRAIL_RE = re.compile(r"[\s\"'\u201c\u201d\u2018\u2019*_`]+$")
+_TRAIL_CHARS = " \t\n\r\f\v\"'\u201c\u201d\u2018\u2019*_`"
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _CHECK_ARG_RE = re.compile(
     r"""plan_check\.py["']?\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))"""
@@ -441,8 +440,10 @@ def _approves(text: str) -> bool:
     starts with a refusal, only "approve" counts.
     """
     sentences = []
-    for sentence in _SENTENCE_RE.split(_PASTE_RE.sub("\n", text)):
-        sentence = _TRAIL_RE.sub("", _LEAD_RE.sub("", sentence))
+    if "</pasted_content" in text:
+        text = _PASTE_RE.sub("\n", text)
+    for sentence in _SENTENCE_RE.split(_FENCE_RE.sub("\n", text)):
+        sentence = _LEAD_RE.sub("", sentence).rstrip(_TRAIL_CHARS)
         if sentence and not sentence.endswith("?"):
             sentences.append(sentence.rstrip(".!"))
     pattern = _YES_RE

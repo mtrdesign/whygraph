@@ -343,10 +343,10 @@ The **Notes** card counts the project's [notes](../guide/notes.md): how many are
 
 The **Team instructions** card lists the project's confirmed
 [team instructions](../guide/notes.md#team-instructions), oldest first with their numbers, and the
-characters they use of the 4,000 allowed. Above the list it shows the state of Claude Code's
-[rules file](agents.md#team-instructions): a warning with the reason when the file is **blocked**,
-**stale** or **gone**, a quiet line when Claude Code gets a change at the next session start, and
-"Claude Code is not set up for this project" when it is not. Empty, it names the next step: the Notes
+characters they use of the 4,000 allowed. Above the list it shows the state of each agent's
+[rules file](agents.md#team-instructions), one line for each: a warning with the reason when the file
+is **blocked**, **stale** or **gone**, a quiet line when the agent gets a change at the next session
+start, and "<agent> is not set up for this project" when it is not. Empty, it names the next step: the Notes
 page locally, Claude Code or the platform for a linked project. A linked project has this card too.
 
 ### Agent activity

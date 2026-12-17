@@ -38,19 +38,28 @@ Each agent also gets its bundled assets, small texts that teach it when to call 
 
 | Asset | Claude Code | Cursor |
 |---|---|---|
-| **The block.** WhyGraph and CodeGraph rules, always on | `.claude/CLAUDE.md`, between WhyGraph's `BEGIN` and `END` markers | `.cursor/rules/whygraph.mdc`, with `alwaysApply: true` |
+| **The block.** WhyGraph and CodeGraph rules, always on | `.claude/CLAUDE.md`, between WhyGraph's `BEGIN` and `END` markers | `.cursor/rules/whygraph.mdc`, with `alwaysApply: true`. With both agents selected: the short note `.cursor/rules/whygraph-with-claude.mdc` instead |
 | **`wg-why`.** Reads the rationale card and the notes before a change | `.claude/skills/wg-why/SKILL.md` | `.cursor/skills/wg-why/SKILL.md` |
 | **`wg-note`.** Proposes a project note | `.claude/skills/wg-note/SKILL.md` | `.cursor/skills/wg-note/SKILL.md` |
 | **`wg-plan`.** Writes, checks and runs a plan for a complex change, only when you type it | `.claude/skills/wg-plan/` (`SKILL.md`, `plan-format.md`, `plan_check.py`, `plan_hook.py`) | - |
 | **`wg-plan-deep`.** Asks first, has the plan audited, then does it without a question, only when you type it | `.claude/skills/wg-plan-deep/` (`SKILL.md`, `planning.md`, `plan-format.md`, `plan_check.py`) | - |
 | **`wg-claude-md`.** Writes a short project `CLAUDE.md`, or shortens the one you have, only when you type it | `.claude/skills/wg-claude-md/` (`SKILL.md`, `rules.md`, `claude_md_tool.py`) | - |
-| **Agents** for the two plan skills: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff, `wg-auditor` checks a deep plan | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md`, `wg-auditor.md` | - |
+| **Agents** for the two plan skills: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff, `wg-auditor` checks a deep plan | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md`, `wg-auditor.md` | With both agents selected only: four read-only shadows, `.cursor/agents/wg-*.md` |
 
 [Planning a change](../guide/planning.md#working-with-an-agent) says what the block and each skill
 tell the agent to do.
 
 Cursor also reads `.claude/skills/`, so **with both agents selected, Cursor gets no `skills/` folder**:
-its copy would show every skill twice. Cursor keeps its own copy when Claude Code is not selected. Your
+its copy would show every skill twice. Cursor keeps its own copy when Claude Code is not selected.
+
+Cursor loads `.claude/CLAUDE.md` and `.claude/agents/` too, so with both agents selected it also gets no
+full block. It gets `.cursor/rules/whygraph-with-claude.mdc`, a short always-on note: the rules in
+`.claude/CLAUDE.md` apply, `/wg-plan`, `/wg-plan-deep`, `/wg-claude-md` and the `wg-*` agents are for
+Claude Code, and of the two paths it offers only the questions, asked in the chat. Cursor would also
+start Claude Code's `wg-*` agents by itself, and they fail there on a model that a Grok Build plan does
+not include. So the four files `.cursor/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md` and
+`wg-auditor.md` hide them: Cursor reads `.cursor/agents/` first, and each file is read-only and tells
+the agent to stop. Claude Code does not read them. Your
 own text in `.claude/CLAUDE.md` is kept: the block is added below it, and replaced in place on the next
 update.
 
@@ -61,12 +70,15 @@ update.
 | `.mcp.json` | Claude Code | Initialize and Update agent files: the `whygraph` and `codegraph` entries |
 | `.cursor/mcp.json` | Cursor | Initialize and Update agent files: the `whygraph` and `codegraph` entries |
 | `.claude/CLAUDE.md` (the block, between markers) | Claude Code | Initialize and Update agent files |
-| `.cursor/rules/whygraph.mdc` | Cursor | Initialize and Update agent files |
+| `.cursor/rules/whygraph.mdc` | Cursor, only when Claude Code is not selected | Initialize and Update agent files |
+| `.cursor/rules/whygraph-with-claude.mdc` | Cursor, only when Claude Code is also selected | Initialize and Update agent files |
+| `.cursor/agents/wg-*.md` (4 files) | Cursor, only when Claude Code is also selected | Initialize and Update agent files |
 | `.claude/skills/` and `.claude/agents/` | Claude Code | Initialize and Update agent files |
 | `.cursor/skills/` (`wg-why`, `wg-note`) | Cursor, only when Claude Code is not selected | Initialize and Update agent files |
 | `.claude/settings.json`: 2 [note hooks](#claude-code-hooks) and 5 [plan hooks](../guide/planning.md#wg-plan-hooks) | Claude Code (Cursor runs them too) | Initialize and Update agent files. To switch the plan hooks off, see [Turning a part off](../guide/planning.md#wg-plan-off) |
 | `.cursor/hooks.json`: one `postToolUse` note hook | Cursor, only while Claude Code keeps no hooks | Initialize and Update agent files |
 | `.claude/rules/whygraph-instructions.md` | Claude Code | The [team instructions](#team-instructions) sync: Initialize, Update agent files, a confirm or retire, a session start, every 15 minutes |
+| `.cursor/rules/whygraph-instructions.mdc` | Cursor | The same sync |
 | `<git-common-dir>/whygraph/whygraph-agent-hook` | The hooks of both agents | Initialize and Update agent files, in the git directory, not the working tree |
 | `.gitignore` entries (`whygraph.toml`, `.whygraph/`, `.codegraph/`, `.claude/worktrees/`) | Both | Initialize |
 
@@ -373,7 +385,8 @@ Cursor gets the same notes. How depends on the agents you selected:
   `sessionStart` answer that is not back almost at once, and the portal's takes longer. So the first
   answer in each chat starts with what `SessionStart` delivers for Claude Code (the project-wide notes,
   the index line and the files that have notes), followed by the file's own notes. The agent sees them
-  after its first read or edit, not before.
+  after its first read or edit, not before. The one-time notice of changed
+  [team instructions](#team-instructions) rides on this first answer too.
 
 Adding Claude Code to a Cursor-only project removes the Cursor entries in the same run; removing Claude
 Code from a project that keeps Cursor adds them. The file rules are those of `.claude/settings.json`:
@@ -399,8 +412,16 @@ a `Write` sends the whole new file. Tested with Cursor 3.32.
 ## Team instructions { #team-instructions }
 
 The portal writes the project's confirmed [team instructions](../guide/notes.md#team-instructions) into
-**`.claude/rules/whygraph-instructions.md`** in the checkout. Claude Code loads every file in
-`.claude/rules/` at session start, so nothing else is installed. Cursor does not read that folder.
+one rules file for each agent set up in the project, in the checkout:
+
+| Agent | File | Starts with |
+|---|---|---|
+| Claude Code | `.claude/rules/whygraph-instructions.md` | the marker line |
+| Cursor | `.cursor/rules/whygraph-instructions.mdc` | an always-on rule header (`alwaysApply: true`), then the marker line |
+
+Each agent loads its folder by itself, so nothing else is installed. Both files hold the same
+instructions. The Cursor file does not mention `CLAUDE.md`: "If one conflicts with another rule of this
+project, follow that rule."
 
 ```markdown
 <!-- whygraph:team-instructions - generated by the WhyGraph portal; edits are overwritten -->
@@ -413,31 +434,35 @@ If one conflicts with a CLAUDE.md file, follow the CLAUDE.md file. The user's me
 ```
 
 **When it is written.** After a confirm or a retirement on this portal, at Initialize and **Update
-agent files** with Claude Code selected, at each Claude Code session start (within the hook's deadline;
+agent files** with the agent selected, at each Claude Code session start (within the hook's deadline;
 the file is then current for the *next* session), and every 15 minutes. Without instructions there is
-no file. With Claude Code removed from the project, or the project removed, the file is deleted.
+no file. Removing an agent from the project deletes its file and leaves the other. Removing the
+project, or a revoked or removed link, deletes both.
 
-**It is never committed.** On the first write the portal adds
-`/.claude/rules/whygraph-instructions.md` to the repository's `info/exclude` (shared by every worktree),
-so `git status` stays clean without a change to `.gitignore`. A `.gitignore` that un-ignores
-`.claude/rules/**` (`!.claude/rules/**`) wins over the exclude, and the file then shows in
-`git status`: do not commit it.
+**It is never committed.** On the first write the portal adds each file's own line
+(`/.claude/rules/whygraph-instructions.md`, `/.cursor/rules/whygraph-instructions.mdc`) to the
+repository's `info/exclude` (shared by every worktree), so `git status` stays clean without a change to
+`.gitignore`. A `.gitignore` that un-ignores `.claude/rules/**` or `.cursor/rules/**` wins over the
+exclude, and the file then shows in `git status`: do not commit it.
 
-**What it leaves alone.** The portal changes or deletes the file only when it wrote it (the first line
-is the marker above), and never when git tracks a file at that path, in any letter case, or when a
+**What it leaves alone.** The portal changes or deletes a file only when it wrote it (the marker above,
+after the Cursor header in the `.mdc` file), and never when git tracks a file at that path, in any letter case, or when a
 symbolic link is on the way. It writes a temporary file under `.whygraph/` and moves it into place, so
-a session never reads half a file. The project's [Overview](projects.md#the-overview) shows the state:
+a session never reads half a file. The project's [Overview](projects.md#the-overview) shows the state
+of each file on its own line:
 
 | State | Meaning |
 |---|---|
-| **pending** | The file differs from the confirmed set. Claude Code gets the change at the next session start. |
+| **pending** | The file differs from the confirmed set. The agent gets the change at the next session start. |
 | **blocked** | The portal cannot change the file: git tracks it, a file it did not write is there, or a link or permission is in the way. The reason is shown, and logged once. |
 | **stale** | The set could not be read (for a linked project, the platform did not answer). The file keeps the last set. |
 | **gone** | The link to the platform was revoked or the project removed there, so the file was deleted. |
-| **off** | Claude Code is not set up for this project (or a production project, which writes no file). |
+| **off** | The agent is not set up for this project (or a production project, which writes no file). |
 
 **The notice.** The first Claude Code session after a change gets one line at its start, before the
-notes, for example `Team instructions changed since the last session: 1 new (#15), 1 retired (#9).`
+notes. Cursor has no usable session start, so in a Cursor-only project the line rides on the first
+answer of the hooks in a Cursor session (see [Cursor hooks](#cursor-hooks)). For example,
+`Team instructions changed since the last session: 1 new (#15), 1 retired (#9).`
 It names numbers, never a text, and at most ten of them. The portal remembers what it announced in its
 data directory, not in the repository, so a commit cannot forge or hide it.
 

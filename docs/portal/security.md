@@ -535,10 +535,10 @@ is the most valuable target for injected text. The controls:
 acts as the single local user and can confirm its own instruction, as it could edit `CLAUDE.md`. It
 reaches nobody else: a linked project refuses local note writes, and a platform needs a signed-in admin.
 
-**What stays on disk.** The file `.claude/rules/whygraph-instructions.md` is a copy, and Claude Code
-follows it while it is there, also when the portal cannot delete it: while a removed member's laptop is
+**What stays on disk.** The files `.claude/rules/whygraph-instructions.md` and `.cursor/rules/whygraph-instructions.mdc` are
+copies, and the agent follows one while it is there, also when the portal cannot delete it: while a removed member's laptop is
 offline, after `whygraph down` or an uninstall, and when the project's folder was not shared with the
-portal at removal. Delete that file by hand in such a checkout. A revoked or removed link deletes it the
+portal at removal. Delete those files by hand in such a checkout. A revoked or removed link deletes it the
 next time the portal reaches the platform.
 
 ### Notes delivered to linked agents { #linked-notes-trust }

@@ -46,7 +46,7 @@ flowchart LR
 | Tier | When | What runs | Editors |
 |---|---|---|---|
 | **0** | Every task | The [block](planning.md#the-block), the skills [`wg-why`](planning.md#wg-why) and [`wg-note`](planning.md#wg-note), and the portal's notes hooks | Claude Code and Cursor |
-| **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the offer of two paths: a plan (`/wg-plan` or `/wg-plan-deep`) or a few questions | Claude Code |
+| **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the offer of two paths: a plan (`/wg-plan` or `/wg-plan-deep`) or a few questions. Cursor has the defect lines and offers only the questions | Claude Code and Cursor |
 | **-** | Only when you type `/wg-claude-md` | A one-time task, not a tier: it writes or shortens the project's own `CLAUDE.md` and its path rule files ([Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md)). A rule about some folders goes into a path rule file, not a note: Claude Code loads the file whenever it works there, while a note reaches the agent only for its anchor and only after a person confirms it | Claude Code |
 | **2** | Only when you type `/wg-plan` or `/wg-plan-deep` | A plan file, your approval, the steps, the agents `wg-scout`, `wg-worker` and `wg-reviewer`, and the plan hooks. The deep plan adds an audit by `wg-auditor` and a run without questions | Claude Code |
 
@@ -85,6 +85,15 @@ without a plan passed the same hidden tests as a `/wg-plan` run at about a sixth
 (see [What we measured](#what-we-measured)). What a plan measurably added on those tasks was the
 question. The plan's other parts, the test lock, the review and the record, matter most where a
 mistake is expensive, so the agent recommends the plan there.
+
+**What Cursor gets, and why.** The defect lines and the offer of a team instruction depend on the
+task, not on a file, so they are always on in Cursor too, in `.cursor/rules/whygraph.mdc`. The plan
+is not: Cursor has no `/wg-plan`, so its two paths are one, the questions, asked in the chat, and the
+plan report lines stay with Claude Code. With both agents set up, Cursor loads `.claude/CLAUDE.md`,
+so it gets a short note (`.cursor/rules/whygraph-with-claude.mdc`) in place of a second copy of the
+block. Cursor also starts Claude Code's `wg-*` agents by itself, and they fail there on models that a
+Grok Build plan does not include, or write files without a plan. Four read-only Cursor files in
+`.cursor/agents/` with the same names stop that.
 
 ### In a /wg-plan run (tier 2) { #tier-2 }
 

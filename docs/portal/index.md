@@ -46,7 +46,7 @@ flowchart LR
 | [Agent activity](agents.md#agent-activity): how many MCP and connected-machine calls each project got per day, by call name and caller, plus Chat tool calls by name - never an argument or a result | The portal database, kept 400 days |
 | A project's evidence, descriptions, rationale cache, notes, plans index, search indexes and chat history | The portal's data directory, in `projects/<org>/<slug>/whygraph.db` (`projects/local/<slug>/` in local mode), beside a small `project.json` that says which repository it belongs to |
 | A project's CodeGraph index | The repository itself, in `.codegraph/` |
-| A project's [team instructions](agents.md#team-instructions) file | The repository, as `.claude/rules/whygraph-instructions.md`. The portal generates it and never commits it |
+| A project's [team instructions](agents.md#team-instructions) file | The repository, as `.claude/rules/whygraph-instructions.md` and `.cursor/rules/whygraph-instructions.mdc` (one for each agent set up). The portal generates it and never commits it |
 | Which team instructions the session notice already announced | The portal's data directory, in `instructions/<project id>.json` |
 | A [platform project](platform-projects.md)'s history, descriptions and rationale | The platform, never your machine. Your portal keeps only the link: the platform's address, the project's name and a **connection token**, encrypted |
 | The hosted CodeGraph server | One `codegraph serve --mcp` process inside the portal container, shared by every project: about 130-300 MiB while it runs, stopped after 10 idle minutes and started again by the next call |

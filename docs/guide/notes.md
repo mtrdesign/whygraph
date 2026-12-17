@@ -106,7 +106,7 @@ that an agent obeys. Use it for how the team's agents work, not for a fact about
 |---|---|
 | **Propose** | Any contributor: **Propose a team instruction** on the Notes page, a revision of a project-wide note, or an agent's `wg-note` skill after the user says yes. |
 | **Confirm** | Only a project admin (on a local portal, the single local user). An admin may confirm their own proposal. A contributor's **Confirm** answers `403 note_needs_admin`; this is also true for a change of a note into an instruction, a revision that replaces one, a reconfirm and the retirement of a confirmed one. |
-| **Reach the agents** | The portal writes the confirmed set into `.claude/rules/whygraph-instructions.md` in the checkout, which Claude Code loads at session start. See [Connecting agents](../portal/agents.md#team-instructions). |
+| **Reach the agents** | The portal writes the confirmed set into one rules file for each agent set up: `.claude/rules/whygraph-instructions.md` for Claude Code and `.cursor/rules/whygraph-instructions.mdc` for Cursor. Each agent loads its file by itself. See [Connecting agents](../portal/agents.md#team-instructions). |
 
 **What wins.** The user's message in the chat comes first, then the project's `CLAUDE.md` files, then the
 team instructions. The file says so to the agent.
@@ -119,14 +119,18 @@ character that does not print (including the zero-width and direction marks, and
 emoji are built from, so a composed emoji such as a family or a flag is refused), `@` (Claude Code reads
 `@path` as a file import), a code fence, `<!--`, `</`, or a token-like secret.
 
-**Not for other agents.** Only Claude Code follows the file. Cursor gets the notes, not the
-instructions. Instructions are never in a rationale card, the Chat assistant's `find_notes`, an MCP
+**Which agents.** Claude Code and Cursor each follow their own file; VS Code and Codex are not
+supported. Team instructions are on when either agent is set up. Instructions are never in a rationale card, the Chat assistant's `find_notes`, an MCP
 note resource or the hook text: they reach an agent only through the rules file.
 
 **Where you see them.** The Notes page lists them with the kind **Team instruction**; the project's
 [Overview](../portal/projects.md#the-overview) shows the confirmed set, the characters used and the state of
-the file. The first Claude Code session after a change gets one line that names the new or removed
+each agent's file. The first session after a change gets one line that names the new or removed
 instructions by number.
+
+**Known limit with both agents.** Cursor also runs Claude Code's `SessionStart` hook when both agents
+are set up, so the one-time notice can go to whichever agent starts first. The rules files stay
+current for both, so the instructions still apply; only the notice can be missed by the other agent.
 
 ## UI conventions as notes { #ui-conventions }
 
@@ -333,7 +337,7 @@ confirms nothing. It leaves other members' proposals and every confirmed note al
 ## What a model gets to see
 
 - Only **confirmed** notes, and `missing` ones are left out. [Team instructions](#team-instructions) are
-  left out of everything below: they reach Claude Code only through its rules file.
+  left out of everything below: they reach an agent only through its rules file.
 - At most five notes for one target, the most specific anchor first (a symbol or line range, then a
   path, then an area), newest first.
 - Project-wide notes: the Chat overview carries only a **count** ("call `find_notes(project_wide=true)`"),

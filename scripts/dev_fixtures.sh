@@ -10,6 +10,8 @@
 #   <repos>/why-bench-deep   why-bench plus 150 style commits over the constrained lines
 #   <repos>/why-bench-past   why-bench plus three removed attempts, then deep's style commits
 #   <repos>/ui-bench         an eleven-commit projects tracker (Python back end, React sources)
+#   <repos>/ui-bench-cursor  the same tree, for Cursor only (plan 83)
+#   <repos>/ui-bench-mixed   the same tree, for Claude Code and Cursor (plan 83)
 #
 # Delete a repo to get a fresh copy on the next run; one that is no longer a
 # working repository (say, its files were deleted but its directories kept) is
@@ -74,3 +76,13 @@ if ! healthy "$repos/ui-bench"; then
     rm -rf "$repos/ui-bench"
     sh "$checkout/scripts/agent_evals/fixtures/ui/build.sh" "$repos/ui-bench"
 fi
+
+# Plan 83: the same tree for the Cursor checks. Add ui-bench-cursor with only
+# Cursor and ui-bench-mixed with Claude Code and Cursor in the portal.
+for name in ui-bench-cursor ui-bench-mixed; do
+    if ! healthy "$repos/$name"; then
+        echo "dev fixtures: creating $repos/$name"
+        rm -rf "${repos:?}/$name"
+        sh "$checkout/scripts/agent_evals/fixtures/ui/build.sh" "$repos/$name"
+    fi
+done

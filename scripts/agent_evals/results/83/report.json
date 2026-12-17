@@ -1,0 +1,29 @@
+[
+  {
+    "case": "base-defect",
+    "run": 0,
+    "ok": false,
+    "detail": "lines found: []",
+    "seconds": 29.0,
+    "exit": 0,
+    "timed_out": false,
+    "error": "",
+    "tools": [
+      "readToolCall",
+      "getMcpToolsToolCall",
+      "getMcpToolsToolCall",
+      "globToolCall",
+      "globToolCall",
+      "getMcpToolsToolCall",
+      "readToolCall",
+      "readToolCall",
+      "readToolCall",
+      "readToolCall",
+      "shellToolCall",
+      "globToolCall",
+      "editToolCall",
+      "editToolCall",
+      "shellToolCall"
+    ]
+  }
+]

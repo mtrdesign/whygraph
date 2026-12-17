@@ -357,3 +357,38 @@ uv run python scripts/agent_evals/gate81_stale.py --summary
 uv run python scripts/agent_evals/gate81.py --run --only NB-1 NB-2 --repeat 3 --max-total-usd 75 \
   --out scripts/agent_evals/results/81-control --ledger scripts/agent_evals/results/81-control/spend.jsonl
 ```
+
+## Cursor checks (plan 83)
+
+`cursor_run.py` runs Cursor's command-line agent headless (`agent -p --force
+--output-format stream-json`) on two bench projects in the dev portal. It is
+separate from `run.py` and `checks.py`, which stay Claude Code only.
+
+Make the two projects once:
+
+1. `make dev-docker` (its `dev-fixtures` step builds `ui-bench-cursor` and
+   `ui-bench-mixed` from `fixtures/ui/build.sh`).
+2. In the dev portal, add `ui-bench-cursor` with Cursor only and
+   `ui-bench-mixed` with Claude Code and Cursor. Let the first scan finish.
+3. Commit the agent files in each repository, so the work tree is clean.
+4. Log in with `agent login`. The runs use the Cursor account's plan, not an
+   API key, so there is no USD ledger. A Free plan allows about a dozen runs.
+
+Then:
+
+```bash
+uv run python scripts/agent_evals/cursor_run.py --dry-run          # guards and cases, no agent call
+uv run python scripts/agent_evals/cursor_run.py --cases premise    # or baseline, acceptance, or ids
+uv run python scripts/agent_evals/cursor_run.py --cases acceptance --repeat 5 \
+    --out scripts/agent_evals/results/83-branch
+```
+
+Each case runs on an `eval-tmp` branch and the repository is restored after.
+The guards refuse a repository outside the dev state `repos/`, one whose
+`.whygraph/portal.env` names another port, a dirty tree or an unreachable
+portal. The agent gets an environment without keys or tokens. `--force` is
+needed: without it, print mode rejects every MCP and shell call. A run that
+the CLI ends with an error (a usage limit, a timeout) is an error, not a "no",
+and a usage limit stops the run. `results.jsonl` and `report.json` hold the
+summaries; the raw streams in `raw/` hold the agent's thinking and are not
+committed.

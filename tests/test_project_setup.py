@@ -799,7 +799,8 @@ def test_initialize_two_agents_write_two_files(repo: Path) -> None:
     assert not (repo / ".cursor" / "hooks.json").exists()
     assert (repo / ".mcp.json").is_file()
     assert (repo / ".cursor" / "mcp.json").is_file()
-    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
     assert result.configured_agents == ("claude", "cursor")
 
 
@@ -818,7 +819,8 @@ def test_cursor_skips_skills_when_claude_is_also_selected(repo: Path) -> None:
     result = _init_agents(repo, ["claude", "cursor"])
 
     assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
-    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
     assert not (repo / ".cursor" / "skills").exists()
     assert not any(f.file.startswith(".cursor/skills/") for f in result.asset_files)
 
@@ -828,6 +830,47 @@ def test_cursor_alone_keeps_its_own_skills(repo: Path) -> None:
 
     assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
     assert (repo / ".cursor" / "skills" / "wg-note" / "SKILL.md").is_file()
+
+
+def test_cursor_alone_ships_the_full_block_and_not_the_note(repo: Path) -> None:
+    _init_agents(repo, ["cursor"])
+
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").exists()
+
+
+def test_switching_cursor_to_mixed_swaps_the_full_block_for_the_note(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["cursor"])
+    full = repo / ".cursor" / "rules" / "whygraph.mdc"
+    note = repo / ".cursor" / "rules" / "whygraph-with-claude.mdc"
+    assert full.is_file()
+
+    result = _init_agents(repo, ["claude", "cursor"])
+
+    assert note.is_file() and not full.exists()
+    by_file = {f.file: f for f in result.asset_files}
+    gone = by_file[".cursor/rules/whygraph.mdc"]
+    assert gone.status == "delete"
+    assert gone.reason == "Claude Code's block in .claude/CLAUDE.md serves Cursor too"
+
+
+def test_switching_mixed_to_cursor_alone_swaps_the_note_for_the_full_block(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+    full = repo / ".cursor" / "rules" / "whygraph.mdc"
+    note = repo / ".cursor" / "rules" / "whygraph-with-claude.mdc"
+    assert note.is_file()
+
+    result = _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
+
+    assert full.is_file() and not note.exists()
+    by_file = {f.file: f for f in result.asset_files}
+    gone = by_file[".cursor/rules/whygraph-with-claude.mdc"]
+    assert gone.status == "delete"
+    assert gone.reason == "only used while Claude Code is set up"
 
 
 def test_cursor_skills_are_not_excluded_when_claude_is_removed(repo: Path) -> None:
@@ -856,7 +899,8 @@ def test_both_agents_retire_an_earlier_cursor_skills_copy(repo: Path) -> None:
     assert asked.status == "needs_confirmation"
     assert asked.reason is not None and asked.reason.startswith(reason)
     assert not skill.exists() and edited.read_text() == "MY EDIT"
-    assert sorted(real.assets["cursor"].excluded) == sorted([skill, edited])
+    full_block = repo / ".cursor" / "rules" / "whygraph.mdc"
+    assert sorted(real.assets["cursor"].excluded) == sorted([skill, edited, full_block])
     assert real.assets["cursor"].disabled == []
 
 

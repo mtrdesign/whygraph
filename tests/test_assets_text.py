@@ -27,6 +27,7 @@ import pytest
 _ASSET_ROOT = Path(__file__).resolve().parent.parent / "src" / "whygraph" / "assets"
 
 BLOCK_FILES = ("claude-code/CLAUDE.md", "cursor/rules/whygraph.mdc")
+NOTE_FILES = ("cursor/rules/whygraph-with-claude.mdc",)
 SKILL_NAMES = ("wg-why", "wg-note")
 SKILL_FILES = tuple(
     f"{tree}/skills/{name}/SKILL.md"
@@ -51,7 +52,7 @@ CLAUDE_ONLY_FILES = (
 AGENT_FILES = tuple(f for f in CLAUDE_ONLY_FILES if "/agents/" in f)
 READ_ONLY_AGENTS = ("wg-scout", "wg-reviewer", "wg-auditor")
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Bash"}
-LINTED_FILES = BLOCK_FILES + SKILL_FILES + CLAUDE_ONLY_FILES
+LINTED_FILES = BLOCK_FILES + NOTE_FILES + SKILL_FILES + CLAUDE_ONLY_FILES
 
 INSTRUCTION_MAX = 20
 PROSE_MAX = 25
@@ -255,15 +256,37 @@ def body_below_frontmatter(text: str) -> str:
 # Plan 68: block text for Claude Code only (decision 10). Each paragraph group
 # starts at one of these lines and ends at the first blank line outside a
 # fence that does not open a fence; each start line appears exactly once in the Claude Code block.
+# Plan 83 D1: the defect lines and the instruction offer are not here; the
+# Cursor block carries them unchanged.
 CLAUDE_ONLY_BLOCK_STARTS = (
-    "After the user corrects how you work, offer one time to propose a team instruction with the `wg-note` skill.",
-    "Before you correct a defect, write these lines in the chat:",
-    "Write that test before the correction when the project has tests.",
     "Before the first change, offer the user two paths when one of these is true:",
     "The two paths:",
     "Then wait for the answer. Do not change a file before the answer.",
     "Write these lines only when the task ran a plan:",
 )
+# Plan 83 D1: groups that only the Cursor block holds (the questions path; Cursor
+# has no ask-question tool, so the agent asks in the chat). Each start line
+# appears exactly once in the Cursor block.
+CURSOR_ONLY_BLOCK_STARTS = (
+    "Before the first change, ask the user the questions below when one of these is true:",
+    "The questions:",
+)
+# Plan 83 D1a: the first line of each group of the Cursor block, in order.
+CURSOR_BLOCK_GROUP_ORDER = (
+    "## WhyGraph and CodeGraph",
+    "WhyGraph records the reasons for this code. CodeGraph records which code calls or imports which code.",
+    "Before you change existing code, use the `wg-why` skill. It reads the WhyGraph card and the notes.",
+    "After the user corrects how you work, offer one time to propose a team instruction with the `wg-note` skill.",
+    "Before you correct a defect, write these lines in the chat:",
+    "Write that test before the correction when the project has tests.",
+    CURSOR_ONLY_BLOCK_STARTS[0],
+    CURSOR_ONLY_BLOCK_STARTS[1],
+    "Use CodeGraph, not grep, to find code:",
+    "When a task changed files, end with this report:",
+    "Write the three UI lines only when the task changed UI files.",
+)
+WHYGRAPH_MDC_MAX_CHARS = 5000
+WITH_CLAUDE_MDC_MAX_CHARS = 1200
 
 
 def _without_groups(text: str, starts: tuple[str, ...]) -> str | None:
@@ -290,23 +313,49 @@ def _without_groups(text: str, starts: tuple[str, ...]) -> str | None:
     return "\n".join(lines)
 
 
-def block_copies_match(
-    claude: str, cursor: str, claude_only: tuple[str, ...] = ()
-) -> bool:
-    """Whether two block bodies differ only in Claude-only text.
+def block_groups(text: str) -> list[str]:
+    """Split ``text`` into paragraph groups.
 
-    The Claude-only text is the ToolSearch line and the paragraph groups that
-    start at the ``claude_only`` lines.
+    A group ends at a blank line outside a fence that does not open a fence.
+    """
+    groups: list[list[str]] = [[]]
+    fenced = False
+    lines = text.strip().splitlines()
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+        elif not stripped and not fenced:
+            after = lines[i + 1] if i + 1 < len(lines) else ""
+            if not after.startswith("```"):
+                if groups[-1]:
+                    groups.append([])
+                continue
+        groups[-1].append(line)
+    return ["\n".join(g) for g in groups if g]
+
+
+def block_copies_match(
+    claude: str,
+    cursor: str,
+    claude_only: tuple[str, ...] = (),
+    cursor_only: tuple[str, ...] = (),
+) -> bool:
+    """Whether two block bodies hold the same paragraph groups, order aside.
+
+    The Claude-only text is the ToolSearch line and the groups that start at
+    the ``claude_only`` lines. The Cursor-only text is the groups that start
+    at the ``cursor_only`` lines. Every other group appears unchanged in both.
     """
     stripped = _without_groups(body_below_frontmatter(claude), claude_only)
-    if stripped is None:
+    cursor_kept = _without_groups(body_below_frontmatter(cursor), cursor_only)
+    if stripped is None or cursor_kept is None:
         return False
     claude_lines = stripped.strip().splitlines()
     kept = [line for line in claude_lines if "ToolSearch" not in line]
-    return (
-        len(claude_lines) - len(kept) == 1
-        and kept == body_below_frontmatter(cursor).splitlines()
-    )
+    return len(claude_lines) - len(kept) == 1 and sorted(
+        block_groups("\n".join(kept))
+    ) == sorted(block_groups(cursor_kept))
 
 
 def _read(rel: str) -> str:
@@ -363,8 +412,48 @@ def test_wg_why_allows_the_codegraph_search_tool() -> None:
 def test_block_copies_differ_only_in_the_toolsearch_line() -> None:
     """The two block bodies match, apart from the Claude-only lines (plans 66, 68)."""
     assert block_copies_match(
-        _read(BLOCK_FILES[0]), _read(BLOCK_FILES[1]), CLAUDE_ONLY_BLOCK_STARTS
+        _read(BLOCK_FILES[0]),
+        _read(BLOCK_FILES[1]),
+        CLAUDE_ONLY_BLOCK_STARTS,
+        CURSOR_ONLY_BLOCK_STARTS,
     )
+
+
+def test_cursor_block_groups_come_in_the_d1a_order() -> None:
+    """Plan 83 D1a: protected behaviour and the defect lines come before the rest."""
+    groups = block_groups(body_below_frontmatter(_read(BLOCK_FILES[1])))
+    assert tuple(g.splitlines()[0] for g in groups) == CURSOR_BLOCK_GROUP_ORDER
+
+
+def test_cursor_block_changed_word_in_a_shared_group_fails() -> None:
+    """One changed word in a copied group breaks the copy check."""
+    claude, cursor = _read(BLOCK_FILES[0]), _read(BLOCK_FILES[1])
+    args = (CLAUDE_ONLY_BLOCK_STARTS, CURSOR_ONLY_BLOCK_STARTS)
+    assert "- Stays: the behaviour that must not change." in cursor
+    changed = cursor.replace("must not change", "must not move")
+    assert not block_copies_match(claude, changed, *args)
+
+
+def test_cursor_block_has_no_plan_path_and_stays_under_the_cap() -> None:
+    text = _read("cursor/rules/whygraph.mdc")
+    assert len(text) <= WHYGRAPH_MDC_MAX_CHARS
+    for word in ("wg-plan", "ToolSearch", "AskUserQuestion", "Plan:"):
+        assert word not in text, word
+    assert "Ask them in the chat." in text
+    assert "`Decisions:` line" in text
+
+
+def test_with_claude_note_is_short_and_always_on() -> None:
+    """Plan 83 D6: the note for a project with both agents."""
+    text = _read("cursor/rules/whygraph-with-claude.mdc")
+    assert len(text) <= WITH_CLAUDE_MDC_MAX_CHARS
+    assert text.startswith("---\ndescription: ")
+    assert "\nalwaysApply: true\n---\n" in text
+    assert "If `.claude/CLAUDE.md` is not in your context, read it first." in text
+    for name in ("/wg-plan", "/wg-plan-deep", "/wg-claude-md"):
+        assert f"`{name}`" in text, name
+    for name in ("wg-scout", "wg-worker", "wg-reviewer", "wg-auditor"):
+        assert f"`{name}`" in text, name
 
 
 # --- negative tests (plan test 9) ------------------------------------------
@@ -817,6 +906,15 @@ def test_block_copy_check_needs_each_claude_only_group_once() -> None:
     assert block_copies_match(claude, cursor, ("Only here:",))
     assert not block_copies_match(claude, cursor, ("Missing:",))
     assert not block_copies_match(claude + "\nOnly here:\n", cursor, ("Only here:",))
+
+
+def test_block_copy_check_ignores_group_order_but_needs_cursor_groups_once() -> None:
+    claude = "## T\n\nA\n- Use ToolSearch.\n\nB\n"
+    assert block_copies_match(claude, "## T\n\nB\n\nA\n")
+    assert not block_copies_match(claude, "## T\n\nB\n")
+    assert not block_copies_match(claude, "## T\n\nA\n\nB\n\nC\n")
+    assert block_copies_match(claude, "## T\n\nC\n- x\n\nA\n\nB\n", (), ("C",))
+    assert not block_copies_match(claude, "## T\n\nA\n\nB\n", (), ("C",))
 
 
 # --- plan 73: /wg-claude-md ------------------------------------------------

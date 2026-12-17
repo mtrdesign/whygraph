@@ -64,6 +64,11 @@ CURSOR_HOOKS = agents_mod.CURSOR_HOOKS_REL
 """The Cursor hooks file; the same rule."""
 
 HOOKS_FILES = frozenset({CLAUDE_SETTINGS, CURSOR_HOOKS})
+
+#: Cursor's bundled rule files (relative to its asset tree) that
+#: :func:`_asset_exclude` switches by whether Claude Code is set up too.
+CURSOR_FULL_BLOCK = "rules/whygraph.mdc"
+CURSOR_NOTE = "rules/whygraph-with-claude.mdc"
 """The two agent hook files."""
 
 
@@ -572,12 +577,28 @@ def _remove_assets(
 def _asset_exclude(agent: str, actions: Mapping[str, str]) -> tuple[str, ...]:
     """Bundled prefixes ``agent`` does not ship in this call.
 
-    Cursor reads ``.claude/skills/`` too, so with Claude Code also being
-    installed its own ``skills/`` copy would show every skill twice. With
-    Cursor alone it keeps its own.
+    Cursor reads ``.claude/skills/`` and ``.claude/CLAUDE.md`` too, so with
+    Claude Code also being installed its own ``skills/`` copy would show every
+    skill twice and its full block would repeat Claude Code's. It ships the
+    short ``rules/whygraph-with-claude.mdc`` note instead (plan 83 D6). With
+    Cursor alone it keeps its own skills and full block, and not the note.
     """
+    if agent != "cursor":
+        return ()
     both = actions.get("claude") == "migrate" and actions.get("cursor") == "migrate"
-    return ("skills/",) if agent == "cursor" and both else ()
+    if both:
+        return ("skills/", CURSOR_FULL_BLOCK)
+    return (CURSOR_NOTE,)
+
+
+def _excluded_reason(root: Path, path: Path) -> str:
+    """Why an excluded Cursor asset is removed or kept for confirmation."""
+    rel = path.relative_to(root).as_posix()
+    if rel.endswith(CURSOR_FULL_BLOCK):
+        return "Claude Code's block in .claude/CLAUDE.md serves Cursor too"
+    if rel.endswith(CURSOR_NOTE):
+        return "only used while Claude Code is set up"
+    return "Claude Code's copy of the skills serves Cursor too"
 
 
 def _asset_destinations(src, dest: Path) -> list[Path]:
@@ -610,7 +631,7 @@ def _asset_outcomes(
             if p in result.reasons:
                 reason: str | None = result.reasons[p]
             elif status in ("delete", "needs_confirmation") and p in result.excluded:
-                reason = "Claude Code's copy of the skills serves Cursor too"
+                reason = _excluded_reason(root, p)
                 if status == "needs_confirmation":
                     reason += ", and this one was edited since it was installed"
             elif status == "delete" and p in result.disabled:

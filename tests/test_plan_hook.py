@@ -238,6 +238,223 @@ def test_a_typed_answer_approves_without_the_dialog(project: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("reply", "approves"),
+    [
+        ("Approved. Commits: yes.", True),
+        ("OK, no commits", True),
+        ("go", True),
+        ("Answers: A, B. Take your default. Approved.", True),
+        ("Take your default for every open question. Approved. Commits: yes.", True),
+        ("yes, but change step 3", True),  # known limit: the agent reads the rest
+        ('"Approve"', True),
+        ("\u201cApprove\u201d", True),
+        ("**Approve**", True),
+        ("- Approve", True),
+        ("1) Approve", True),
+        ("I approve the plan.", True),
+        ("Please go ahead", True),
+        ("go for it", True),
+        ("go, commits yes", True),
+        ("yep", True),
+        ("yeah", True),
+        ("proceed", True),
+        ("continue", False),  # only a plan that is already APPROVED
+        ("please continue", False),
+        ("Approve: yes", True),
+        ("Approve, no commits.", True),
+        ("Approved, no commits", True),
+        ("Approve - no commits", True),
+        ("Approve", True),
+        ("nope", False),
+        ("nah", False),
+        ("hold on, change step 3", False),
+        ("Approve: no, change step 3. Commits: yes.", False),
+        ("Approved: not yet", False),
+        ("Yes. No commits.", False),
+        ("Yes. Wait, change step 3.", False),
+        ("Looks great, go ahead", True),
+        ("No commits. Approved.", True),
+        ("No. Yes to commits.", False),
+        ("1. No, change step 3.\n2. Yes", False),
+        ("Not yet. OK for the commits.", False),
+        ("I don't approve. Do it later.", False),
+        ("I do it myself", False),
+        ("go through step 3 again", False),
+        (
+            'what does step 3 do?\n<pasted_content id="x">\nok  github.com/x/y 0.012s\n'
+            '</pasted_content id="x">',
+            False,
+        ),
+        ("what does step 3 do?\n```\nOK (12 tests, 34 assertions)\n```", False),
+        ("no, change step 3", False),
+        ("Not yet.", False),
+        ("wait", False),
+        ("what does step 3 do?", False),
+        ("ok, but what about step 3?", False),
+        ("1", False),
+        ("da", False),
+    ],
+)
+def test_a_typed_reply_approves_only_with_a_yes(
+    project: Path, reply: str, approves: bool
+) -> None:
+    """Plan 82 (F2): a sentence that starts with a yes and is no question."""
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    run(project, "prompt", {"prompt": reply})
+    path.write_text(_plan(), encoding="utf-8")  # an Approved line alone opens nothing
+    if approves:
+        assert approval(project)["by"] == "message"
+        assert try_edit(project, "src/a.py") == ""
+    else:
+        assert approval(project) is None
+        reason = json.loads(try_edit(project, "src/a.py"))["hookSpecificOutput"][
+            "permissionDecisionReason"
+        ]
+        assert 'starts with "Approve"' in reason
+
+
+def test_change_the_plan_takes_a_typed_approval_back(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    run(project, "prompt", {"prompt": "ok"})
+    assert approval(project)["by"] == "message"
+    approve(project, answer="Change the plan")
+    assert "by" not in approval(project)
+    path.write_text(_plan(), encoding="utf-8")
+    assert json.loads(try_edit(project, "src/a.py"))
+
+
+@pytest.mark.parametrize("filler", [" ", "*"])
+def test_the_typed_reply_check_is_linear_in_the_message(
+    project: Path, filler: str
+) -> None:
+    """The hook has a 3 second limit: a long run of one character must be cheap."""
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    started = time.monotonic()
+    run(project, "prompt", {"prompt": "x" + filler * 60000 + "y"})
+    assert time.monotonic() - started < 2
+    assert approval(project) is None
+
+
+@pytest.mark.parametrize("reply", ["continue", "Please continue"])
+def test_continue_approves_a_plan_that_is_already_approved(
+    project: Path, reply: str
+) -> None:
+    see(project, write_plan(project, _plan()))
+    run(project, "prompt", {"prompt": reply})
+    assert approval(project)["by"] == "message"
+
+
+def _answer(project: Path, question: str, answer, options, header: str = "Plan"):
+    """Answer a question whose options are in the tool input, as Claude Code sends it."""
+    questions = [{"question": question, "header": header, "options": options}]
+    return run(
+        project,
+        "seen",
+        {
+            "tool_name": "AskUserQuestion",
+            "tool_input": {"questions": questions},
+            "tool_response": {"questions": questions, "answers": {question: answer}},
+        },
+    )
+
+
+_Q = "Approve the plan docs/plans/p.md (2 steps)?"
+_OFFER = [{"label": "Approve (Recommended)"}, {"label": "Change the plan"}]
+
+
+def _typed_yes(project: Path) -> None:
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    run(project, "prompt", {"prompt": "ok"})
+    assert approval(project)["by"] == "message"
+
+
+def test_a_free_text_answer_takes_the_approval_back(project: Path) -> None:
+    _typed_yes(project)
+    _answer(project, _Q, "Make step 2 smaller", _OFFER)
+    assert "by" not in approval(project)
+
+
+@pytest.mark.parametrize(
+    ("question", "options", "header"),
+    [
+        (_Q, [{"label": "Yes"}, {"label": "No"}], "Plan"),  # no Approve option
+        ("Which commits for the work?", _OFFER, "Plan"),  # not a question of the plan
+        (
+            "Unlock the tests of docs/plans/p.md?",
+            [{"label": "Change the tests"}],
+            "Red tests",
+        ),
+    ],
+)
+def test_another_question_keeps_the_approval(
+    project: Path, question: str, options: list, header: str
+) -> None:
+    _typed_yes(project)
+    _answer(project, question, "Make step 2 smaller", options, header)
+    assert approval(project)["by"] == "message"
+
+
+@pytest.mark.parametrize(
+    "options", ["Approve", [None, 3, {"label": None}, {"label": ["Approve"]}], {"a": 1}]
+)
+def test_an_unexpected_question_shape_never_crashes(project: Path, options) -> None:
+    _typed_yes(project)
+    _answer(project, _Q, ["Approve", "x"], options)
+    _answer(project, _Q, "free text", options)
+    assert approval(project)["by"] == "message"
+
+
+def test_a_typed_no_after_a_typed_yes_takes_the_approval_back(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    run(project, "prompt", {"prompt": "ok"})
+    assert approval(project)["by"] == "message"
+    run(project, "prompt", {"prompt": "No, change step 3 first."})
+    assert "by" not in approval(project)
+    path.write_text(_plan(), encoding="utf-8")
+    assert json.loads(try_edit(project, "src/a.py"))
+
+
+def test_a_command_after_a_typed_yes_keeps_the_approval(project: Path) -> None:
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    run(project, "prompt", {"prompt": "ok"})
+    run(project, "prompt", {"prompt": "/wg-plan docs/plans/p.md"})
+    assert approval(project)["by"] == "message"
+
+
+def test_a_question_keeps_the_approval_of_an_approved_plan(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    run(project, "prompt", {"prompt": "ok"})
+    path.write_text(_plan(), encoding="utf-8")
+    run(project, "prompt", {"prompt": "what does step 3 do?"})
+    assert approval(project)["by"] == "message"
+    assert try_edit(project, "src/a.py") == ""
+
+
+def test_move_steps_to_follow_ups_takes_a_typed_approval_back(project: Path) -> None:
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)))
+    run(project, "prompt", {"prompt": "ok"})
+    approve(project, answer="Move steps to Follow-ups")
+    assert "by" not in approval(project)
+
+
+def test_change_the_plan_during_a_run_gates_both_hooks(project: Path) -> None:
+    path = write_plan(project, _plan("PROPOSAL", approved=False))
+    see(project, path)
+    approve(project)
+    path.write_text(_plan(), encoding="utf-8")
+    see(project, path)
+    act(project)
+    assert pointer(project)["active"] is True
+    approve(project, answer="Change the plan")
+    assert json.loads(try_edit(project, "src/a.py"))
+    assert run(project, "stop", {}) == ""
+
+
+@pytest.mark.parametrize(
     "text",
     ["/wg-plan docs/plans/p.md", "<task-notification>done</task-notification>", ""],
 )
@@ -609,6 +826,7 @@ def test_the_stop_gate_waits_while_an_agent_does_the_next_step(project: Path) ->
         "   - **Model:** lead (test)\n", "   - **Model:** sonnet (test)\n"
     )
     see(project, write_plan(project, text))
+    act(project)
     assert run(project, "stop", {}) == ""
     assert pointer(project)["blocks"] == 0
 
@@ -623,3 +841,46 @@ def test_the_stop_gate_lets_a_continue_run_wait_for_the_answer(project: Path) ->
     act(project)
     assert pointer(project)["active"] is True
     assert json.loads(run(project, "stop", {}))["decision"] == "block"
+
+
+_AGENT = [{"id": "a", "type": "subagent", "status": "running"}]
+_SHELL = [{"id": "b", "type": "shell", "status": "running"}]
+_TWO_FAILED = "- Step 1: attempt 1 failed: x\n- Step 1: attempt 2 failed: y\n"
+
+
+@pytest.mark.parametrize(
+    ("log", "blocks"),
+    [
+        ("- Step 1: attempt 1 failed: x\n", True),
+        (_TWO_FAILED, False),
+        (_TWO_FAILED + "- Resumed: the user let it go\n", True),
+    ],
+)
+def test_the_stop_gate_follows_the_two_attempt_limit(
+    project: Path, log: str, blocks: bool
+) -> None:
+    """Plan 82 (F4): the checker prints STOP, so the gate lets the agent ask."""
+    see(project, write_plan(project, _plan(log=log)))
+    act(project)
+    assert bool(run(project, "stop", {})) is blocks
+
+
+@pytest.mark.parametrize(
+    ("tasks", "waits"),
+    [
+        ({"background_tasks": _AGENT}, True),
+        ({"background_tasks": []}, False),
+        ({"background_tasks": _SHELL}, False),
+        ({}, True),
+    ],
+)
+def test_the_stop_gate_trusts_the_running_agents_when_it_can(
+    project: Path, tasks: dict, waits: bool
+) -> None:
+    """Plan 82 (F7): the Model line decides only when the input names no tasks."""
+    text = _plan().replace(
+        "   - **Model:** lead (test)\n", "   - **Model:** sonnet (test)\n"
+    )
+    see(project, write_plan(project, text))
+    act(project)
+    assert (run(project, "stop", tasks) == "") is waits

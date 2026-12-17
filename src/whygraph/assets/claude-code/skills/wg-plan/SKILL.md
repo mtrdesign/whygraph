@@ -32,6 +32,8 @@ The hooks in `.claude/settings.json` guard the plan.
 
 - A hook refuses a change before the user approves the plan. An `Approved` line alone is not an approval.
 - The user approves with the "Approve" option of the approval question, or with a reply in text.
+- A reply approves when one of its sentences starts with a yes, such as "Approve" or "OK".
+- If the reply also asks for a change that answers no question of yours, change the plan and ask again.
 - A hook refuses a change to the tests of step 1 after the `Red` commit.
 - If the user declines the plan, change `Status` to STOPPED. Write the reason in the log.
 - A hook can refuse the end of a turn. Then do the next step, or ask the user one question.
@@ -51,6 +53,7 @@ python3 "${CLAUDE_SKILL_DIR}/plan_check.py" <plan file>
 - A warning can say that the project has no hooks. Then no hook guards the plan.
 - If the command prints `STOP`, stop the run and ask the user.
 - If the command does not run, check the plan yourself.
+- If `python3` is missing, no hook guards the plan. Tell the user in the approval question.
 
 ## Agents
 
@@ -106,6 +109,7 @@ Use the `AskUserQuestion` tool for each decision, for the approval and for the c
 - If the user selects it, move those steps to "Follow-ups". Write the verdict SIMPLIFY.
 - Then check the plan again and ask again.
 - If the tool is not available, ask in text. Give the options and your default.
+- For an approval in text, ask for a reply that starts with "Approve".
 
 ## Write the plan
 
@@ -155,6 +159,7 @@ Do not change code before the user approves the plan. These answers apply:
 8. Do not change the tests of the first step in a later step.
 9. If one of these tests is wrong, stop and ask the user. Give the question the header "Red tests".
 10. Give it the option "Change the tests". Only this answer lets you change the tests.
+    - If `Commits` is yes, commit the changed test. Write that commit in the `Red` line.
 11. Write a completed step as `- [x] Step <n>: <result> (ran on: <tier>)`.
 12. Write a failed attempt as `- Step <n>: attempt <k> failed: <reason>`.
 13. For a UI step, read the props of each component before you use the component.
@@ -167,23 +172,24 @@ Do not change code before the user approves the plan. These answers apply:
 
 Start one `wg-reviewer` agent after the last step.
 
-1. Write the diff from the `Base` commit to a file. Name it as the plan, without `.md`:
+1. If `Commits` is no, run `git add -N` for each new file first.
+2. Write the diff from the `Base` commit to a file. Name it as the plan, without `.md`:
 
    ```text
    git diff <Base> > .whygraph/plan-runs/<plan name>.diff
    ```
 
-2. Put the path of the diff file, the acceptance criteria and each `Constraints to preserve` line into the brief.
-3. Do not put the diff text into the brief. Do not give your reasons to the reviewer.
-4. If the diff changes a UI file, add the line `Lens: UI` to the brief.
-5. Then put the `Copy from`, `Missing` and `States` lines of the UI steps into the brief.
-6. Also put each UI rule of the project instructions and each convention note into the brief.
-7. Correct each defect that has all four parts.
-8. If you corrected a defect, write the diff file again. Start the reviewer one more time.
-9. Give it the earlier findings. Do not start it again when it found no defect.
-10. After the second review, stop and ask the user about each open defect.
-11. Write a pre-existing defect under "Follow-ups". Such a defect does not stop the plan.
-12. If the `wg-reviewer` agent does not start, write "Review: not run" in the report.
+3. Put the path of the diff file, the acceptance criteria and each `Constraints to preserve` line into the brief.
+4. Do not put the diff text into the brief. Do not give your reasons to the reviewer.
+5. If the diff changes a UI file, add the line `Lens: UI` to the brief.
+6. Then put the `Copy from`, `Missing` and `States` lines of the UI steps into the brief.
+7. Also put each UI rule of the project instructions and each convention note into the brief.
+8. Correct each defect that has all four parts. If `Commits` is yes, commit the corrections.
+9. If you corrected a defect, do items 1 and 2 again. Start the reviewer one more time.
+10. Give it the earlier findings. Do not start it again when it found no defect.
+11. After the second review, stop and ask the user about each open defect.
+12. Write a pre-existing defect under "Follow-ups". Such a defect does not stop the plan.
+13. If the `wg-reviewer` agent does not start, write "Review: not run" in the report.
 
 ## Finish
 

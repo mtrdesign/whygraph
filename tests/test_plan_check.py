@@ -247,6 +247,24 @@ def test_depends_on_orders_the_next_steps() -> None:
     assert pc.next_steps(pc.read_plan(_plan(steps=steps))) == [1, 2]
 
 
+def test_section_names_are_read_in_any_case() -> None:
+    text = (
+        _plan()
+        .replace("## Acceptance", "## acceptance")
+        .replace("## Steps", "## steps")
+    )
+    assert [s.k for s in pc.read_plan(text).steps] == [1, 2]
+    assert _errors(text) == []
+    assert _state(text)[-1] == "Next: step 1, 2"
+
+
+def test_an_acceptance_item_without_check_is_an_error_under_any_case() -> None:
+    text = _plan(acceptance="1. A behaviour.\n").replace(
+        "## Acceptance", "## acceptance"
+    )
+    assert "acceptance item has no `Check`: A behaviour." in _errors(text)
+
+
 def test_main_always_exits_zero(tmp_path: Path, capsys, monkeypatch) -> None:
     assert pc.main([]) == 0
     assert pc.main([str(tmp_path / "missing.md")]) == 0

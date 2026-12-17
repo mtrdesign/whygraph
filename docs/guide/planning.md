@@ -88,7 +88,8 @@ reads or writes. You can also call it yourself, for example
    does not call the tool again for the same target; it uses the commits and the notes, and, when a card has
    `changed_since`, also reads those commits. `/wg-plan-deep` reads its cards with `intent: "plan"`, so it waits for the full card.
 4. A call that fails (a role, a budget, no evidence, a platform refusal) becomes "no card" for that
-   target, and the skill goes on. A card with no constraint and no risk gets one
+   target, and the skill goes on. When the `whygraph` tools are missing or do not answer, the agent
+   says "WhyGraph did not answer", tells you, and goes on without cards. A card with no constraint and no risk gets one
    `whygraph_evidence_for` call.
 5. When the task adds a behaviour or brings one back, the skill calls
    [`whygraph_search_history`](../reference/mcp.md#whygraph_search_history) one time with the
@@ -207,7 +208,7 @@ first: `/wg-plan` writes a plan file, and plan mode does not allow that.
 5. **A reviewer reads the diff.** The agent writes the diff from `Base` to
    `.whygraph/plan-runs/<plan name>.diff`, and one `wg-reviewer` agent reads it with the acceptance items
    and the constraints, but not the agent's reasons. A defect it reports must name the file and line,
-   the trigger, the result and the smallest correction. The agent corrects those. The reviewer runs a
+   the trigger, the result and the smallest correction. The agent corrects those, and commits the corrections when `Commits` is yes. The reviewer runs a
    second time only after a correction, and the agent asks you about what is still open after that.
    The same reviewer checks the diff against the team notes of each changed file (the
    [notes lens](#wg-plan-notes-lens)) and, when the diff changes a UI file, applies the
@@ -327,19 +328,29 @@ While a `/wg-plan` or `/wg-plan-deep` run is open, Claude Code hooks hold its ru
 files** write them to `.claude/settings.json`, beside the [note hooks](../portal/agents.md#claude-code-hooks),
 because Claude Code drops a skill's own hooks on `/resume` and `/clear`. Each one is a short command
 that runs `.claude/skills/wg-plan/plan_hook.py` (one script for both skills), does nothing when the session has no open plan, and
-skips itself when the script or `python3` is missing:
+skips itself when the script or `python3` is missing. Without `python3` no hook guards the plan, and
+the agent tells you so in the approval question:
 
 - **Approval gate.** A change to any file but the plan is refused until you approve the plan, and the
   agent is told to ask you. An `Approved` line that the agent writes is not enough: the hook records
-  your answer itself. That is the "Approve" option of the approval question, which names the plan
-  file, or, without the question dialog (`claude -p`), the next message that you type. So the agent
-  cannot approve a plan in the turn that wrote it.
+  your answer itself. There are two routes: the "Approve" option of the approval question, which
+  names the plan file, or, without the question dialog (`claude -p`), a message that you type. So the
+  agent cannot approve a plan in the turn that wrote it. In a plan without `Depth`, a message
+  approves when one of its sentences starts with a yes ("Approve", "yes", "OK", "go ahead") and is not
+  a question. When the message also has a refusal ("No. Yes to commits."), only "approve" counts.
+  Text that Claude Code marks as pasted and closed code fences do not count. Until the plan is marked APPROVED, the latest
+  message decides: a later message without a yes takes the approval back, and so does any other
+  answer to the approval question, such as "Change the plan" or "Move steps to Follow-ups". Two limits stay. "Yes, but change step 3" approves;
+  the agent is told to change the plan and ask again. A yes in another language does not approve, so
+  the agent asks again.
 - **Test lock.** After the `Red` commit, a change to a file of step 1 (the failing tests) is refused,
   for worker agents too. If a test is wrong, the agent asks you in a question with the header "Red
   tests"; your answer "Change the tests" unlocks them until the next `Red` commit.
 - **Stop gate.** When an approved plan still has open steps and the agent has changed a file in this
-  session, the end of a turn is refused once, at most 3 times in a run, and never while a worker agent
-  does the next step. A continued plan is not refused while the agent waits for your answer. The agent
+  session, the end of a turn is refused once, at most 3 times in a run. It waits while a worker agent
+  runs (an older Claude Code does not name its background agents; then it waits while the `Model` line
+  of the next step names an agent). It does not block after a step failed two times: the agent asks
+  you. A continued plan is not refused while the agent waits for your answer. The agent
   continues, asks you one question, or writes why it stops.
 - **Question gate.** For a [deep plan](#wg-plan-deep) only: a question to you is refused while the steps
   run. The agent decides a small choice or parks the step.
@@ -349,8 +360,8 @@ skips itself when the script or `python3` is missing:
 The hooks remember the session's plan in `.whygraph/plan-runs/<session id>.json`: the plan that the
 session writes, changes or checks with `plan_check.py`. Reading another open plan does not change it.
 Your approval goes to `.whygraph/plan-runs/<plan name>.approval`, so a plan that you continue in a new
-session needs no second approval. The hooks run no command, and never fail a session. A typed answer
-counts as your turn, and the agent still reads what it says, so the gate stops an approval without
+session needs no second approval. The hooks run no command, and never fail a session. A typed
+yes counts as your turn, and the agent still reads what it says, so the gate stops an approval without
 you, not a misread one. The hooks do not see an edit through a shell command, so the end of the run
 still checks the tests with `git diff` from the `Red` commit.
 
@@ -388,7 +399,7 @@ No eval compares the results of the two skills.
    already fails shows before the work starts.
 5. **The audit.** A read-only agent, `wg-auditor`, gets only the path of the plan and reads it as a
    stranger: is this already built, could I do this without a question, and does each "done" have a
-   proof? The agent corrects a wrong fact itself. It asks you about a gap that changes the result. For
+   proof? It names what it could not check, such as a CodeGraph call that failed twice. The agent corrects a wrong fact itself. It asks you about a gap that changes the result. For
    a small gap it takes a default and writes it in the plan with the mark `(default)`.
 6. **The approval.** It shows the steps, the acceptance items, what the plan leaves out, each default
    that it chose and each open question. Approve, or choose "Change the plan".
@@ -466,13 +477,13 @@ only the gates it names:
 
 | Value | Gate it keeps |
 |---|---|
-| `edit` | The [approval gate](#wg-plan-hooks), and the typed approval (the `UserPromptSubmit` hook) |
+| `edit` | The [approval gate](#wg-plan-hooks) |
 | `red` | The test lock after the `Red` commit |
 | `stop` | The stop gate |
 | `ask` | The question gate of a deep plan |
 | `ui` | The UI reminder |
 
-The approval gate and the test lock share the edit hook, so it stays installed when either `edit` or `red` is in the list.
+The typed approval runs with every value except `off`. The approval gate and the test lock share the edit hook, so it stays installed when either `edit` or `red` is in the list.
 
 **Update agent files** asks before it puts a deleted file back.
 

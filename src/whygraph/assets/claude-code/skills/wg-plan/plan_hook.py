@@ -19,12 +19,22 @@ stdin. The modes:
   open plan that the agent only reads never becomes the session's plan. For
   ``AskUserQuestion`` it records the user's answers: an answer that starts
   with "Approve" to a question that names the plan file approves the plan,
-  and "Change the tests" under the header "Red tests" unlocks the tests of
-  step 1.
+  "Change the plan" or "Move steps to Follow-ups" takes an approval back, and
+  "Change the tests" under the header "Red tests" unlocks the tests of step 1.
+  Any other answer to a question that names the plan and offers an option that
+  starts with "Approve" takes the approval back too.
 * ``prompt`` (UserPromptSubmit): a message that the user types while the
   session's plan has no recorded approval records one. This is the approval
   route when the question dialog is not available (``claude -p``): the agent
-  can never approve a plan in the turn that wrote it.
+  can never approve a plan in the turn that wrote it. Without ``Depth`` a
+  sentence of the message must start with a yes (approve, yes, ok, sure,
+  lgtm, go ahead, go; "continue" only when the plan is APPROVED) and not be a
+  question; a sentence that starts with a refusal (no, nope, not, wait, stop,
+  hold on) anywhere in the message limits the yes to "approve", and "Approve:
+  no" is a refusal. Pasted text and
+  closed code fences are ignored. A later message that does not approve takes
+  the approval of a PROPOSAL back (a command or an agent notice does not); an
+  APPROVED plan keeps it. A deep plan needs "approve".
 * ``edit`` (PreToolUse, ``Edit|Write|NotebookEdit|MultiEdit``): deny a change
   to any file but the plan while the session's plan has no ``Approved`` line
   or no recorded approval; after the ``Red`` commit, deny a change to a file
@@ -34,8 +44,11 @@ stdin. The modes:
 * ``stop`` (Stop): block the end of the turn one time while the session's plan
   is approved and has open steps, after the session changed a file other than
   the plan. It never blocks before that change, so the agent can ask the user to
-  continue a plan, and never while an agent does the next step. Its reason lets
-  the agent end the turn with one question for the user.
+  continue a plan, never while a subagent runs (``background_tasks`` of the
+  input; an older Claude Code names none, then the ``Model`` line of the next
+  step decides), and never once a step failed twice: the checker prints STOP
+  and the agent asks the user. Its reason lets the agent end the turn with one
+  question for the user.
 
 A deep plan (``Depth: deep``, plan 70) runs without questions. Its approval
 needs the ``Audit`` line, and a typed approval must start with "approve". Its
@@ -51,7 +64,8 @@ pointer file ``<session id>.json`` and the plan's approval record
 ``<plan name>.approval``, which a later session of the same plan reads.
 ``WHYGRAPH_PLAN_HOOKS`` switches it: unset means every hook, ``off`` means
 none, and a comma list keeps the hooks it names (``ask``, ``edit``, ``red``,
-``stop``, ``ui``). Python standard library only.
+``stop``, ``ui``); ``seen`` and ``prompt`` run unless it is ``off``. Python
+standard library only.
 """
 
 from __future__ import annotations
@@ -98,6 +112,24 @@ RED_HEADER = "red tests"
 """The header of the question that unlocks the tests of step 1 (lower case)."""
 _NOT_ANSWERS = ("/", "<task-notification", "<system-reminder")
 """Prompt starts that are not an answer of the user: a command, an agent notice."""
+_YES_RE = re.compile(
+    r"(?:i\s+approved?\b|(?:please\s+)?(?:approved?|yes|yep|yeah|ok(?:ay)?|sure|lgtm"
+    r"|looks\s+(?:good|great)|go\s+ahead|go\s+for\s+it|do\s+it|proceed)\b"
+    r"|(?:please\s+)?go(?=,|$))",
+    re.I,
+)
+_CONTINUE_RE = re.compile(r"(?:please\s+)?continue\b", re.I)
+_APPROVE_RE = re.compile(r"(?:(?:i|please)\s+)?approved?\b", re.I)
+_REFUSAL_RE = re.compile(
+    r"(?:(?:i\s+)?|approved?\s*:\s*)"
+    r"(?:no|nope|nah|not|don['\u2019]t|do\s+not|wait|stop|hold\s+on)\b",
+    re.I,
+)
+_PASTE_RE = re.compile(r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>", re.S)
+_FENCE_RE = re.compile(r"(```|~~~).*?\1", re.S)
+_LEAD_RE = re.compile(r"^(?:[\s\"'\u201c\u201d\u2018\u2019>*_`-]|\d+[.)](?=\s))*")
+_TRAIL_CHARS = " \t\n\r\f\v\"'\u201c\u201d\u2018\u2019*_`"
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _CHECK_ARG_RE = re.compile(
     r"""plan_check\.py["']?\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))"""
 )
@@ -353,6 +385,24 @@ def _names_plan(question: str, plan_path: Path, rel: str) -> bool:
     )
 
 
+def _offered(data: dict, response: dict, question: str) -> set[str]:
+    """Return ``{"approve"}`` when the question has an option that starts with Approve."""
+    found: set[str] = set()
+    for source in (data.get("tool_input"), response):
+        questions = source.get("questions") if isinstance(source, dict) else None
+        for item in questions if isinstance(questions, list) else []:
+            options = item.get("options") if isinstance(item, dict) else None
+            if not isinstance(item, dict) or item.get("question") != question:
+                continue
+            for option in options if isinstance(options, list) else []:
+                label = option.get("label") if isinstance(option, dict) else None
+                if isinstance(label, str) and label.strip().lower().startswith(
+                    "approve"
+                ):
+                    found.add("approve")
+    return found
+
+
 def _record_answers(data: dict, project: Path, session: str) -> None:
     """Record an approval or a Red unlock from the answers of the question dialog.
 
@@ -391,9 +441,11 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
             changed = True
             if plan.deep:
                 _set_active(project, session, True)
-        elif plan.deep and label.startswith("change the plan") and names_plan:
-            record.pop("by", None)
-            changed = True
+        elif names_plan and (
+            label.startswith(("change the plan", "move steps to follow-ups"))
+            or "approve" in _offered(data, response, question)
+        ):
+            changed = record.pop("by", None) is not None or changed
             _set_active(project, session, False)
         elif (
             label.startswith("change the tests") and headers.get(question) == RED_HEADER
@@ -406,8 +458,33 @@ def _record_answers(data: dict, project: Path, session: str) -> None:
         _write_approval(project, rel, record)
 
 
+def _approves(text: str, approved: bool = False) -> bool:
+    """Whether the message has a sentence that starts with a yes and is no question.
+
+    Pasted text and closed code fences are cut first. A sentence that starts
+    with a refusal anywhere in the message restricts the yes to "approve", and
+    a sentence that is itself a refusal ("Approve: no") never approves.
+    "continue" counts as a yes only when ``approved`` (the plan is APPROVED).
+    """
+    sentences = []
+    if "</pasted_content" in text:
+        text = _PASTE_RE.sub("\n", text)
+    for sentence in _SENTENCE_RE.split(_FENCE_RE.sub("\n", text)):
+        sentence = _LEAD_RE.sub("", sentence).rstrip(_TRAIL_CHARS)
+        if sentence and not sentence.endswith("?"):
+            sentences.append(sentence.rstrip(".!"))
+    refused = [bool(_REFUSAL_RE.match(sentence)) for sentence in sentences]
+    for sentence, no in zip(sentences, refused):
+        if any(refused):
+            if not no and _APPROVE_RE.match(sentence):
+                return True
+        elif _YES_RE.match(sentence) or (approved and _CONTINUE_RE.match(sentence)):
+            return True
+    return False
+
+
 def prompt(data: dict, project: Path, session: str) -> None:
-    """Record a typed answer of the user as the approval route without the dialog."""
+    """Record a typed yes (``approve`` for a deep plan) as the approval, without the dialog."""
     text = data.get("prompt")
     if not isinstance(text, str) or not text.strip():
         return
@@ -424,6 +501,10 @@ def prompt(data: dict, project: Path, session: str) -> None:
         return
     rel = plan_path.relative_to(project).as_posix()
     record = _read_approval(project, rel)
+    if not plan.deep and not _approves(text, plan.status == "APPROVED"):
+        if plan.status == "PROPOSAL" and record.pop("by", None) is not None:
+            _write_approval(project, rel, record)
+        return
     if record.get("by"):
         return
     record.update(by="message", at=int(time.time()), session=session)
@@ -520,7 +601,8 @@ def edit(data: dict, project: Path, session: str) -> None:
             f"plan_hook: the user has not approved the plan {rel}. An Approved "
             "line is not an approval. Ask the approval question with "
             "AskUserQuestion and name the plan file in the question. Without "
-            "the tool, ask in text and end the turn."
+            'the tool, ask in text for a reply that starts with "Approve" and '
+            "end the turn."
         )
         return
     red = _red_commit(plan)
@@ -570,6 +652,14 @@ def _delegated(model: str) -> bool:
     return bool(words) and words[0] != "lead"
 
 
+def _agent_runs(data: dict) -> bool:
+    """Whether a subagent works in the background; its report starts the next turn."""
+    tasks = data.get("background_tasks")
+    return isinstance(tasks, list) and any(
+        isinstance(task, dict) and task.get("type") == "subagent" for task in tasks
+    )
+
+
 def _stop_deep(data: dict, project: Path, session: str, plan_path: Path, plan) -> None:
     """Keep a deep run going while it makes progress (plan 70)."""
     pointer = _read_pointer(project, session) or {}
@@ -578,12 +668,8 @@ def _stop_deep(data: dict, project: Path, session: str, plan_path: Path, plan) -
         return
     if not plan.header.get("Approved") or not _read_approval(project, rel).get("by"):
         return
-    tasks = data.get("background_tasks")
-    if any(
-        isinstance(task, dict) and task.get("type") == "subagent"
-        for task in (tasks if isinstance(tasks, list) else [])
-    ):
-        return  # an agent works; its report starts the next turn
+    if _agent_runs(data):
+        return
     progress = [
         sorted(k for k, done in plan.done.items() if done),
         sorted(plan.parked),
@@ -628,7 +714,10 @@ def stop(data: dict, project: Path, session: str) -> None:
         return
     if data.get("stop_hook_active"):
         return
-    if not plan.header.get("Approved") or plan.stopped:
+    if not plan.header.get("Approved") or plan.stopped or plan.to_park():
+        # ``to_park`` is the two-attempt limit: the checker prints STOP, ask the user.
+        return
+    if _agent_runs(data):
         return
     if not pointer.get("active"):
         # No step work in this session yet: a continue run waits for the
@@ -639,9 +728,13 @@ def stop(data: dict, project: Path, session: str) -> None:
         return
     ready = next_steps(plan)
     by_k = {step.k: step for step in plan.steps}
-    if ready and _delegated(by_k[ready[0]].fields.get("Model", "")):
-        # The lead ends a turn while a background agent does the step; a
-        # block would only make it poll (step 6.1 smoke run).
+    if (
+        ready
+        and not isinstance(data.get("background_tasks"), list)
+        and _delegated(by_k[ready[0]].fields.get("Model", ""))
+    ):
+        # An older Claude Code does not name its background agents. The lead can
+        # wait for one; a block would only make it poll (step 6.1 smoke run).
         return
     if not ready and all(plan.is_done(step.k) for step in plan.steps):
         what = "Finish: run the acceptance checks and set the Status line"
@@ -691,8 +784,6 @@ def main(argv: list[str]) -> int:
         if os.environ.get("WHYGRAPH_PLAN_HOOKS", "").strip().lower() == "off":
             return 0
         if mode in ("ask", "stop") and not enabled(mode):
-            return 0
-        if mode == "prompt" and not enabled("edit"):
             return 0
         if mode == "edit" and not (enabled("edit") or enabled("red")):
             return 0

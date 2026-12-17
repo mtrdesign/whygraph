@@ -119,6 +119,29 @@ def test_a_step_that_depends_on_a_parked_step_waits() -> None:
     assert "Next: Finish with the parked steps" in pc.state(plan)
 
 
+_FAILED = "- Step 1: attempt 1 failed: x\n- Step 1: attempt 2 failed: y\n"
+
+
+def test_a_step_to_park_leaves_an_independent_step_in_next() -> None:
+    text = deep(log=_FAILED).replace("   - **Depends on:** 1\n", "", 1)
+    state = pc.state(pc.read_plan(text))
+    assert any(line.startswith("PARK: step 1") for line in state)
+    assert "Next: step 2" in state
+
+
+def test_a_step_to_park_that_all_others_wait_for_leaves_no_next() -> None:
+    state = pc.state(pc.read_plan(deep(log=_FAILED)))
+    assert any(line.startswith("PARK: step 1") for line in state)
+    assert not any(line.startswith("Next:") for line in state)
+
+
+def test_after_the_parked_line_the_state_is_as_before() -> None:
+    state = pc.state(pc.read_plan(deep(log=_FAILED + "- Parked: step 1: Why?\n")))
+    assert not any(line.startswith("PARK") for line in state)
+    assert "Waits for a parked step: step 2, 3" in state
+    assert "Next: Finish with the parked steps" in state
+
+
 def test_resumed_clears_the_parked_steps() -> None:
     log = "- [x] Step 1: ok\n- Parked: step 2: Why?\n- Resumed: 2026-12-13, answered\n"
     assert pc.next_steps(pc.read_plan(deep(log=log))) == [2, 3]
@@ -407,3 +430,30 @@ def test_no_mode_note_when_nothing_can_stop_the_run(project: Path) -> None:
     assert check_plan(project) == ""
     write(project, deep("PROPOSAL", audit=""))
     assert check_plan(project, permission_mode="default") == ""
+
+
+ASK_STOP = {"WHYGRAPH_PLAN_HOOKS": "ask,stop"}
+
+
+def test_a_typed_message_switches_the_gates_off_without_the_edit_hook(
+    project: Path,
+) -> None:
+    """Plan 82 (F8): ``prompt`` runs whatever the list names."""
+    start(project)
+    step_edit(project)
+    assert "deny" in ask(project, env=ASK_STOP) and "block" in stop(
+        project, env=ASK_STOP
+    )
+    run(project, "prompt", env=ASK_STOP, prompt="Stop. Why did you change the API?")
+    assert ask(project, env=ASK_STOP) == "" and stop(project, env=ASK_STOP) == ""
+    step_edit(project)
+    assert "deny" in ask(project, env=ASK_STOP)
+
+
+def test_a_typed_approve_turns_the_ask_gate_on_without_the_edit_hook(
+    project: Path,
+) -> None:
+    write(project, deep("PROPOSAL"))
+    run(project, "prompt", env=ASK_STOP, prompt="Approve, with commits")
+    write(project, deep())
+    assert "runs without questions" in ask(project, env=ASK_STOP)

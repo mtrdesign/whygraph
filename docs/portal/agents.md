@@ -310,7 +310,8 @@ The portal also writes the five [plan hooks](../guide/planning.md#wg-plan-hooks)
 (`UserPromptSubmit`, two for `PreToolUse`, `PostToolUse` and `Stop`). They serve both `/wg-plan` and
 `/wg-plan-deep`. Each runs
 `.claude/skills/wg-plan/plan_hook.py` with `python3`, does nothing while no plan is open, and skips
-itself when the script or `python3` is missing.
+itself when the script or `python3` is missing. Without `python3` no hook guards the plan, and the
+agent tells you so.
 
 **Where they live.** **Initialize** and **Update agent files** add them to `.claude/settings.json`,
 next to the other Claude Code files, and write a small helper, `whygraph-agent-hook`, in the git

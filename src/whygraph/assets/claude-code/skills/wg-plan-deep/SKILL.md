@@ -84,7 +84,7 @@ Start one `wg-reviewer` agent after the last step that is not parked.
 6. Then put the `Copy from` and `Missing` lines and the "States" rows into the brief.
 7. Also put each UI rule of the project instructions and each convention note into the brief.
 8. Correct each defect that has all four parts. If `Commits` is yes, commit the corrections.
-9. If you corrected a defect, write the diff file again. Start the reviewer one more time.
+9. If you corrected a defect, do items 1 and 2 again. Start the reviewer one more time.
 10. Give it the earlier findings. Do not start it again when it found no defect.
 11. After the second review, write each open defect under "Follow-ups". Do not ask the user.
 12. Write a pre-existing defect under "Follow-ups". Such a defect does not stop the plan.
@@ -118,7 +118,7 @@ Start one `wg-reviewer` agent after the last step that is not parked.
 4. Write `- Resumed:` with the date and the reason in the log.
 5. Write the `- Parked:` line again for each step without an answer.
 6. Change `Status` back to APPROVED. A step gets 2 new attempts after the `- Resumed:` line.
-7. After the user lets you change a test, commit the test. Write that commit in the `Red` line.
+7. After the user lets you change a test and `Commits` is yes, commit the test. Write that commit in the `Red` line.
 8. Then go to "Do the steps".
 9. If the user changes a decision that you made alone, correct the code in a new step.
 10. If the user corrects the plan with a rule, offer the `wg-note` skill.
@@ -150,6 +150,7 @@ python3 "${CLAUDE_SKILL_DIR}/plan_check.py" <plan file>
 - If the command prints `PARK` in a run, park the step that the line names.
 - If the command prints `STOP` in a run, end the run. Write the reason in the report.
 - If the command does not run, check the plan yourself.
+- If `python3` is missing, no hook guards the plan. Tell the user in the approval question.
 
 ## Agents
 

@@ -528,6 +528,133 @@ def test_wg_plan_gives_the_reviewer_the_diff_as_a_file() -> None:
     assert "Read the diff file first." in reviewer
 
 
+def _review_items(skill: str) -> dict[int, str]:
+    """The numbered items of the "Review" section of a plan skill."""
+    section = skill.split("\n## Review", 1)[1].split("\n## ", 1)[0]
+    return {
+        int(m.group(1)): m.group(2)
+        for m in re.finditer(r"^(\d+)\. (.*)$", section, re.M)
+    }
+
+
+def test_wg_plan_review_adds_new_files_before_the_diff() -> None:
+    """F1: with no commits, a new file is in the review diff (plan 82)."""
+    items = _review_items(_read("claude-code/skills/wg-plan/SKILL.md"))
+    assert items[1].startswith("If `Commits` is no, run `git add -N`")
+    assert items[2].startswith("Write the diff from the `Base` commit")
+    assert "do items 1 and 2 again" in items[9]
+    assert items[8] == (
+        "Correct each defect that has all four parts. "
+        "If `Commits` is yes, commit the corrections."
+    )
+
+
+def test_the_deep_review_does_the_diff_items_again() -> None:
+    """F9: the second deep review also adds the new files of a correction."""
+    items = _review_items(_read("claude-code/skills/wg-plan-deep/SKILL.md"))
+    assert items[1].startswith("If `Commits` is no, run `git add -N`")
+    assert items[2].startswith("Write the diff from the `Base` commit")
+    assert items[9].startswith("If you corrected a defect, do items 1 and 2 again.")
+
+
+def test_wg_plan_commits_a_changed_test_into_the_red_line() -> None:
+    """F6: an approved test correction is a commit that the Red line names."""
+    skill = _read("claude-code/skills/wg-plan/SKILL.md")
+    sentence = (
+        "If `Commits` is yes, commit the changed test. "
+        "Write that commit in the `Red` line."
+    )
+    assert sentence in skill
+    assert skill.index("Change the tests") < skill.index(sentence)
+    deep = _read("claude-code/skills/wg-plan-deep/SKILL.md")
+    assert (
+        "After the user lets you change a test and `Commits` is yes, "
+        "commit the test. Write that commit in the `Red` line." in deep
+    )
+
+
+def test_wg_plan_says_which_typed_reply_approves() -> None:
+    """F2: the text names the reply and asks for one that starts with Approve."""
+    skill = _read("claude-code/skills/wg-plan/SKILL.md")
+    assert (
+        "A reply approves when one of its sentences starts with a yes, "
+        'such as "Approve" or "OK".' in skill
+    )
+    assert (
+        "If the reply also asks for a change that answers no question "
+        "of yours, change the plan and ask again."
+    ) in skill
+    assert (
+        'For an approval in text, ask for a reply that starts with "Approve".' in skill
+    )
+
+
+@pytest.mark.parametrize("tree", ["claude-code", "cursor"])
+def test_wg_why_names_a_whygraph_outage(tree: str) -> None:
+    """F10: an error is reported with its text; an outage is not "no card"."""
+    skill = _read(f"{tree}/skills/wg-why/SKILL.md")
+    assert 'write "no card" and the error for that target' in skill
+    assert (
+        "If the `whygraph` tools are missing or do not answer, tell the user. "
+        "Then continue without the cards." in skill
+    )
+    assert 'Write "WhyGraph did not answer" for these targets, not "no card".' in skill
+
+
+def test_deep_planning_names_a_whygraph_outage() -> None:
+    """F11: the same rule in the deep planning text, which writes to Assumptions."""
+    planning = _read("claude-code/skills/wg-plan-deep/planning.md")
+    assert 'write "no card" and the error for that symbol' in planning
+    assert (
+        "If the `whygraph` tools are missing or do not answer, tell the user."
+        in planning
+    )
+    assert (
+        'Write "WhyGraph did not answer" under "Assumptions", not "no card".'
+        in planning
+    )
+
+
+def test_the_scout_and_the_auditor_report_a_failed_codegraph_call() -> None:
+    """F12: one more try, then "not checked"; the lead checks those symbols."""
+    auditor = _read("claude-code/agents/wg-auditor.md")
+    assert "If a CodeGraph call fails, do the call one more time." in auditor
+    assert "write the symbol and the error under `Not checked:`" in auditor
+    scout = _read("claude-code/agents/wg-scout.md")
+    assert "If a CodeGraph call fails, do the call one more time." in scout
+    assert 'write "not checked" and the error' in scout
+    planning = _read("claude-code/skills/wg-plan-deep/planning.md")
+    part = planning.split("## 5. Audit the plan", 1)[1].split("\n## ", 1)[0]
+    item4 = part.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
+    assert "Not checked" not in item4
+    item5 = part.split("\n5. ", 1)[1].split("\n6. ", 1)[0]
+    assert item5.startswith(
+        "If the report has `Not checked:`, call `codegraph_impact` "
+        "for each symbol of that list."
+    )
+    assert "\n   - Add each caller that the change breaks to the plan." in item5
+    assert part.split("\n6. ", 1)[1].startswith("For a gap of the kind `fact`")
+
+
+def test_wg_claude_md_offers_no_write_without_python() -> None:
+    """F13: without python3 the skill stops after the draft."""
+    skill = _read("claude-code/skills/wg-claude-md/SKILL.md")
+    assert (
+        'Without `python3`, show the draft in step 5. Do not offer "Write". '
+        "Then stop." in skill
+    )
+
+
+@pytest.mark.parametrize("name", ["wg-plan", "wg-plan-deep"])
+def test_the_plan_skills_say_that_no_hook_guards_without_python(name: str) -> None:
+    """F14: the user hears in the approval question that the hooks are off."""
+    skill = _read(f"claude-code/skills/{name}/SKILL.md")
+    assert (
+        "If `python3` is missing, no hook guards the plan. "
+        "Tell the user in the approval question." in skill
+    )
+
+
 def test_wg_plan_has_no_steps_at_the_same_time() -> None:
     """The parallel steps were removed after the side review."""
     for rel in (

@@ -53,6 +53,7 @@ APPROVED_HEADER = ("Approved", "Commits", "Base")
 REQUIRED_SECTIONS = ("Acceptance", "Steps", "Open questions", "Implementation log")
 REQUIRED_FIELDS = ("Files", "Change", "Model", "Verify")
 DEEP_SECTIONS = ("Assumptions", "Baseline")
+_SECTION_NAMES = {name.lower(): name for name in REQUIRED_SECTIONS + DEEP_SECTIONS}
 
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _H2_RE = re.compile(r"^##[ \t]+(\S.*?)[ \t]*$")
@@ -212,6 +213,7 @@ def read_plan(text: str) -> Plan:
         heading = None if fenced else _H2_RE.match(line)
         if heading:
             current = heading.group(1)
+            current = _SECTION_NAMES.get(current.lower(), current)
             if current.lower().startswith("implementation log"):
                 plan.body_lines = number
             plan.sections.setdefault(current, [])
@@ -567,12 +569,13 @@ def state(plan: Plan) -> list[str]:
                 f'"- Parked: step {k}:" with the reason and the question.'
             )
     if not stops and plan.status not in ("DONE", "STOPPED"):
-        ready = next_steps(plan)
+        park = plan.to_park() if plan.deep else []
+        ready = [k for k in next_steps(plan) if k not in park]
         if not approved:
             out.append("Next: ask the user to approve the plan")
         elif ready:
             out.append(f"Next: step {', '.join(map(str, ready))}")
-        elif plan.steps:
+        elif plan.steps and not park:
             parked = " with the parked steps" if plan.parked else ""
             out.append(f"Next: Finish{parked}")
     return out + stops

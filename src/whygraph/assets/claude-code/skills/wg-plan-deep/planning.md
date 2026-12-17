@@ -23,7 +23,9 @@ Code and history answer a question about facts. Do not ask the user such a quest
 2. Find the main symbols of the task with `codegraph_search`.
 3. Call `codegraph_impact` for each symbol that the task changes.
 4. Call `whygraph_rationale_brief` with `intent: "plan"` for each of these symbols. Send the calls in one message.
-5. If a call returns an error, write "no card" for that symbol.
+5. If a call returns an error, write "no card" and the error for that symbol.
+   - If the `whygraph` tools are missing or do not answer, tell the user. Then continue without the cards.
+   - Write "WhyGraph did not answer" under "Assumptions", not "no card".
 6. If a card has no constraint and no risk, call `whygraph_evidence_for` one time for that symbol.
 7. Call `whygraph_search_history` one time for each behaviour that the task adds.
 8. Collect each constraint, each risk and each note of the cards, with its source and its `basis`.
@@ -89,16 +91,18 @@ For a change that the user sees, also do these things:
 2. Start one `wg-auditor` agent. Put only the path of the plan into the brief.
 3. For a UI change, add each UI rule of the project instructions and each convention note to the brief.
 4. Do not give your reasons to the agent.
-5. For a gap of the kind `fact`, read the code. Then correct each place that the agent names.
-6. For a `blocker` or `major` gap of the kind `decision`, ask the user.
-7. For a `minor` gap of the kind `decision`, use your default. Do not ask the user.
-8. Write that default as a row of "Resolved decisions" with the mark `(default)`.
-9. If a `blocker` or `major` gap changed the plan, start the agent again. Give it the earlier gaps.
-10. Put each decision of a later audit into the approval round.
-11. Do not use your default for a `blocker`. Ask the user, or move its step to "Follow-ups".
-12. Write the `Audit` line: the date, the number of rounds and the number of open gaps.
-13. Write each other gap that stays open under "Open questions", with your default.
-14. If the `wg-auditor` agent does not start, do the three passes yourself. Start the `Audit` line with `lead`.
+5. If the report has `Not checked:`, call `codegraph_impact` for each symbol of that list.
+   - Add each caller that the change breaks to the plan.
+6. For a gap of the kind `fact`, read the code. Then correct each place that the agent names.
+7. For a `blocker` or `major` gap of the kind `decision`, ask the user.
+8. For a `minor` gap of the kind `decision`, use your default. Do not ask the user.
+9. Write that default as a row of "Resolved decisions" with the mark `(default)`.
+10. If a `blocker` or `major` gap changed the plan, start the agent again. Give it the earlier gaps.
+11. Put each decision of a later audit into the approval round.
+12. Do not use your default for a `blocker`. Ask the user, or move its step to "Follow-ups".
+13. Write the `Audit` line: the date, the number of rounds and the number of open gaps.
+14. Write each other gap that stays open under "Open questions", with your default.
+15. If the `wg-auditor` agent does not start, do the three passes yourself. Start the `Audit` line with `lead`.
 
 ## 6. Get the approval
 

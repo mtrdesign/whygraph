@@ -17,7 +17,7 @@ needs nothing but Docker on the host - one command pulls the image and installs 
 it. The tag in the URL is the version you get:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mtrdesign/whygraph/v2.15.0/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/mtrdesign/whygraph/v2.15.1/scripts/install.sh | sh
 whygraph up --add-folder ~/Work   # start the portal, sharing the folder that holds your repos
 # open http://127.0.0.1:8765, then add a project: source, set up, configure
 ```

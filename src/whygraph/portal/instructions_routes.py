@@ -23,6 +23,12 @@ from .deps import BoundProject, portal_state, project_access
 instructions_router = APIRouter()
 """The read route (both modes); included before the ``/api`` 404 catch-all."""
 
+_RANK = {
+    state: rank
+    for rank, state in enumerate(("blocked", "stale", "gone", "pending", "ok", "none"))
+}
+"""Which file state the overall state shows: the lowest rank, the first on a tie."""
+
 READ_TIMEOUT_SECONDS = 5.0
 """The platform read's budget for a linked project."""
 
@@ -72,8 +78,7 @@ def get_instructions(
     if production:
         return out
     try:
-        why = instructions.off_reason(project.id)
-        agents = instructions.set_up_agents(project.id) if why is None else ()
+        why, agents = instructions.off_or_agents(project.id)
     except Exception as exc:  # noqa: BLE001 - the card shows the state, not a 500
         out["state"] = "stale"
         out["reason"] = f"the project could not be read ({type(exc).__name__})"
@@ -85,8 +90,8 @@ def get_instructions(
     if not files:
         out["state"], out["reason"] = "off", instructions.NO_AGENT_REASON
         return out
-    # One overall state: the first file that is not up to date, else the first.
-    shown = next((f for f in files if f["state"] not in ("ok", "none")), files[0])
+    # One overall state, by rank and not by file order.
+    shown = min(files, key=lambda f: _RANK.get(f["state"] or "", len(_RANK)))
     out["state"], out["reason"] = shown["state"], shown["reason"]
     out["files"] = files
     return out

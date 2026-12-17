@@ -59,7 +59,8 @@ Claude Code, and of the two paths it offers only the questions, asked in the cha
 start Claude Code's `wg-*` agents by itself, and they fail there on a model that a Grok Build plan does
 not include. So the four files `.cursor/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md` and
 `wg-auditor.md` hide them: Cursor reads `.cursor/agents/` first, and each file is read-only and tells
-the agent to stop. Claude Code does not read them. Your
+the agent to stop. Claude Code does not read them. If you remove Claude Code from the project, Cursor gets its full block
+and its own skills back, and the note and the shadows go. Your
 own text in `.claude/CLAUDE.md` is kept: the block is added below it, and replaced in place on the next
 update.
 
@@ -435,7 +436,8 @@ If one conflicts with a CLAUDE.md file, follow the CLAUDE.md file. The user's me
 
 **When it is written.** After a confirm or a retirement on this portal, at Initialize and **Update
 agent files** with the agent selected, at each Claude Code session start (within the hook's deadline;
-the file is then current for the *next* session), and every 15 minutes. Without instructions there is
+the file is then current for the *next* session), at the first Cursor hook answer of a chat (the same
+rule), and every 15 minutes. Without instructions there is
 no file. Removing an agent from the project deletes its file and leaves the other. Removing the
 project, or a revoked or removed link, deletes both.
 

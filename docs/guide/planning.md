@@ -22,7 +22,7 @@ installs three kinds of file. The [Connecting agents](../portal/agents.md#what-g
 the paths.
 
 - **The block.** About 90 lines that the agent reads in every session (about 70 for Cursor, which has
-  the defect lines and the offer of two paths but no plan or plan report lines): `.claude/CLAUDE.md` for
+  the defect lines and the questions path (not the offer of two paths) but no plan or plan report lines): `.claude/CLAUDE.md` for
   Claude Code, `.cursor/rules/whygraph.mdc` (an always-on rule) for Cursor. With both agents set up,
   Cursor loads `.claude/CLAUDE.md` itself, so it gets only the short note
   `.cursor/rules/whygraph-with-claude.mdc`.

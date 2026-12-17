@@ -345,9 +345,10 @@ The **Team instructions** card lists the project's confirmed
 [team instructions](../guide/notes.md#team-instructions), oldest first with their numbers, and the
 characters they use of the 4,000 allowed. Above the list it shows the state of each agent's
 [rules file](agents.md#team-instructions), one line for each: a warning with the reason when the file
-is **blocked**, **stale** or **gone**, a quiet line when the agent gets a change at the next session
-start, and "<agent> is not set up for this project" when it is not. Empty, it names the next step: the Notes
-page locally, Claude Code or the platform for a linked project. A linked project has this card too.
+is **blocked**, **stale** or **gone**, a quiet line when the agent gets a change at its next session
+start (Cursor: at the first file read of its next chat). It shows one line for each agent that is set up,
+and "No coding agent is set up for this project" when none is. Empty, it names the next step: the Notes
+page locally, Claude Code, Cursor or the platform for a linked project. A linked project has this card too.
 
 ### Agent activity
 

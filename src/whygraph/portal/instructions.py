@@ -936,6 +936,21 @@ def set_up_agents(project_id: int) -> tuple[str, ...]:
     return target.agents if target is not None else ()
 
 
+def off_or_agents(project_id: int) -> tuple[str | None, tuple[str, ...]]:
+    """:func:`off_reason` and :func:`set_up_agents` from one read of the project.
+
+    Returns
+    -------
+    tuple
+        ``(reason, agents)``: the reason the files are ``off`` and no agents,
+        or ``None`` and the set-up agents.
+    """
+    target, why = _load_target(project_id)
+    if target is None:
+        return why, ()
+    return None, target.agents
+
+
 def sync_instructions(
     state: PortalState, project_id: int, *, timeout: float | None = None
 ) -> SyncResult:
@@ -1159,6 +1174,7 @@ __all__ = [
     "file_states",
     "forget_notice",
     "notice_path",
+    "off_or_agents",
     "off_reason",
     "project_lock",
     "read_instructions",

@@ -538,7 +538,7 @@ reaches nobody else: a linked project refuses local note writes, and a platform 
 **What stays on disk.** The files `.claude/rules/whygraph-instructions.md` and `.cursor/rules/whygraph-instructions.mdc` are
 copies, and the agent follows one while it is there, also when the portal cannot delete it: while a removed member's laptop is
 offline, after `whygraph down` or an uninstall, and when the project's folder was not shared with the
-portal at removal. Delete those files by hand in such a checkout. A revoked or removed link deletes it the
+portal at removal. Delete those files by hand in such a checkout. A revoked or removed link deletes them the
 next time the portal reaches the platform.
 
 ### Notes delivered to linked agents { #linked-notes-trust }

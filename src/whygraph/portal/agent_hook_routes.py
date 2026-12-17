@@ -694,7 +694,8 @@ def session_start(
     if data.get("source") == "compact" and session and ID_RE.fullmatch(session):
         DEDUPE.reset(_digest(session))
     project = bound_project(request)
-    # Team instructions are Claude Code's only (plan 74): Cursor gets no sync.
+    # Claude Code's sync and notice ride on its session start (plan 74).
+    # Cursor's ride on its first post-tool answer of a chat (plan 83).
     notice = _instructions_notice(request, project.id) if host == "claude" else None
     return hook_envelope("SessionStart", _start_text(project, notice), host)
 

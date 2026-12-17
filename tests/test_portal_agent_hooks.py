@@ -1285,3 +1285,17 @@ def test_an_unknown_host_answers_empty_braces(
         "additional_context"
         in post(hooked, CURSOR_POST, _cursor_input(hooked.root, "sample.py")).json()
     )
+
+
+def test_a_linked_cursor_first_answer_leaves_out_the_files_platform_notes(
+    lhooked: SimpleNamespace,
+) -> None:
+    """``skip_platform``: the first Cursor answer spends its budget on the start text."""
+    lhooked.fake.notes = [PATH_NOTE]
+    first = post(lhooked, CURSOR_POST, _cursor_input(lhooked.root, "sample.py")).text
+    assert "WhyGraph team notes for" not in first  # the file block, not the start text
+    assert not [
+        r for r in _notes_requests(lhooked.fake) if r.url.path.endswith("/notes/for")
+    ]
+    later = post(lhooked, CURSOR_POST, _cursor_input(lhooked.root, "sample.py")).text
+    assert "WhyGraph team notes for" in later

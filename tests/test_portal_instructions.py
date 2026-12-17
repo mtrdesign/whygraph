@@ -931,7 +931,7 @@ def test_take_notice_waits_for_every_file(
         ins.FileResult("claude", RULES, "written"),
         ins.FileResult("cursor", CURSOR, "blocked", "x"),
     )
-    half = ins.SyncResult("blocked", "x", items=ITEMS, files=files)
+    half = ins.SyncResult("written", None, items=ITEMS, files=files)
     assert ins.take_notice(6, half) is None
     assert not ins.notice_path(6).exists()
 
@@ -979,6 +979,21 @@ def mixed_project(ready, env) -> SimpleNamespace:  # noqa: F811
 
     hook_routes.DEDUPE.clear()
     return SimpleNamespace(client=ready, root=root, slug=slug, id=id_of(slug))
+
+
+def test_the_route_ranks_the_worst_file_not_the_first(
+    mixed_project: SimpleNamespace,
+) -> None:
+    p = mixed_project
+    _team_rule(p, "Write your reports in STE.")
+    (p.root / RULES).unlink()
+    (p.root / CURSOR).write_text("my own rules\n")
+    body = _read(p)
+    assert [(f["agent"], f["state"]) for f in body["files"]] == [
+        ("claude", "pending"),
+        ("cursor", "blocked"),
+    ]
+    assert body["state"] == "blocked" and body["reason"] == body["files"][1]["reason"]
 
 
 def test_a_mixed_project_writes_both_files(mixed_project: SimpleNamespace) -> None:

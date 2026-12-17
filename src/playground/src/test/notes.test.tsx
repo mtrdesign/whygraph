@@ -812,6 +812,33 @@ describe("Team instructions (plan 74)", () => {
     expect(within(card).queryByTestId("instructions-warning")).toBeNull();
   });
 
+  it("says when Cursor's pending file is read and shows a blocked file's reason", async () => {
+    fake.instructions = teamInstructions({
+      state: "blocked",
+      reason: "git tracks .cursor/rules/whygraph-instructions.mdc",
+      files: [
+        { agent: "claude", path: ".claude/rules/whygraph-instructions.md", state: "pending", reason: null },
+        { agent: "cursor", path: ".cursor/rules/whygraph-instructions.mdc", state: "blocked", reason: "git tracks it" },
+      ],
+    });
+    mount("/p/alpha");
+    const card = await screen.findByTestId("instructions-card");
+    await waitFor(() => expect(within(card).getByTestId("instructions-file-cursor")).toHaveTextContent("cannot be updated (git tracks it)"));
+    expect(within(card).getByTestId("instructions-file-claude")).toHaveTextContent("next session start");
+  });
+
+  it("says Cursor gets a pending change at its first file read", async () => {
+    fake.instructions = teamInstructions({
+      state: "pending",
+      files: [{ agent: "cursor", path: ".cursor/rules/whygraph-instructions.mdc", state: "pending", reason: null }],
+    });
+    mount("/p/alpha");
+    const card = await screen.findByTestId("instructions-card");
+    await waitFor(() =>
+      expect(within(card).getByTestId("instructions-file-cursor")).toHaveTextContent("first file read of the next chat"),
+    );
+  });
+
   it("warns on a blocked file and names the next step when empty", async () => {
     fake.instructions = teamInstructions({ state: "blocked", reason: "git tracks .claude/rules/whygraph-instructions.md" });
     mount("/p/alpha");
@@ -835,7 +862,7 @@ describe("Team instructions (plan 74)", () => {
     mount("/p/alpha");
     const card = await screen.findByTestId("instructions-card");
     await waitFor(() => expect(within(card).getByTestId("instructions-off")).toBeInTheDocument());
-    expect(within(card).getByTestId("instructions-empty")).toHaveTextContent("Propose one from Claude Code, or on the platform");
+    expect(within(card).getByTestId("instructions-empty")).toHaveTextContent("Propose one from Claude Code or Cursor, or on the platform");
     expect(within(card).getByRole("link", { name: "open the platform" })).toHaveAttribute("href", "https://acme.wg.example.com");
   });
 });

@@ -1631,6 +1631,9 @@ def test_cursor_update_keeps_shadows_while_claude_agents_are_installed(
     _init_agents(repo, [], agent_actions={"cursor": "migrate"})
 
     assert all(p.is_file() for p in _shadow_paths(repo))
+    assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+    assert not (repo / ".cursor" / "skills").exists()
 
 
 def test_cursor_only_call_installs_shadows_when_claude_agents_exist(
@@ -1649,3 +1652,35 @@ def test_removing_claude_deletes_the_cursor_agent_shadows(repo: Path) -> None:
     _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
 
     assert not any(p.exists() for p in _shadow_paths(repo))
+
+
+def _assert_cursor_beside_claude(repo: Path) -> None:
+    assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+    assert not (repo / ".cursor" / "skills").exists()
+    assert all(p.is_file() for p in _shadow_paths(repo))
+
+
+def test_cursor_added_to_a_claude_project_gets_the_note_and_shadows(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude"])
+
+    _init_agents(repo, [], agent_actions={"cursor": "migrate"})
+
+    _assert_cursor_beside_claude(repo)
+
+
+def test_removing_claude_alone_gives_cursor_its_full_block_back(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    _init_agents(repo, [], agent_actions={"claude": "remove"})
+
+    rules = repo / ".cursor" / "rules"
+    assert (rules / "whygraph.mdc").is_file()
+    assert not (rules / "whygraph-with-claude.mdc").exists()
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert not any(p.exists() for p in _shadow_paths(repo))
+    assert not (repo / ".claude" / "skills").exists()
+    hooks = repo / ".cursor" / "hooks.json"
+    assert hooks.is_file() and "post-tool" in hooks.read_text()

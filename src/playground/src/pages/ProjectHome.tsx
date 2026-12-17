@@ -284,6 +284,12 @@ const INSTRUCTION_WARNING: Record<string, string> = {
 
 const AGENT_NAME: Record<string, string> = { claude: "Claude Code", cursor: "Cursor" };
 
+/** The pending text names when the agent next reads the change; Cursor has no session start hook. */
+const PENDING_TEXT: Record<string, string> = {
+  claude: "gets the change at the next session start",
+  cursor: "gets the change at the first file read of the next chat",
+};
+
 const FILE_STATE_TEXT: Record<string, string> = {
   ok: "up to date",
   none: "nothing to write",
@@ -338,7 +344,9 @@ function TeamInstructionsCard({ slug }: { slug: string }) {
         <ul className="space-y-1 text-[13px] text-muted-foreground" data-testid="instructions-files">
           {data.files.map((f) => (
             <li key={f.agent} data-testid={`instructions-file-${f.agent}`}>
-              {AGENT_NAME[f.agent] ?? f.agent}: <code className="font-mono">{f.path}</code> - {FILE_STATE_TEXT[f.state] ?? f.state}
+              {AGENT_NAME[f.agent] ?? f.agent}: <code className="font-mono">{f.path}</code> -{" "}
+              {f.state === "pending" ? (PENDING_TEXT[f.agent] ?? FILE_STATE_TEXT.pending) : (FILE_STATE_TEXT[f.state] ?? f.state)}
+              {f.reason && INSTRUCTION_WARNING[f.state] ? ` (${f.reason})` : ""}
             </li>
           ))}
         </ul>
@@ -347,7 +355,7 @@ function TeamInstructionsCard({ slug }: { slug: string }) {
         <p className="text-sm text-muted-foreground" data-testid="instructions-empty">
           {data.source === "platform" ? (
             <>
-              No team instructions yet. Propose one from Claude Code, or on the platform
+              No team instructions yet. Propose one from Claude Code or Cursor, or on the platform
               {platformUrl && (
                 <>
                   {": "}

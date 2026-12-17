@@ -287,7 +287,7 @@ const AGENT_NAME: Record<string, string> = { claude: "Claude Code", cursor: "Cur
 /** The pending text names when the agent next reads the change; Cursor has no session start hook. */
 const PENDING_TEXT: Record<string, string> = {
   claude: "gets the change at the next session start",
-  cursor: "gets the change at the first file read of the next chat",
+  cursor: "gets the change at the first file read or write of the next chat",
 };
 
 const FILE_STATE_TEXT: Record<string, string> = {

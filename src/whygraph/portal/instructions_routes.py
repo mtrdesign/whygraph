@@ -46,8 +46,8 @@ def get_instructions(
         ``instructions`` (``id``, ``body``, ``confirmed_at``, oldest
         first), ``used_chars``, ``max_chars``, ``source``, ``platform_url``
         ``state`` and ``reason`` (the overall state of the rules files, the
-        first that is not up to date, else the first; ``None`` in
-        production) and ``files`` (one ``{"agent", "path", "state",
+        worst one by rank: blocked, stale, gone, pending, ok, none; ``None``
+        in production) and ``files`` (one ``{"agent", "path", "state",
         "reason"}`` per set-up agent; empty when ``off`` and in
         production). A project that is not initialized answers an empty
         list.

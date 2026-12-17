@@ -1684,3 +1684,49 @@ def test_removing_claude_alone_gives_cursor_its_full_block_back(repo: Path) -> N
     assert not (repo / ".claude" / "skills").exists()
     hooks = repo / ".cursor" / "hooks.json"
     assert hooks.is_file() and "post-tool" in hooks.read_text()
+
+
+def test_claude_remove_alone_does_not_readd_cursor_after_unconfirmed_removal(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+    rel = ".cursor/rules/whygraph-with-claude.mdc"
+    _git_add(repo, rel)
+    _init_agents(repo, [], agent_actions={"cursor": "remove"})
+    assert (repo / rel).is_file()  # tracked, not confirmed: kept
+
+    result = _init_agents(repo, [], agent_actions={"claude": "remove"})
+
+    assert "cursor" not in result.configured_agents
+    mcp = repo / ".cursor" / "mcp.json"
+    assert not mcp.exists() or "whygraph" not in mcp.read_text()
+    assert not (repo / ".cursor" / "hooks.json").exists()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+
+
+def test_cursor_keeps_full_block_when_claude_block_gone_but_skill_kept(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+    _git_add(repo, ".claude/skills/wg-why/SKILL.md")
+    _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
+
+    _init_agents(repo, ["cursor"])
+
+    rules = repo / ".cursor" / "rules"
+    assert (rules / "whygraph.mdc").is_file()
+    assert not (rules / "whygraph-with-claude.mdc").exists()
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert not any(p.exists() for p in _shadow_paths(repo))
+
+
+def test_claude_remove_cursor_check_runs_after_containment(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+    mcp = repo / ".cursor" / "mcp.json"
+    outside = repo.parent / "outside-mcp.json"
+    outside.write_text(mcp.read_text())
+    mcp.unlink()
+    mcp.symlink_to(outside)
+
+    with pytest.raises(UnsafePathError):
+        _init_agents(repo, [], agent_actions={"claude": "remove"}, contained=True)

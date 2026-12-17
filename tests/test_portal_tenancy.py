@@ -866,7 +866,9 @@ def _instructions_check(body: dict, w: World, o: OrgWorld) -> None:
         "max_chars",
         "source",
         "platform_url",
-        "file",
+        "state",
+        "reason",
+        "files",
     }
     assert body["max_chars"] == 4000 and body["source"] == "local"
 

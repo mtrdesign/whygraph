@@ -303,14 +303,6 @@ def initialize_project(
     for name, action in actions.items():
         if action == "migrate" and agents_mod.AGENTS[name].retired:
             raise agents_mod.AgentRetired(name)
-    if (
-        actions.get("claude") == "remove"
-        and "cursor" not in actions
-        and _manifest_has(root, "cursor/")
-    ):
-        # Cursor's note and shadows only make sense beside Claude Code: give
-        # it its full block, skills and hooks back (plan 83).
-        actions["cursor"] = "migrate"
     replace_files = {Path(p).as_posix() for p in replace_codegraph}
     if contained:
         for path in _touched_paths(
@@ -321,6 +313,25 @@ def initialize_project(
             cursor_hooks=cursor_hooks,
         ):
             check_inside(root, path)
+    if actions.get("claude") == "remove" and "cursor" not in actions:
+        if contained:
+            check_inside(
+                root,
+                agents_mod.config_path_for(agents_mod.AGENTS["cursor"], root),
+            )
+        if _cursor_set_up(root, mcp):
+            # Cursor's note and shadows only make sense beside Claude Code:
+            # give it its full block, skills and hooks back (plan 83).
+            actions["cursor"] = "migrate"
+            if contained:
+                for path in _touched_paths(
+                    root,
+                    {"cursor": "migrate"},
+                    marker,
+                    claude_hooks=claude_hooks,
+                    cursor_hooks=cursor_hooks,
+                ):
+                    check_inside(root, path)
     # Cursor runs the Claude Code hooks too (plan 66 section 4.6): never both.
     claude_keeps = (actions.get("claude") == "migrate" and claude_hooks) or (
         "claude" not in actions and agents_mod.claude_hooks_installed(root)
@@ -583,15 +594,19 @@ def _remove_assets(
     )
 
 
-def _manifest_has(root: Path, prefix: str) -> bool:
-    """Whether the asset manifest holds a file key that starts with ``prefix``."""
-    manifest = assets_mod.read_manifest(root)
-    return bool(manifest) and any(k.startswith(prefix) for k in manifest["files"])
+def _cursor_set_up(root: Path, mcp: agents_mod.HttpMcp) -> bool:
+    """Whether ``.cursor/mcp.json`` holds this portal's ``whygraph`` entry."""
+    return agents_mod.entry_is_ours(agents_mod.AGENTS["cursor"], root, mcp.slug)
 
 
 def _claude_installed(root: Path) -> bool:
-    """Whether the asset manifest records Claude Code's files in ``root``."""
-    return _manifest_has(root, "claude/")
+    """Whether the manifest records Claude Code's always-on block.
+
+    That key goes only when the block is really stripped, so a tracked skill
+    kept without confirmation does not count.
+    """
+    manifest = assets_mod.read_manifest(root)
+    return bool(manifest) and "claude/CLAUDE.md" in manifest["files"]
 
 
 def _asset_exclude(

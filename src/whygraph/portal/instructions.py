@@ -911,33 +911,8 @@ def _note_state(project_id: int, result: SyncResult) -> SyncResult:
     return result
 
 
-def off_reason(project_id: int) -> str | None:
-    """Why the files are ``off`` for a project (not initialized, no agent, not mounted).
-
-    Returns
-    -------
-    str or None
-        ``None`` when the files are kept for the project.
-    """
-    target, why = _load_target(project_id)
-    return why if target is None else None
-
-
-def set_up_agents(project_id: int) -> tuple[str, ...]:
-    """The agents whose rules file the portal keeps for a project.
-
-    Returns
-    -------
-    tuple of str
-        ``claude`` and / or ``cursor``, in :data:`RULES_FILES` order; empty
-        when the files are ``off`` (see :func:`off_reason`).
-    """
-    target, _ = _load_target(project_id)
-    return target.agents if target is not None else ()
-
-
 def off_or_agents(project_id: int) -> tuple[str | None, tuple[str, ...]]:
-    """:func:`off_reason` and :func:`set_up_agents` from one read of the project.
+    """Why the files are ``off`` (or ``None``) and the agents whose file the portal keeps.
 
     Returns
     -------
@@ -1175,12 +1150,10 @@ __all__ = [
     "forget_notice",
     "notice_path",
     "off_or_agents",
-    "off_reason",
     "project_lock",
     "read_instructions",
     "remove_instructions",
     "render",
-    "set_up_agents",
     "sync_instructions",
     "take_notice",
 ]

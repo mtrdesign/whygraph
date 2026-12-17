@@ -1062,7 +1062,7 @@ def test_project_removal_deletes_both_files_after_the_row(
     real = ins.remove_instructions
 
     def spy(project_id, root, agents=None):
-        seen.append((agents, ins.off_reason(project_id)))
+        seen.append((agents, ins.off_or_agents(project_id)[0]))
         return real(project_id, root, agents)
 
     monkeypatch.setattr(ins, "remove_instructions", spy)

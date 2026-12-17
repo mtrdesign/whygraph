@@ -827,7 +827,7 @@ describe("Team instructions (plan 74)", () => {
     expect(within(card).getByTestId("instructions-file-claude")).toHaveTextContent("next session start");
   });
 
-  it("says Cursor gets a pending change at its first file read", async () => {
+  it("says Cursor gets a pending change at its first file read or write", async () => {
     fake.instructions = teamInstructions({
       state: "pending",
       files: [{ agent: "cursor", path: ".cursor/rules/whygraph-instructions.mdc", state: "pending", reason: null }],
@@ -835,7 +835,7 @@ describe("Team instructions (plan 74)", () => {
     mount("/p/alpha");
     const card = await screen.findByTestId("instructions-card");
     await waitFor(() =>
-      expect(within(card).getByTestId("instructions-file-cursor")).toHaveTextContent("first file read of the next chat"),
+      expect(within(card).getByTestId("instructions-file-cursor")).toHaveTextContent("first file read or write of the next chat"),
     );
   });
 

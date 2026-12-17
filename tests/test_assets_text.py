@@ -52,7 +52,14 @@ CLAUDE_ONLY_FILES = (
 AGENT_FILES = tuple(f for f in CLAUDE_ONLY_FILES if "/agents/" in f)
 READ_ONLY_AGENTS = ("wg-scout", "wg-reviewer", "wg-auditor")
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Bash"}
-LINTED_FILES = BLOCK_FILES + NOTE_FILES + SKILL_FILES + CLAUDE_ONLY_FILES
+# Plan 83 D5: Cursor-only shadows that stop Cursor from starting Claude's agents.
+CURSOR_AGENT_FILES = tuple(
+    f"cursor/agents/{name}.md"
+    for name in ("wg-auditor", "wg-reviewer", "wg-scout", "wg-worker")
+)
+LINTED_FILES = (
+    BLOCK_FILES + NOTE_FILES + SKILL_FILES + CLAUDE_ONLY_FILES + CURSOR_AGENT_FILES
+)
 
 INSTRUCTION_MAX = 20
 PROSE_MAX = 25
@@ -975,3 +982,15 @@ def test_the_working_rules_are_opt_in() -> None:
 def test_the_block_does_not_name_the_claude_md_skill() -> None:
     for rel in BLOCK_FILES:
         assert "wg-claude-md" not in _read(rel), rel
+
+
+@pytest.mark.parametrize("rel", CURSOR_AGENT_FILES)
+def test_cursor_agent_shadows_are_inert(rel: str) -> None:
+    """Each Cursor shadow keeps its Claude twin's name, reads only, and inherits."""
+    shadow = _read(rel)
+    twin = _read(rel.replace("cursor/", "claude-code/", 1))
+    name = next(ln for ln in twin.splitlines() if ln.startswith("name:"))
+    lines = shadow.splitlines()
+    assert name in lines
+    assert "readonly: true" in lines
+    assert "model: inherit" in lines

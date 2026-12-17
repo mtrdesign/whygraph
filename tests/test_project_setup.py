@@ -1596,3 +1596,56 @@ def test_touched_paths_follow_claude_hooks(repo: Path) -> None:
     assert settings not in touched("migrate", False)
     assert settings in touched("remove", True)
     assert settings in touched("remove", False)
+
+
+_CURSOR_SHADOWS = (
+    "wg-auditor.md",
+    "wg-reviewer.md",
+    "wg-scout.md",
+    "wg-worker.md",
+)
+
+
+def _shadow_paths(repo: Path) -> list[Path]:
+    return [repo / ".cursor" / "agents" / n for n in _CURSOR_SHADOWS]
+
+
+def test_mixed_install_ships_the_cursor_agent_shadows(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    assert all(p.is_file() for p in _shadow_paths(repo))
+    assert (repo / ".claude" / "agents" / "wg-worker.md").is_file()
+
+
+def test_cursor_alone_ships_no_agent_shadows(repo: Path) -> None:
+    _init_agents(repo, ["cursor"])
+
+    assert not (repo / ".cursor" / "agents").exists()
+
+
+def test_cursor_update_keeps_shadows_while_claude_agents_are_installed(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    _init_agents(repo, [], agent_actions={"cursor": "migrate"})
+
+    assert all(p.is_file() for p in _shadow_paths(repo))
+
+
+def test_cursor_only_call_installs_shadows_when_claude_agents_exist(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude"])
+
+    _init_agents(repo, [], agent_actions={"cursor": "migrate"})
+
+    assert all(p.is_file() for p in _shadow_paths(repo))
+
+
+def test_removing_claude_deletes_the_cursor_agent_shadows(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
+
+    assert not any(p.exists() for p in _shadow_paths(repo))

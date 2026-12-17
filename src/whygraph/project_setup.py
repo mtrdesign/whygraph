@@ -399,7 +399,7 @@ def initialize_project(
                 force=force,
                 dry_run=dry_run,
                 acknowledge_upstream=acknowledge_upstream,
-                exclude=_asset_exclude(name, actions),
+                exclude=_asset_exclude(name, actions, root),
             )
             asset_results[name] = installed
             warnings.extend(installed.overlay_warnings)
@@ -574,7 +574,17 @@ def _remove_assets(
     )
 
 
-def _asset_exclude(agent: str, actions: Mapping[str, str]) -> tuple[str, ...]:
+def _claude_agents_installed(root: Path) -> bool:
+    """Whether Claude Code's ``agents/`` files are installed in ``root``."""
+    manifest = assets_mod.read_manifest(root)
+    if manifest and any(k.startswith("claude/agents/") for k in manifest["files"]):
+        return True
+    return (root / ".claude" / "agents" / "wg-scout.md").is_file()
+
+
+def _asset_exclude(
+    agent: str, actions: Mapping[str, str], root: Path
+) -> tuple[str, ...]:
     """Bundled prefixes ``agent`` does not ship in this call.
 
     Cursor reads ``.claude/skills/`` and ``.claude/CLAUDE.md`` too, so with
@@ -582,13 +592,21 @@ def _asset_exclude(agent: str, actions: Mapping[str, str]) -> tuple[str, ...]:
     skill twice and its full block would repeat Claude Code's. It ships the
     short ``rules/whygraph-with-claude.mdc`` note instead (plan 83 D6). With
     Cursor alone it keeps its own skills and full block, and not the note.
+
+    Cursor also reads ``.claude/agents/`` and would start those agents, which
+    fail there. Its ``agents/`` shadows win a name conflict, and ship only
+    while Claude Code is selected in this call or, when the call does not
+    name it, while its agents are installed (plan 83 D5).
     """
     if agent != "cursor":
         return ()
-    both = actions.get("claude") == "migrate" and actions.get("cursor") == "migrate"
-    if both:
-        return ("skills/", CURSOR_FULL_BLOCK)
-    return (CURSOR_NOTE,)
+    claude = actions.get("claude")
+    both = claude == "migrate" and actions.get("cursor") == "migrate"
+    shadows = claude == "migrate" or (
+        "claude" not in actions and _claude_agents_installed(root)
+    )
+    out = ("skills/", CURSOR_FULL_BLOCK) if both else (CURSOR_NOTE,)
+    return out if shadows else (*out, "agents/")
 
 
 def _excluded_reason(root: Path, path: Path) -> str:
@@ -598,6 +616,8 @@ def _excluded_reason(root: Path, path: Path) -> str:
         return "Claude Code's block in .claude/CLAUDE.md serves Cursor too"
     if rel.endswith(CURSOR_NOTE):
         return "only used while Claude Code is set up"
+    if rel.startswith(".cursor/agents/"):
+        return "only needed while Claude Code is set up"
     return "Claude Code's copy of the skills serves Cursor too"
 
 

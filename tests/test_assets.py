@@ -42,6 +42,10 @@ _CLAUDE_TREE = (
     "skills/wg-why/SKILL.md",
 )
 _CURSOR_TREE = (
+    "agents/wg-auditor.md",
+    "agents/wg-reviewer.md",
+    "agents/wg-scout.md",
+    "agents/wg-worker.md",
     "rules/whygraph-with-claude.mdc",
     "rules/whygraph.mdc",
     "skills/wg-note/SKILL.md",
@@ -753,7 +757,9 @@ def test_exclude_writes_the_rule_only(tmp_path: Path) -> None:
     cursor = agents.resolve_agent("cursor")
 
     result = assets.install_assets(
-        cursor, tmp_path, exclude=("skills/", "rules/whygraph-with-claude.mdc")
+        cursor,
+        tmp_path,
+        exclude=("skills/", "agents/", "rules/whygraph-with-claude.mdc"),
     )
 
     rule = tmp_path / ".cursor" / "rules" / "whygraph.mdc"

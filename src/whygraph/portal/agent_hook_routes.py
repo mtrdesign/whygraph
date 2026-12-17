@@ -714,6 +714,8 @@ def post_tool(
     a ``sessionStart`` answer that is not back almost at once (plan 66
     section 4.6). So the first answer of each Cursor session starts with
     the session-start text (:func:`_start_text`), once, then the file's notes.
+    That first answer also starts the team-instructions sync and carries its
+    notice, as :func:`session_start` does for Claude Code (plan 83 D3).
     """
     host = _hook_host(request)
     session = data.get("session_id")
@@ -732,13 +734,19 @@ def post_tool(
     skey = _digest(session)
     project = bound_project(request)
     start = None
+    first = False
     if host == "cursor":
         start_key = _digest(f"{ctx.slug}\0cursor\0session-start")
         if not DEDUPE.seen(skey, start_key):
             DEDUPE.record(skey, start_key)
-            start = _start_text(project)
+            first = True
+            # The team-instructions sync and notice ride on this first
+            # answer (plan 83 D3), inside the same 1.2 s budget.
+            start = _start_text(project, _instructions_notice(request, project.id))
     texts = [start] if start else []
-    file_text = _file_text(project, Path(ctx.root), file_path, skey, host, agent)
+    file_text = _file_text(
+        project, Path(ctx.root), file_path, skey, host, agent, skip_platform=first
+    )
     if file_text:
         texts.append(file_text)
     return hook_envelope("PostToolUse", "\n\n".join(texts) or None, host)
@@ -751,8 +759,15 @@ def _file_text(
     skey: str,
     host: str,
     agent: str | None,
+    *,
+    skip_platform: bool = False,
 ) -> str | None:
-    """The notes for ``file_path`` not yet delivered to this session, or ``None``."""
+    """The notes for ``file_path`` not yet delivered to this session, or ``None``.
+
+    ``skip_platform`` is set on a Cursor session's first answer, which has
+    already spent its budget on the start text: a linked project's file notes
+    are then left for the file's next read (nothing is recorded as delivered).
+    """
     rel = _relative(root, file_path)
     if rel is None:
         return None
@@ -762,6 +777,8 @@ def _file_text(
     if DEDUPE.seen(skey, key):
         return None
     if project.source == "platform":
+        if skip_platform:
+            return None
         found = _linked_path_notes(project, root, rel)
     else:
         found = notes.notes_for_target(

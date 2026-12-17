@@ -62,7 +62,9 @@ function teamInstructions(over: Record<string, unknown> = {}) {
     max_chars: 4000,
     source: "local",
     platform_url: null,
-    file: { state: "none", reason: null },
+    state: "none",
+    reason: null,
+    files: [],
     ...over,
   };
 }
@@ -791,18 +793,27 @@ describe("Team instructions (plan 74)", () => {
     fake.instructions = teamInstructions({
       instructions: [{ id: 12, body: "Write your reports in STE.", confirmed_at: "2026-12-01T00:00:00Z" }],
       used_chars: 26,
-      file: { state: "pending", reason: null },
+      state: "pending",
+      files: [
+        { agent: "claude", path: ".claude/rules/whygraph-instructions.md", state: "pending", reason: null },
+        { agent: "cursor", path: ".cursor/rules/whygraph-instructions.mdc", state: "ok", reason: null },
+      ],
     });
     mount("/p/alpha");
     const card = await screen.findByTestId("instructions-card");
     await waitFor(() => expect(within(card).getByTestId("instructions-list")).toHaveTextContent("Write your reports in STE. (#12)"));
     expect(within(card).getByTestId("instructions-used")).toHaveTextContent("26 of 4,000 characters used");
-    expect(within(card).getByTestId("instructions-pending")).toHaveTextContent("Claude Code gets the change at the next session start");
+    expect(within(card).getByTestId("instructions-file-claude")).toHaveTextContent(
+      "Claude Code: .claude/rules/whygraph-instructions.md - gets the change at the next session start",
+    );
+    expect(within(card).getByTestId("instructions-file-cursor")).toHaveTextContent(
+      "Cursor: .cursor/rules/whygraph-instructions.mdc - up to date",
+    );
     expect(within(card).queryByTestId("instructions-warning")).toBeNull();
   });
 
   it("warns on a blocked file and names the next step when empty", async () => {
-    fake.instructions = teamInstructions({ file: { state: "blocked", reason: "git tracks .claude/rules/whygraph-instructions.md" } });
+    fake.instructions = teamInstructions({ state: "blocked", reason: "git tracks .claude/rules/whygraph-instructions.md" });
     mount("/p/alpha");
     const card = await screen.findByTestId("instructions-card");
     await waitFor(() =>
@@ -818,7 +829,8 @@ describe("Team instructions (plan 74)", () => {
     fake.instructions = teamInstructions({
       source: "platform",
       platform_url: "https://acme.wg.example.com",
-      file: { state: "off", reason: "Claude Code is not set up for this project" },
+      state: "off",
+      reason: "No coding agent is set up for this project",
     });
     mount("/p/alpha");
     const card = await screen.findByTestId("instructions-card");

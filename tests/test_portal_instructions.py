@@ -694,7 +694,9 @@ def test_the_route_lists_the_set_and_the_file_state(
         "max_chars": 4000,
         "source": "local",
         "platform_url": None,
-        "file": {"state": "none", "reason": None},
+        "state": "none",
+        "reason": None,
+        "files": [{"agent": "claude", "path": RULES, "state": "none", "reason": None}],
     }
     first = _team_rule(p, "Write your reports in STE.")
     body = _read(p)
@@ -702,14 +704,15 @@ def test_the_route_lists_the_set_and_the_file_state(
         (first, "Write your reports in STE.")
     ]
     assert body["used_chars"] == len("Write your reports in STE.")
-    assert body["file"] == {"state": "ok", "reason": None}
+    assert (body["state"], body["reason"]) == ("ok", None)
+    assert body["files"][0]["state"] == "ok"
     (p.root / RULES).unlink()
-    assert _read(p)["file"]["state"] == "pending"
+    assert _read(p)["state"] == "pending"
     (p.root / RULES).write_text("my own rules\n")
-    assert _read(p)["file"]["state"] == "blocked"
+    assert _read(p)["state"] == "blocked"
     (p.root / RULES).write_text(ins.MARKER + "\nold\n")
     _git(p.root, "add", "-f", RULES)
-    file = _read(p)["file"]
+    file = _read(p)
     assert file["state"] == "blocked" and "tracks" in file["reason"]
 
 
@@ -723,10 +726,10 @@ def test_the_route_shows_a_state_when_the_checks_fail(
         raise PermissionError("denied")
 
     monkeypatch.setattr(ins, "_file_state", boom)
-    file = _read(p)["file"]
+    file = _read(p)
     assert file["state"] == "blocked" and "PermissionError" in file["reason"]
     monkeypatch.setattr(ins, "_load_target", boom)
-    file = _read(p)["file"]
+    file = _read(p)
     assert file["state"] == "stale" and "PermissionError" in file["reason"]
 
 
@@ -736,15 +739,21 @@ def test_the_route_says_off_only_without_an_agent(ready, env) -> None:  # noqa: 
     seed_codegraph(root)
     slug = add_local(ready, root)["project"]["slug"]
     p = SimpleNamespace(client=ready, slug=slug)
-    assert _read(p)["file"] == {
-        "state": "off",
-        "reason": "the project is not initialized",
-    }
+    body = _read(p)
+    assert (body["state"], body["reason"], body["files"]) == (
+        "off",
+        "the project is not initialized",
+        [],
+    )
     init_project(ready, slug, agents=["cursor"])
-    assert _read(p)["file"] == {"state": "none", "reason": None}
+    body = _read(p)
+    assert body["state"] == "none"
+    assert [(f["agent"], f["path"]) for f in body["files"]] == [
+        ("cursor", ".cursor/rules/whygraph-instructions.mdc")
+    ]
     init_project(ready, slug, agents=[], agent_actions={"cursor": "remove"})
-    file = _read(p)["file"]
-    assert file["state"] == "off"
+    file = _read(p)
+    assert file["state"] == "off" and file["files"] == []
     assert "Claude Code" in file["reason"] and "Cursor" in file["reason"]
 
 
@@ -761,7 +770,7 @@ def test_the_route_never_creates_a_lost_database(
     db.unlink()
     p.client.app.state.portal.migrations.forget(db)
     body = _read(p)
-    assert body["file"]["state"] == "stale" and body["instructions"] == []
+    assert body["state"] == "stale" and body["instructions"] == []
     assert not db.exists()
     assert (p.root / RULES).is_file()
 
@@ -773,7 +782,7 @@ def test_the_route_reads_a_linked_projects_platform(
     body = _read(SimpleNamespace(client=w.client, slug=SLUG))
     assert body["source"] == "platform" and body["platform_url"]
     assert [i["id"] for i in body["instructions"]] == [4]
-    assert body["file"] == {"state": "ok", "reason": None}
+    assert (body["state"], body["reason"]) == ("ok", None)
 
 
 def test_a_blocked_write_is_logged_once_for_each_change(
@@ -1085,3 +1094,52 @@ def test_a_revoked_link_deletes_the_mdc_of_a_cursor_only_project(
     with pytest.raises(RemoteError):
         remote.project_notes()
     assert not (w.root / CURSOR).exists()
+
+
+CURSOR_POST = "/api/projects/{slug}/agent-hooks/post-tool?host=cursor"
+CURSOR_RULES_REL = ".cursor/rules/whygraph-instructions.mdc"
+
+
+def _cursor_read(p: SimpleNamespace, rel: str, session: str = "cur-1") -> str:
+    body = {
+        "session_id": session,
+        "tool_input": {"file_path": str(p.root / rel)},
+    }
+    answer = p.client.post(CURSOR_POST.format(slug=p.slug), json=body)
+    assert answer.status_code == 200, answer.text
+    return answer.json().get("additional_context", "")
+
+
+def test_the_first_cursor_answer_syncs_the_mdc_and_carries_the_notice(
+    ready,  # noqa: F811
+    env,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = make_repo(env.shared, "cur")
+    seed_codegraph(root)
+    slug = add_local(ready, root)["project"]["slug"]
+    init_project(ready, slug, agents=["cursor"])
+    from test_portal_link import project_id as id_of
+
+    p = SimpleNamespace(client=ready, root=root, slug=slug, id=id_of(slug))
+    hook_routes.DEDUPE.clear()
+    note = _team_rule(p, "Call the agent Bote.")
+    (root / CURSOR_RULES_REL).unlink(missing_ok=True)
+    real = hook_routes.team_instructions.sync_instructions
+    calls: list[int] = []
+
+    def counted(state, pid, **kw):
+        calls.append(pid)
+        return real(state, pid, **kw)
+
+    monkeypatch.setattr(hook_routes.team_instructions, "sync_instructions", counted)
+    first = _cursor_read(p, "a.py")
+    assert calls == [p.id]
+    assert (root / CURSOR_RULES_REL).is_file()
+    assert first.startswith(
+        f"Team instructions changed since the last session: 1 new (#{note})."
+    )
+    assert "Bote" not in first  # the file carries the text, never the answer
+    second = _cursor_read(p, "b.py")
+    assert "Team instructions" not in second and "Bote" not in second
+    assert calls == [p.id]  # later answers start no sync

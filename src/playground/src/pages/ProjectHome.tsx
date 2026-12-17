@@ -282,7 +282,18 @@ const INSTRUCTION_WARNING: Record<string, string> = {
   gone: "The instructions file was removed",
 };
 
-/** The confirmed team instructions and the state of Claude Code's rules file (plan 74). */
+const AGENT_NAME: Record<string, string> = { claude: "Claude Code", cursor: "Cursor" };
+
+const FILE_STATE_TEXT: Record<string, string> = {
+  ok: "up to date",
+  none: "nothing to write",
+  pending: "gets the change at the next session start",
+  blocked: "cannot be updated",
+  stale: "may be out of date",
+  gone: "removed",
+};
+
+/** The confirmed team instructions and the state of each agent's rules file (plans 74, 83). */
 function TeamInstructionsCard({ slug }: { slug: string }) {
   const found = useQuery({
     queryKey: projectKey(slug, "notes", "instructions"),
@@ -290,8 +301,8 @@ function TeamInstructionsCard({ slug }: { slug: string }) {
     retry: false,
   });
   const data = found.data;
-  const file = data?.file ?? null;
-  const warning = file && INSTRUCTION_WARNING[file.state];
+  const state = data?.state ?? null;
+  const warning = state && INSTRUCTION_WARNING[state];
   const platformUrl = safeHttpUrl(data?.platform_url);
   return (
     <section className={CARD} data-testid="instructions-card" aria-labelledby="instructions-title">
@@ -299,7 +310,7 @@ function TeamInstructionsCard({ slug }: { slug: string }) {
         <h2 id="instructions-title" className="text-sm font-semibold">
           Team instructions
         </h2>
-        <p className="text-xs text-muted-foreground">Rules that Claude Code follows in every session on this project.</p>
+        <p className="text-xs text-muted-foreground">Rules that your coding agents follow in every session on this project.</p>
       </div>
       {found.isLoading && <TableSkeleton rows={2} cols={1} label="Loading the team instructions" />}
       {found.isError && (
@@ -314,19 +325,23 @@ function TeamInstructionsCard({ slug }: { slug: string }) {
         <Alert variant="warning" data-testid="instructions-warning">
           <AlertDescription>
             {warning}
-            {file?.reason ? `: ${file.reason}` : "."}
+            {data?.reason ? `: ${data.reason}` : "."}
           </AlertDescription>
         </Alert>
       )}
-      {data && file?.state === "pending" && (
-        <p className="text-xs text-muted-foreground" data-testid="instructions-pending">
-          Claude Code gets the change at the next session start
+      {data && state === "off" && (
+        <p className="text-xs text-muted-foreground" data-testid="instructions-off">
+          No coding agent is set up for this project
         </p>
       )}
-      {data && file?.state === "off" && (
-        <p className="text-xs text-muted-foreground" data-testid="instructions-off">
-          Claude Code is not set up for this project
-        </p>
+      {data && data.files.length > 0 && (
+        <ul className="space-y-1 text-[13px] text-muted-foreground" data-testid="instructions-files">
+          {data.files.map((f) => (
+            <li key={f.agent} data-testid={`instructions-file-${f.agent}`}>
+              {AGENT_NAME[f.agent] ?? f.agent}: <code className="font-mono">{f.path}</code> - {FILE_STATE_TEXT[f.state] ?? f.state}
+            </li>
+          ))}
+        </ul>
       )}
       {data && data.instructions.length === 0 && (
         <p className="text-sm text-muted-foreground" data-testid="instructions-empty">

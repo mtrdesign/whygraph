@@ -39,8 +39,12 @@ def get_instructions(
     dict
         ``instructions`` (``id``, ``body``, ``confirmed_at``, oldest
         first), ``used_chars``, ``max_chars``, ``source``, ``platform_url``
-        and ``file`` (``{"state", "reason"}``; ``None`` in production). A
-        project that is not initialized answers an empty list.
+        ``state`` and ``reason`` (the overall state of the rules files, the
+        first that is not up to date, else the first; ``None`` in
+        production) and ``files`` (one ``{"agent", "path", "state",
+        "reason"}`` per set-up agent; empty when ``off`` and in
+        production). A project that is not initialized answers an empty
+        list.
     """
     state = portal_state(request)
     remote = project.ctx.remote
@@ -50,12 +54,15 @@ def get_instructions(
         "max_chars": notes.INSTRUCTIONS_TOTAL_CHARS,
         "source": "platform" if project.source == "platform" else "local",
         "platform_url": remote.url if remote is not None else None,
-        "file": None,
+        "state": None,
+        "reason": None,
+        "files": [],
     }
     production = state.mode == "production"
     if project.initialized_at is None:
         if not production:
-            out["file"] = {"state": "off", "reason": "the project is not initialized"}
+            out["state"] = "off"
+            out["reason"] = "the project is not initialized"
         return out
     found = instructions.read_instructions(
         state, project.id, project.source, project.ctx, timeout=READ_TIMEOUT_SECONDS
@@ -68,21 +75,20 @@ def get_instructions(
         why = instructions.off_reason(project.id)
         agents = instructions.set_up_agents(project.id) if why is None else ()
     except Exception as exc:  # noqa: BLE001 - the card shows the state, not a 500
-        out["file"] = {
-            "state": "stale",
-            "reason": f"the project could not be read ({type(exc).__name__})",
-        }
+        out["state"] = "stale"
+        out["reason"] = f"the project could not be read ({type(exc).__name__})"
         return out
     if why is not None:
-        out["file"] = {"state": "off", "reason": why}
-    else:
-        # One state for the set-up agents' files: the first that is not
-        # up to date, else the first (plan 83 step 2b lists each file).
-        files = instructions.file_states(project.root, found, agents) or [
-            {"state": "off", "reason": instructions.NO_AGENT_REASON}
-        ]
-        shown = next((f for f in files if f["state"] not in ("ok", "none")), files[0])
-        out["file"] = {"state": shown["state"], "reason": shown["reason"]}
+        out["state"], out["reason"] = "off", why
+        return out
+    files = instructions.file_states(project.root, found, agents)
+    if not files:
+        out["state"], out["reason"] = "off", instructions.NO_AGENT_REASON
+        return out
+    # One overall state: the first file that is not up to date, else the first.
+    shown = next((f for f in files if f["state"] not in ("ok", "none")), files[0])
+    out["state"], out["reason"] = shown["state"], shown["reason"]
+    out["files"] = files
     return out
 
 

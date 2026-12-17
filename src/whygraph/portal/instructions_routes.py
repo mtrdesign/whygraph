@@ -66,6 +66,7 @@ def get_instructions(
         return out
     try:
         why = instructions.off_reason(project.id)
+        agents = instructions.set_up_agents(project.id) if why is None else ()
     except Exception as exc:  # noqa: BLE001 - the card shows the state, not a 500
         out["file"] = {
             "state": "stale",
@@ -75,8 +76,13 @@ def get_instructions(
     if why is not None:
         out["file"] = {"state": "off", "reason": why}
     else:
-        file_state, reason = instructions.file_state(project.root, found)
-        out["file"] = {"state": file_state, "reason": reason}
+        # One state for the set-up agents' files: the first that is not
+        # up to date, else the first (plan 83 step 2b lists each file).
+        files = instructions.file_states(project.root, found, agents) or [
+            {"state": "off", "reason": instructions.NO_AGENT_REASON}
+        ]
+        shown = next((f for f in files if f["state"] not in ("ok", "none")), files[0])
+        out["file"] = {"state": shown["state"], "reason": shown["reason"]}
     return out
 
 

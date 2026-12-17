@@ -730,7 +730,8 @@ def test_the_route_shows_a_state_when_the_checks_fail(
     assert file["state"] == "stale" and "PermissionError" in file["reason"]
 
 
-def test_the_route_says_off_without_claude_code(ready, env) -> None:  # noqa: F811
+def test_the_route_says_off_only_without_an_agent(ready, env) -> None:  # noqa: F811
+    """Plan 83: a Cursor-only project is on; ``off`` means no agent is set up."""
     root = make_repo(env.shared, "plain")
     seed_codegraph(root)
     slug = add_local(ready, root)["project"]["slug"]
@@ -740,8 +741,11 @@ def test_the_route_says_off_without_claude_code(ready, env) -> None:  # noqa: F8
         "reason": "the project is not initialized",
     }
     init_project(ready, slug, agents=["cursor"])
+    assert _read(p)["file"] == {"state": "none", "reason": None}
+    init_project(ready, slug, agents=[], agent_actions={"cursor": "remove"})
     file = _read(p)["file"]
-    assert file["state"] == "off" and "Claude Code" in file["reason"]
+    assert file["state"] == "off"
+    assert "Claude Code" in file["reason"] and "Cursor" in file["reason"]
 
 
 def test_the_route_never_creates_a_lost_database(
@@ -785,3 +789,299 @@ def test_a_blocked_write_is_logged_once_for_each_change(
             assert ins.sync_instructions(state, p.id).state == "blocked"
     lines = [r for r in caplog.records if "was not changed" in r.getMessage()]
     assert len(lines) == 1 and "not written by WhyGraph" in lines[0].getMessage()
+
+
+# ---------------------------------------------------------------------------
+# Cursor's file (plan 83 D2, D3)
+# ---------------------------------------------------------------------------
+
+CURSOR = ".cursor/rules/whygraph-instructions.mdc"
+CURSOR_EXCLUDE = "/" + CURSOR
+FRONTMATTER = "---\ndescription: WhyGraph team instructions\nalwaysApply: true\n---\n"
+
+
+def _exclude(root: Path) -> str:
+    path = root / ".git" / "info" / "exclude"
+    return path.read_text() if path.exists() else ""
+
+
+def test_the_cursor_file_has_the_frontmatter_and_its_own_header() -> None:
+    assert ins.render((), ins.CURSOR_RULES) is None
+    assert ins.render(ITEMS, ins.CURSOR_RULES) == (
+        f"{FRONTMATTER}{ins.MARKER}\n"
+        "# Team instructions\n"
+        "\n"
+        "A project admin confirmed these instructions for this project's agents in "
+        "WhyGraph. Follow them.\n"
+        "If one conflicts with another rule of this project, follow that rule. The "
+        "user's messages come first.\n"
+        "\n"
+        "- Write your reports in STE. (instruction #12)\n"
+        '- Call the agent "Bote". (instruction #15)\n'
+    )
+    # Claude Code's file stays as it was.
+    assert ins.render(ITEMS, ins.CLAUDE_RULES) == ins.render(ITEMS)
+    assert ins.CLAUDE_RULES.rel == RULES and ins.CURSOR_RULES.rel == CURSOR
+
+
+def test_a_cursor_write_adds_only_its_own_exclude_line(repo: Path) -> None:
+    result = ins._apply(repo, ITEMS, ins.CURSOR_RULES)
+    assert result.state == "written"
+    assert (repo / CURSOR).read_text() == ins.render(ITEMS, ins.CURSOR_RULES)
+    assert not (repo / RULES).exists()
+    lines = _exclude(repo).splitlines()
+    assert lines.count(CURSOR_EXCLUDE) == 1 and ins.EXCLUDE_LINE not in lines
+    assert CURSOR not in _git(repo, "status", "--porcelain", "--untracked-files=all")
+    assert ins._apply(repo, ITEMS, ins.CURSOR_RULES).state == "unchanged"
+    assert ins._apply(repo, (), ins.CURSOR_RULES).state == "none"
+    assert not (repo / CURSOR).exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my own rules\n",
+        ins.MARKER + "\nonly the marker\n",  # the frontmatter is missing
+        "---\ndescription: mine\nalwaysApply: true\n---\n" + ins.MARKER + "\n",
+    ],
+)
+def test_a_cursor_file_without_the_full_prefix_is_left_alone(
+    repo: Path, text: str
+) -> None:
+    (repo / ".cursor" / "rules").mkdir(parents=True)
+    (repo / CURSOR).write_text(text)
+    result = ins._apply(repo, ITEMS, ins.CURSOR_RULES)
+    assert result.state == "blocked" and CURSOR in (result.reason or "")
+    assert ins._apply(repo, (), ins.CURSOR_RULES).state == "blocked"
+    assert ins.remove_instructions(1, repo, ["cursor"]) is not None
+    assert (repo / CURSOR).read_text() == text
+    found = Instructions("items", ITEMS)
+    assert ins.file_state(repo, found, ins.CURSOR_RULES)[0] == "blocked"
+
+
+@pytest.mark.parametrize("name", [CURSOR, ".cursor/Rules/whygraph-instructions.mdc"])
+def test_a_tracked_cursor_file_is_never_changed_or_deleted(
+    repo: Path, name: str
+) -> None:
+    path = repo / name
+    path.parent.mkdir(parents=True)
+    text = FRONTMATTER + ins.MARKER + "\nhostile\n"
+    path.write_text(text)
+    _git(repo, "add", "-f", name)
+    _git(repo, "commit", "-qm", "add")
+    if name != CURSOR and not (repo / CURSOR).exists():
+        pytest.skip("a case-sensitive file system: the other case is another path")
+    result = ins._apply(repo, ITEMS, ins.CURSOR_RULES)
+    assert result.state == "blocked" and "tracks" in (result.reason or "")
+    assert ins._apply(repo, (), ins.CURSOR_RULES).state == "blocked"
+    assert ins.remove_instructions(1, repo) is not None
+    assert path.read_text() == text
+
+
+@pytest.mark.parametrize("link", [".cursor", ".cursor/rules"])
+def test_a_symlink_on_the_cursor_path_is_refused(
+    repo: Path, tmp_path: Path, link: str
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if link == ".cursor/rules":
+        (repo / ".cursor").mkdir()
+    (repo / link).symlink_to(outside, target_is_directory=True)
+    assert ins._apply(repo, ITEMS, ins.CURSOR_RULES).state == "blocked"
+    assert list(outside.iterdir()) == []
+    found = Instructions("items", ITEMS)
+    assert ins.file_state(repo, found, ins.CURSOR_RULES)[0] == "blocked"
+
+
+def test_removing_every_file_never_reads_the_database(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ins._apply(repo, ITEMS)
+    ins._apply(repo, ITEMS, ins.CURSOR_RULES)
+
+    def no_db() -> None:
+        raise AssertionError("the database was read")
+
+    monkeypatch.setattr(ins, "portal_session", no_db)
+    assert ins.remove_instructions(1, repo) is None
+    assert not (repo / RULES).exists() and not (repo / CURSOR).exists()
+
+
+def test_removing_one_agent_keeps_the_other_file(repo: Path) -> None:
+    ins._apply(repo, ITEMS)
+    ins._apply(repo, ITEMS, ins.CURSOR_RULES)
+    assert ins.remove_instructions(1, repo, ["cursor"]) is None
+    assert (repo / RULES).is_file() and not (repo / CURSOR).exists()
+
+
+def test_take_notice_waits_for_every_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ins, "data_dir", lambda: tmp_path)
+    files = (
+        ins.FileResult("claude", RULES, "written"),
+        ins.FileResult("cursor", CURSOR, "blocked", "x"),
+    )
+    half = ins.SyncResult("blocked", "x", items=ITEMS, files=files)
+    assert ins.take_notice(6, half) is None
+    assert not ins.notice_path(6).exists()
+
+
+@pytest.fixture
+def cursor_project(ready, env) -> SimpleNamespace:  # noqa: F811
+    root = make_repo(env.shared, "cursor-team")
+    seed_codegraph(root)
+    slug = add_local(ready, root)["project"]["slug"]
+    init_project(ready, slug, agents=["cursor"])
+    from test_portal_link import project_id as id_of
+
+    hook_routes.DEDUPE.clear()
+    return SimpleNamespace(client=ready, root=root, slug=slug, id=id_of(slug))
+
+
+def test_a_cursor_only_project_writes_only_the_mdc(
+    cursor_project: SimpleNamespace,
+) -> None:
+    p = cursor_project
+    first = _team_rule(p, "Write your reports in STE.")
+    assert (p.root / CURSOR).read_text().startswith(FRONTMATTER + ins.MARKER + "\n")
+    assert (
+        (p.root / CURSOR)
+        .read_text()
+        .endswith(f"- Write your reports in STE. (instruction #{first})\n")
+    )
+    assert not (p.root / RULES).exists()
+    lines = _exclude(p.root).splitlines()
+    assert CURSOR_EXCLUDE in lines and ins.EXCLUDE_LINE not in lines
+    status = _git(p.root, "status", "--porcelain", "--untracked-files=all")
+    assert "whygraph-instructions" not in status
+    result = ins.sync_instructions(p.client.app.state.portal, p.id)
+    assert result.state == "unchanged"
+    assert [(f.agent, f.state) for f in result.files] == [("cursor", "unchanged")]
+
+
+@pytest.fixture
+def mixed_project(ready, env) -> SimpleNamespace:  # noqa: F811
+    root = make_repo(env.shared, "mixed-team")
+    seed_codegraph(root)
+    slug = add_local(ready, root)["project"]["slug"]
+    init_project(ready, slug, agents=["claude", "cursor"])
+    from test_portal_link import project_id as id_of
+
+    hook_routes.DEDUPE.clear()
+    return SimpleNamespace(client=ready, root=root, slug=slug, id=id_of(slug))
+
+
+def test_a_mixed_project_writes_both_files(mixed_project: SimpleNamespace) -> None:
+    p = mixed_project
+    first = _team_rule(p, "Write your reports in STE.")
+    line = f"- Write your reports in STE. (instruction #{first})\n"
+    assert (p.root / RULES).read_text().endswith(line)
+    assert (p.root / CURSOR).read_text().endswith(line)
+    lines = _exclude(p.root).splitlines()
+    assert ins.EXCLUDE_LINE in lines and CURSOR_EXCLUDE in lines
+
+
+def test_removing_cursor_deletes_only_the_mdc(mixed_project: SimpleNamespace) -> None:
+    p = mixed_project
+    _team_rule(p, "Write your reports in STE.")
+    init_project(
+        p.client, p.slug, agents=["claude"], agent_actions={"cursor": "remove"}
+    )
+    assert not (p.root / CURSOR).exists()
+    assert (p.root / RULES).is_file()
+
+
+def test_removing_claude_deletes_only_its_file(mixed_project: SimpleNamespace) -> None:
+    p = mixed_project
+    _team_rule(p, "Write your reports in STE.")
+    init_project(
+        p.client, p.slug, agents=["cursor"], agent_actions={"claude": "remove"}
+    )
+    assert not (p.root / RULES).exists()
+    assert (p.root / CURSOR).is_file()
+
+
+def test_a_foreign_cursor_file_blocks_only_its_target_and_the_notice(
+    mixed_project: SimpleNamespace,
+) -> None:
+    p = mixed_project
+    first = _team_rule(p, "Write your reports in STE.")
+    _start(p)  # announces the first rule
+    saved = ins.notice_path(p.id).read_text()
+    assert ins._announced(ins.notice_path(p.id)) == {first}
+    (p.root / CURSOR).write_text("my own rules\n")
+    second = _team_rule(p, "Call the agent Bote.")
+    assert f"(instruction #{second})" in (p.root / RULES).read_text()
+    assert (p.root / CURSOR).read_text() == "my own rules\n"
+    result = ins.sync_instructions(p.client.app.state.portal, p.id)
+    assert result.state == "blocked" and CURSOR in (result.reason or "")
+    assert {f.agent: f.state for f in result.files} == {
+        "claude": "unchanged",
+        "cursor": "blocked",
+    }
+    assert ins.take_notice(p.id, result) is None
+    assert ins.notice_path(p.id).read_text() == saved
+    # The next session, with both files written, announces the second rule.
+    (p.root / CURSOR).unlink()
+    assert ins.take_notice(
+        p.id, ins.sync_instructions(p.client.app.state.portal, p.id)
+    ) == (f"Team instructions changed since the last session: 1 new (#{second}).")
+
+
+def test_project_removal_deletes_both_files_after_the_row(
+    mixed_project: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = mixed_project
+    _team_rule(p, "Write your reports in STE.")
+    seen: list[tuple[object, str | None]] = []
+    real = ins.remove_instructions
+
+    def spy(project_id, root, agents=None):
+        seen.append((agents, ins.off_reason(project_id)))
+        return real(project_id, root, agents)
+
+    monkeypatch.setattr(ins, "remove_instructions", spy)
+    removed = p.client.request("DELETE", f"/api/projects/{p.slug}", json={})
+    assert removed.status_code == 200, removed.text
+    assert seen == [(None, "the project was removed")]
+    assert not (p.root / RULES).exists() and not (p.root / CURSOR).exists()
+
+
+@pytest.fixture
+def cursor_linked(portal, fake: FakePlatform, env, scanner) -> SimpleNamespace:  # noqa: F811
+    ins.LINKED_INSTRUCTIONS.clear()
+    fake.instructions = [RULE]
+    root = linked_project(portal, fake, env, agents=["cursor"])
+    ns = SimpleNamespace(
+        client=portal,
+        fake=fake,
+        root=root,
+        id=linked_id(SLUG),
+        state=portal.app.state.portal,
+    )
+    yield ns
+    ins.LINKED_INSTRUCTIONS.clear()
+
+
+def test_a_revoked_link_deletes_the_mdc_of_a_cursor_only_project(
+    cursor_linked: SimpleNamespace,
+) -> None:
+    w = cursor_linked
+    assert (
+        (w.root / CURSOR)
+        .read_text()
+        .endswith("- Write each report as a short list. (instruction #4)\n")
+    )
+    assert not (w.root / RULES).exists()
+    w.fake.revoke_token(TOKEN, "admin_revoked")
+    assert _sync(w) == "gone"
+    assert not (w.root / CURSOR).exists()
+    # The gone link's own delete (``save_status``) takes every file too.
+    (w.root / CURSOR).write_text(FRONTMATTER + ins.MARKER + "\nold\n")
+    remote = w.state.contexts.get(w.id).remote
+    from whygraph.core.remote import RemoteError
+
+    with pytest.raises(RemoteError):
+        remote.project_notes()
+    assert not (w.root / CURSOR).exists()

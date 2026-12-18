@@ -2869,17 +2869,27 @@ export interface NoteProposal {
 /** One confirmed team instruction (`GET .../instructions`, plan 74). */
 export type TeamInstruction = { id: number; body: string; confirmed_at: string | null };
 
-/** The rules file's state; `off` when Claude Code is not set up or the project is not initialized. */
+/** A rules file's state; `off` when no agent is set up or the project is not initialized. */
 export type InstructionsFileState = "ok" | "none" | "off" | "pending" | "blocked" | "stale" | "gone";
 
-/** `GET .../instructions` (`portal/instructions_routes.py`); `file` is `null` in production. */
+/** One agent's rules file (`files` of `GET .../instructions`, plan 83). */
+export type InstructionsFile = {
+  agent: string;
+  path: string;
+  state: InstructionsFileState;
+  reason: string | null;
+};
+
+/** `GET .../instructions` (`portal/instructions_routes.py`); `state` is the overall state (`null` in production), `files` has one entry per set-up agent. */
 export type TeamInstructions = {
   instructions: TeamInstruction[];
   used_chars: number;
   max_chars: number;
   source: "local" | "platform";
   platform_url: string | null;
-  file: { state: InstructionsFileState; reason: string | null } | null;
+  state: InstructionsFileState | null;
+  reason: string | null;
+  files: InstructionsFile[];
 };
 
 /** One recorded purpose run (`GET .../purpose` `last_run`); `cost_usd` is `null` without `project.usage`. */

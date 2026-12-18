@@ -1255,7 +1255,8 @@ def save_status(
         from .instructions import LINKED_INSTRUCTIONS, remove_instructions
 
         LINKED_INSTRUCTIONS.drop_project(project_id)
-        remove_instructions(project_id, Path(gone_root))
+        # Every agent's file (plan 83), without a database read.
+        remove_instructions(project_id, Path(gone_root), None)
     return changed
 
 

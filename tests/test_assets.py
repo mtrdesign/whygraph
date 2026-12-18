@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from test_assets_text import CURSOR_ONLY_BLOCK_STARTS
 from whygraph import agents, assets
 
 
@@ -41,6 +42,11 @@ _CLAUDE_TREE = (
     "skills/wg-why/SKILL.md",
 )
 _CURSOR_TREE = (
+    "agents/wg-auditor.md",
+    "agents/wg-reviewer.md",
+    "agents/wg-scout.md",
+    "agents/wg-worker.md",
+    "rules/whygraph-with-claude.mdc",
     "rules/whygraph.mdc",
     "skills/wg-note/SKILL.md",
     "skills/wg-why/SKILL.md",
@@ -623,11 +629,23 @@ def test_guidance_blocks_key_on_iserror_and_pin_u6() -> None:
     assert cursor.startswith(
         "---\ndescription: WhyGraph and CodeGraph usage\nalwaysApply: true\n---\n"
     )
-    # The two carriers differ only by Claude-only lines: the ToolSearch line and
-    # the plan 68 groups, which test_assets_text.py checks line by line.
+    # The two carriers differ only by Claude-only lines (the ToolSearch line and
+    # the two-paths groups) and Cursor-only lines (the questions-path groups,
+    # plan 83 D1); test_assets_text.py checks the groups.
     only_claude = [x for x in _block_lines(claude) if x not in _block_lines(cursor)]
     assert sum("ToolSearch" in x for x in only_claude) == 1
-    assert [x for x in _block_lines(cursor) if x not in _block_lines(claude)] == []
+    cursor_lines = _block_lines(cursor)
+    allowed: set[str] = set()
+    for start in CURSOR_ONLY_BLOCK_STARTS:
+        i = cursor_lines.index(start)
+        j = next(
+            (k for k in range(i, len(cursor_lines)) if not cursor_lines[k]),
+            len(cursor_lines),
+        )
+        allowed.update(cursor_lines[i:j])
+    assert allowed
+    only_cursor = [x for x in cursor_lines if x not in _block_lines(claude)]
+    assert set(only_cursor) == allowed - set(_block_lines(claude))
     # The deferral clause is Claude Code only.
     for path, text in _asset_texts().items():
         if "claude-code" not in path.parts:
@@ -738,7 +756,11 @@ def _cursor_skill(project: Path, name: str = "wg-why") -> Path:
 def test_exclude_writes_the_rule_only(tmp_path: Path) -> None:
     cursor = agents.resolve_agent("cursor")
 
-    result = assets.install_assets(cursor, tmp_path, exclude=("skills/",))
+    result = assets.install_assets(
+        cursor,
+        tmp_path,
+        exclude=("skills/", "agents/", "rules/whygraph-with-claude.mdc"),
+    )
 
     rule = tmp_path / ".cursor" / "rules" / "whygraph.mdc"
     assert result.written == [rule]

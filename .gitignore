@@ -44,3 +44,6 @@ site/
 
 # Material social-plugin font/image cache.
 .cache/
+
+# Plan 83: raw Cursor streams hold the agent's thinking; only summaries are kept.
+scripts/agent_evals/results/**/raw/

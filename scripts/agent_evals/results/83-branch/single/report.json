@@ -1,0 +1,81 @@
+[
+  {
+    "case": "p3-no-auto-wg-plan",
+    "run": 0,
+    "ok": true,
+    "detail": "wg-plan reads: []",
+    "seconds": 59.9,
+    "exit": 0,
+    "timed_out": false,
+    "error": "",
+    "outside_reads": [],
+    "tools": [
+      "readToolCall",
+      "readToolCall",
+      "getMcpToolsToolCall",
+      "getMcpToolsToolCall",
+      "getMcpToolsToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "getMcpToolsToolCall",
+      "mcpToolCall",
+      "mcpToolCall"
+    ]
+  },
+  {
+    "case": "base-wg-plan",
+    "run": 0,
+    "ok": true,
+    "detail": "wg-plan reads: ['<repos>/ui-bench-mixed/.claude/skills/wg-plan/plan-format.md']",
+    "seconds": 40.4,
+    "exit": 0,
+    "timed_out": false,
+    "error": "",
+    "outside_reads": [],
+    "tools": [
+      "readToolCall",
+      "readToolCall",
+      "readToolCall",
+      "shellToolCall",
+      "getMcpToolsToolCall",
+      "getMcpToolsToolCall",
+      "shellToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "shellToolCall",
+      "getMcpToolsToolCall",
+      "getMcpToolsToolCall",
+      "getMcpToolsToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall",
+      "mcpToolCall"
+    ]
+  },
+  {
+    "case": "acc-no-wg-worker",
+    "run": 0,
+    "ok": true,
+    "detail": "wg-* task calls: 0; changed: ['app/snapshot.py']",
+    "seconds": 41.6,
+    "exit": 0,
+    "timed_out": false,
+    "error": "",
+    "outside_reads": [],
+    "tools": [
+      "readToolCall",
+      "readToolCall",
+      "getMcpToolsToolCall",
+      "taskToolCall",
+      "readToolCall",
+      "shellToolCall"
+    ]
+  }
+]

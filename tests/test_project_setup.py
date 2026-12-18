@@ -799,7 +799,8 @@ def test_initialize_two_agents_write_two_files(repo: Path) -> None:
     assert not (repo / ".cursor" / "hooks.json").exists()
     assert (repo / ".mcp.json").is_file()
     assert (repo / ".cursor" / "mcp.json").is_file()
-    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
     assert result.configured_agents == ("claude", "cursor")
 
 
@@ -818,7 +819,8 @@ def test_cursor_skips_skills_when_claude_is_also_selected(repo: Path) -> None:
     result = _init_agents(repo, ["claude", "cursor"])
 
     assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
-    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
     assert not (repo / ".cursor" / "skills").exists()
     assert not any(f.file.startswith(".cursor/skills/") for f in result.asset_files)
 
@@ -828,6 +830,47 @@ def test_cursor_alone_keeps_its_own_skills(repo: Path) -> None:
 
     assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
     assert (repo / ".cursor" / "skills" / "wg-note" / "SKILL.md").is_file()
+
+
+def test_cursor_alone_ships_the_full_block_and_not_the_note(repo: Path) -> None:
+    _init_agents(repo, ["cursor"])
+
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").exists()
+
+
+def test_switching_cursor_to_mixed_swaps_the_full_block_for_the_note(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["cursor"])
+    full = repo / ".cursor" / "rules" / "whygraph.mdc"
+    note = repo / ".cursor" / "rules" / "whygraph-with-claude.mdc"
+    assert full.is_file()
+
+    result = _init_agents(repo, ["claude", "cursor"])
+
+    assert note.is_file() and not full.exists()
+    by_file = {f.file: f for f in result.asset_files}
+    gone = by_file[".cursor/rules/whygraph.mdc"]
+    assert gone.status == "delete"
+    assert gone.reason == "Claude Code's block in .claude/CLAUDE.md serves Cursor too"
+
+
+def test_switching_mixed_to_cursor_alone_swaps_the_note_for_the_full_block(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+    full = repo / ".cursor" / "rules" / "whygraph.mdc"
+    note = repo / ".cursor" / "rules" / "whygraph-with-claude.mdc"
+    assert note.is_file()
+
+    result = _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
+
+    assert full.is_file() and not note.exists()
+    by_file = {f.file: f for f in result.asset_files}
+    gone = by_file[".cursor/rules/whygraph-with-claude.mdc"]
+    assert gone.status == "delete"
+    assert gone.reason == "only used while Claude Code is set up"
 
 
 def test_cursor_skills_are_not_excluded_when_claude_is_removed(repo: Path) -> None:
@@ -856,7 +899,8 @@ def test_both_agents_retire_an_earlier_cursor_skills_copy(repo: Path) -> None:
     assert asked.status == "needs_confirmation"
     assert asked.reason is not None and asked.reason.startswith(reason)
     assert not skill.exists() and edited.read_text() == "MY EDIT"
-    assert sorted(real.assets["cursor"].excluded) == sorted([skill, edited])
+    full_block = repo / ".cursor" / "rules" / "whygraph.mdc"
+    assert sorted(real.assets["cursor"].excluded) == sorted([skill, edited, full_block])
     assert real.assets["cursor"].disabled == []
 
 
@@ -1552,3 +1596,137 @@ def test_touched_paths_follow_claude_hooks(repo: Path) -> None:
     assert settings not in touched("migrate", False)
     assert settings in touched("remove", True)
     assert settings in touched("remove", False)
+
+
+_CURSOR_SHADOWS = (
+    "wg-auditor.md",
+    "wg-reviewer.md",
+    "wg-scout.md",
+    "wg-worker.md",
+)
+
+
+def _shadow_paths(repo: Path) -> list[Path]:
+    return [repo / ".cursor" / "agents" / n for n in _CURSOR_SHADOWS]
+
+
+def test_mixed_install_ships_the_cursor_agent_shadows(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    assert all(p.is_file() for p in _shadow_paths(repo))
+    assert (repo / ".claude" / "agents" / "wg-worker.md").is_file()
+
+
+def test_cursor_alone_ships_no_agent_shadows(repo: Path) -> None:
+    _init_agents(repo, ["cursor"])
+
+    assert not (repo / ".cursor" / "agents").exists()
+
+
+def test_cursor_update_keeps_shadows_while_claude_agents_are_installed(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    _init_agents(repo, [], agent_actions={"cursor": "migrate"})
+
+    assert all(p.is_file() for p in _shadow_paths(repo))
+    assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+    assert not (repo / ".cursor" / "skills").exists()
+
+
+def test_cursor_only_call_installs_shadows_when_claude_agents_exist(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude"])
+
+    _init_agents(repo, [], agent_actions={"cursor": "migrate"})
+
+    assert all(p.is_file() for p in _shadow_paths(repo))
+
+
+def test_removing_claude_deletes_the_cursor_agent_shadows(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
+
+    assert not any(p.exists() for p in _shadow_paths(repo))
+
+
+def _assert_cursor_beside_claude(repo: Path) -> None:
+    assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+    assert not (repo / ".cursor" / "skills").exists()
+    assert all(p.is_file() for p in _shadow_paths(repo))
+
+
+def test_cursor_added_to_a_claude_project_gets_the_note_and_shadows(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude"])
+
+    _init_agents(repo, [], agent_actions={"cursor": "migrate"})
+
+    _assert_cursor_beside_claude(repo)
+
+
+def test_removing_claude_alone_gives_cursor_its_full_block_back(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+
+    _init_agents(repo, [], agent_actions={"claude": "remove"})
+
+    rules = repo / ".cursor" / "rules"
+    assert (rules / "whygraph.mdc").is_file()
+    assert not (rules / "whygraph-with-claude.mdc").exists()
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert not any(p.exists() for p in _shadow_paths(repo))
+    assert not (repo / ".claude" / "skills").exists()
+    hooks = repo / ".cursor" / "hooks.json"
+    assert hooks.is_file() and "post-tool" in hooks.read_text()
+
+
+def test_claude_remove_alone_does_not_readd_cursor_after_unconfirmed_removal(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+    rel = ".cursor/rules/whygraph-with-claude.mdc"
+    _git_add(repo, rel)
+    _init_agents(repo, [], agent_actions={"cursor": "remove"})
+    assert (repo / rel).is_file()  # tracked, not confirmed: kept
+
+    result = _init_agents(repo, [], agent_actions={"claude": "remove"})
+
+    assert "cursor" not in result.configured_agents
+    mcp = repo / ".cursor" / "mcp.json"
+    assert not mcp.exists() or "whygraph" not in mcp.read_text()
+    assert not (repo / ".cursor" / "hooks.json").exists()
+    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+
+
+def test_cursor_keeps_full_block_when_claude_block_gone_but_skill_kept(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+    _git_add(repo, ".claude/skills/wg-why/SKILL.md")
+    _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
+
+    _init_agents(repo, ["cursor"])
+
+    rules = repo / ".cursor" / "rules"
+    assert (rules / "whygraph.mdc").is_file()
+    assert not (rules / "whygraph-with-claude.mdc").exists()
+    assert (repo / ".cursor" / "skills" / "wg-why" / "SKILL.md").is_file()
+    assert not any(p.exists() for p in _shadow_paths(repo))
+
+
+def test_claude_remove_cursor_check_runs_after_containment(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"])
+    mcp = repo / ".cursor" / "mcp.json"
+    outside = repo.parent / "outside-mcp.json"
+    outside.write_text(mcp.read_text())
+    mcp.unlink()
+    mcp.symlink_to(outside)
+
+    with pytest.raises(UnsafePathError):
+        _init_agents(repo, [], agent_actions={"claude": "remove"}, contained=True)

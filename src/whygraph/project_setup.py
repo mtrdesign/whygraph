@@ -66,6 +66,12 @@ CURSOR_HOOKS = agents_mod.CURSOR_HOOKS_REL
 HOOKS_FILES = frozenset({CLAUDE_SETTINGS, CURSOR_HOOKS})
 """The two agent hook files."""
 
+CURSOR_FULL_BLOCK = "rules/whygraph.mdc"
+"""Cursor's full block, shipped while Claude Code is not set up."""
+
+CURSOR_NOTE = "rules/whygraph-with-claude.mdc"
+"""Cursor's short note, shipped while Claude Code's block and skills serve it."""
+
 
 @dataclass(frozen=True, slots=True)
 class PortalMarker:
@@ -307,6 +313,25 @@ def initialize_project(
             cursor_hooks=cursor_hooks,
         ):
             check_inside(root, path)
+    if actions.get("claude") == "remove" and "cursor" not in actions:
+        if contained:
+            check_inside(
+                root,
+                agents_mod.config_path_for(agents_mod.AGENTS["cursor"], root),
+            )
+        if _cursor_set_up(root, mcp):
+            # Cursor's note and shadows only make sense beside Claude Code:
+            # give it its full block, skills and hooks back (plan 83).
+            actions["cursor"] = "migrate"
+            if contained:
+                for path in _touched_paths(
+                    root,
+                    {"cursor": "migrate"},
+                    marker,
+                    claude_hooks=claude_hooks,
+                    cursor_hooks=cursor_hooks,
+                ):
+                    check_inside(root, path)
     # Cursor runs the Claude Code hooks too (plan 66 section 4.6): never both.
     claude_keeps = (actions.get("claude") == "migrate" and claude_hooks) or (
         "claude" not in actions and agents_mod.claude_hooks_installed(root)
@@ -394,7 +419,7 @@ def initialize_project(
                 force=force,
                 dry_run=dry_run,
                 acknowledge_upstream=acknowledge_upstream,
-                exclude=_asset_exclude(name, actions),
+                exclude=_asset_exclude(name, actions, root),
             )
             asset_results[name] = installed
             warnings.extend(installed.overlay_warnings)
@@ -569,15 +594,56 @@ def _remove_assets(
     )
 
 
-def _asset_exclude(agent: str, actions: Mapping[str, str]) -> tuple[str, ...]:
+def _cursor_set_up(root: Path, mcp: agents_mod.HttpMcp) -> bool:
+    """Whether ``.cursor/mcp.json`` holds this portal's ``whygraph`` entry."""
+    return agents_mod.entry_is_ours(agents_mod.AGENTS["cursor"], root, mcp.slug)
+
+
+def _claude_installed(root: Path) -> bool:
+    """Whether the manifest records Claude Code's always-on block.
+
+    That key goes only when the block is really stripped, so a tracked skill
+    kept without confirmation does not count.
+    """
+    manifest = assets_mod.read_manifest(root)
+    return bool(manifest) and "claude/CLAUDE.md" in manifest["files"]
+
+
+def _asset_exclude(
+    agent: str, actions: Mapping[str, str], root: Path
+) -> tuple[str, ...]:
     """Bundled prefixes ``agent`` does not ship in this call.
 
-    Cursor reads ``.claude/skills/`` too, so with Claude Code also being
-    installed its own ``skills/`` copy would show every skill twice. With
-    Cursor alone it keeps its own.
+    Cursor reads ``.claude/skills/``, ``.claude/CLAUDE.md`` and
+    ``.claude/agents/`` too. While Claude Code stays set up (migrated in this
+    call, or named by no action and recorded in the asset manifest) one rule
+    applies: Cursor skips its own ``skills/`` and full block (it ships the
+    short ``rules/whygraph-with-claude.mdc`` note) and ships its ``agents/``
+    shadows, which win a name conflict because Claude Code's agents fail in
+    Cursor (plan 83 D5, D6). Otherwise it ships the full block and its skills,
+    and neither the note nor the shadows.
     """
-    both = actions.get("claude") == "migrate" and actions.get("cursor") == "migrate"
-    return ("skills/",) if agent == "cursor" and both else ()
+    if agent != "cursor":
+        return ()
+    claude = actions.get("claude")
+    claude_stays = claude == "migrate" or (
+        "claude" not in actions and _claude_installed(root)
+    )
+    if claude_stays:
+        return ("skills/", CURSOR_FULL_BLOCK)
+    return (CURSOR_NOTE, "agents/")
+
+
+def _excluded_reason(root: Path, path: Path) -> str:
+    """Why an excluded Cursor asset is removed or kept for confirmation."""
+    rel = path.relative_to(root).as_posix()
+    if rel.endswith(CURSOR_FULL_BLOCK):
+        return "Claude Code's block in .claude/CLAUDE.md serves Cursor too"
+    if rel.endswith(CURSOR_NOTE):
+        return "only used while Claude Code is set up"
+    if rel.startswith(".cursor/agents/"):
+        return "only needed while Claude Code is set up"
+    return "Claude Code's copy of the skills serves Cursor too"
 
 
 def _asset_destinations(src, dest: Path) -> list[Path]:
@@ -610,7 +676,7 @@ def _asset_outcomes(
             if p in result.reasons:
                 reason: str | None = result.reasons[p]
             elif status in ("delete", "needs_confirmation") and p in result.excluded:
-                reason = "Claude Code's copy of the skills serves Cursor too"
+                reason = _excluded_reason(root, p)
                 if status == "needs_confirmation":
                     reason += ", and this one was edited since it was installed"
             elif status == "delete" and p in result.disabled:

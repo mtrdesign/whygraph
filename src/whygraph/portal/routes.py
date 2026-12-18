@@ -2956,8 +2956,8 @@ def _remove_project(
                 (project.root / marker).unlink(missing_ok=True)
     elif state.mode != "production":  # production installs no hooks or markers
         warnings.append(
-            f"{project.root} is not mounted; hooks, markers and "
-            f"{instructions.RULES_REL} were left"
+            f"{project.root} is not mounted; hooks, markers, "
+            f"{instructions.RULES_REL} and {instructions.CURSOR_RULES_REL} were left"
         )
 
     runs = run_files([project.id])
@@ -2970,10 +2970,11 @@ def _remove_project(
             session.delete(row)
     remove_run_files(state.data_dir, runs)
     if root_ok and state.mode != "production":
-        # After the row delete, so no sync writes the file again (plan 74).
-        left = instructions.remove_instructions(project.id, project.root)
+        # After the row delete, so no sync writes a file again (plan 74);
+        # every agent's file, without a database read (plan 83).
+        left = instructions.remove_instructions(project.id, project.root, None)
         if left:
-            warnings.append(f"left {instructions.RULES_REL}: {left}")
+            warnings.append(f"left team instructions: {left}")
     instructions.forget_notice(project.id)
 
     checkout_deleted = False
@@ -3536,11 +3537,12 @@ def init_project(
                     session.add(row)
                     first = True
                 initialized = True
-        # After the ProjectAgent commit, which the sync reads (plan 74).
-        if "claude" in removed and "claude" not in result.configured_agents:
-            instructions.remove_instructions(project.id, project.root)
-        else:
-            instructions.sync_instructions(state, project.id)
+        # After the ProjectAgent commit, which the sync reads (plan 74): a
+        # removed agent's file goes, the other agent's is synced (plan 83).
+        dropped = removed - set(result.configured_agents)
+        if dropped:
+            instructions.remove_instructions(project.id, project.root, dropped)
+        instructions.sync_instructions(state, project.id)
 
     response = _init_dict(result, project.root)
     response["initialized"] = initialized

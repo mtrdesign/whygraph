@@ -311,7 +311,8 @@ export const PROJECT_DETAIL = {
   name: "Api",
   source: "github",
   created_at: "2026-10-05T00:00:00Z",
-  last_scan_at: "2026-11-17T10:00:00Z",
+  // Relative to now: the tile shows "... ago" only within a month.
+  last_scan_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
   access_lost_reason: null,
   restricted: false,
   deleted_at: null,

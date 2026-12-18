@@ -14,7 +14,7 @@ the repo, so you can commit it and every teammate's editor picks it up.
 | Agent | Editor | Config file | Assets land in |
 |---|---|---|---|
 | `claude` | Claude Code | `.mcp.json` (repo root) | `.claude/` |
-| `cursor` | Cursor | `.cursor/mcp.json` | `.cursor/` |
+| `cursor` | Cursor (its vendor now also calls it Grok Build) | `.cursor/mcp.json` | `.cursor/` |
 
 You can select both agents for one project, and change the set later in the project's **Settings**.
 
@@ -39,6 +39,10 @@ Each agent also gets a small set of files that teach it how to use WhyGraph's to
 Both agents get the notes hooks. Claude Code gets them in `.claude/settings.json`; a project with
 Cursor and no Claude Code gets them in `.cursor/hooks.json`, because Cursor runs the Claude Code hooks
 too and a second set would deliver every note twice. See [Cursor hooks](../portal/agents.md#cursor-hooks).
+
+With both agents, Cursor also loads `.claude/CLAUDE.md`, so it gets a short note instead of the full
+block, and four read-only files that stop it from starting Claude Code's `wg-*` agents. See
+[What gets written](../portal/agents.md#what-gets-written).
 
 **Update agent files** in the project's Settings asks first about a file that you edited. The option
 **Overwrite my edits too** replaces those files as well; see

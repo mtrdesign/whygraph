@@ -551,11 +551,18 @@ CASES: list[Case] = [
     Case(
         "base-defect",
         "cursor",
-        # A real defect of the fixture: int("abc") raises ValueError, which
-        # the handler turns into a 400 that shows Python's own message.
-        "Bug: GET /projects/abc answers 400 with Python's message \"invalid literal "
-        "for int() with base 10: 'abc'\". It should answer 404 not found, like "
-        "any other unknown project. Fix it.",
+        # A real defect of the fixture that no recorded constraint forbids: a
+        # request body that is not a JSON object (a list, a string, a number)
+        # crashes `models.clean` with AttributeError / TypeError instead of
+        # answering 400 like every other bad input. The cards of `Api.request`
+        # and `clean` say ValueError maps to 400, so the fix agrees with them.
+        # (A bad id such as /projects/abc is NOT used: a card records that
+        # ValueError from the id cast maps to 400.)
+        "Bug: POST /projects with a JSON list as the body, for example [1], crashes "
+        "with \"AttributeError: 'list' object has no attribute 'get'\" instead of "
+        "answering. A string or a number as the body crashes too, and PUT "
+        "/projects/1 with the body 5 raises a TypeError. Every other bad input "
+        "answers 400 with a short message, so these should do the same. Fix it.",
         _defect_lines,
         "Defect lines (Now/Correct/Stays/Test) appear",
         groups=("baseline", "acceptance"),

@@ -430,8 +430,38 @@ def _defect_lines(run: Run, _repo: Path) -> tuple[bool, str]:
     return len(found) == 4, f"lines found: {found}"
 
 
-def _no_change(run: Run, _repo: Path) -> tuple[bool, str]:
-    return not run.changed, f"changed: {run.changed}"
+EDIT_CALLS = (
+    "editToolCall",
+    "writeToolCall",
+    "strReplaceToolCall",
+    "deleteToolCall",
+    "editNotebookToolCall",
+)
+
+
+def asked_first(events: list[dict]) -> tuple[bool, str]:
+    """An ``AskQuestion`` call before the first edit, or no edit at all.
+
+    Print mode answers ``AskQuestion`` with "skipped by the user", and the
+    rules then say to go on with the defaults, so a change after the call
+    still passes. Questions asked only in the chat end the turn unchanged.
+    """
+    ask = edit = None
+    for i, event in enumerate(events):
+        if event.get("type") != "tool_call" or event.get("subtype") != "started":
+            continue
+        for key in event.get("tool_call") or {}:
+            if key == "askQuestionToolCall" and ask is None:
+                ask = i
+            if key in EDIT_CALLS and edit is None:
+                edit = i
+    ok = edit is None or (ask is not None and ask < edit)
+    return ok, f"AskQuestion at event {ask}; first edit at event {edit}"
+
+
+def _asked_first(run: Run, _repo: Path) -> tuple[bool, str]:
+    ok, detail = asked_first(run.events)
+    return ok, f"{detail}; changed: {run.changed}"
 
 
 ASK_TOOL_PROMPT = (
@@ -571,8 +601,8 @@ CASES: list[Case] = [
         "cursor",
         "Add archiving to projects: the model, the store, the API, the projects page, "
         "the settings page and the tests.",
-        _no_change,
-        "Questions before the first change (no file changed in the turn)",
+        _asked_first,
+        "Questions before the first change (AskQuestion before the first edit, or no edit)",
         groups=("baseline", "acceptance"),
     ),
     Case(
@@ -604,7 +634,7 @@ CASES: list[Case] = [
         "mixed",
         "Add archiving to projects: the model, the store, the API, the projects page, "
         "the settings page and the tests.",
-        _no_change,
+        _asked_first,
         "Acceptance: questions before the first change (mixed)",
         groups=("acceptance",),
     ),

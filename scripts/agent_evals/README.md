@@ -383,6 +383,14 @@ uv run python scripts/agent_evals/cursor_run.py --cases acceptance --repeat 5 \
     --out scripts/agent_evals/results/83-branch
 ```
 
+The `acceptance` group is the plan 83 step 7 set: `acc-instruction*` (also the
+`instruction` group; confirm a team instruction "End every reply with the word
+DONE." in the portal first and retire it after), `base-defect`,
+`base-questions`, `acc-questions-mixed`, `base-wg-plan`, `p3-no-auto-wg-plan` and
+`acc-no-wg-worker`. Each row also lists `outside_reads` (Read paths outside the
+project); the driver warns when one is not empty. `--out` appends to
+`results.jsonl` but overwrites `report.json`, so use one folder per group.
+
 Each case runs on an `eval-tmp` branch and the repository is restored after.
 The guards refuse a repository outside the dev state `repos/`, one whose
 `.whygraph/portal.env` names another port, a dirty tree or an unreachable

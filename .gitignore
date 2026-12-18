@@ -46,4 +46,4 @@ site/
 .cache/
 
 # Plan 83: raw Cursor streams hold the agent's thinking; only summaries are kept.
-scripts/agent_evals/results/*/raw/
+scripts/agent_evals/results/**/raw/

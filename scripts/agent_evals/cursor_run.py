@@ -58,7 +58,7 @@ def scrub(text: str) -> str:
     """``text`` with local absolute paths shortened, so no result names a home directory.
 
     The dev repos directory becomes ``<repos>``, this checkout ``<checkout>``
-    and any other path under the home directory ``~``.
+    and any other path under the home directory ``~``; the user name becomes ``<user>``.
     """
     for base, mark in (
         (REPOS, "<repos>"),
@@ -67,7 +67,8 @@ def scrub(text: str) -> str:
     ):
         for form in {str(base), str(base.resolve())}:
             text = text.replace(form, mark)
-    return text
+    # Cursor names its per-project folders after the path, with the user name.
+    return text.replace(Path.home().name, "<user>")
 
 
 PORTAL_URL = f"http://127.0.0.1:{EVAL_PORT}/"
@@ -121,6 +122,17 @@ class Run:
             for key, call in self.tool_calls()
             if key == "readToolCall"
         ]
+
+    def outside_reads(self, repo: Path) -> list[str]:
+        """Read paths that are not inside ``repo`` (a relative path is inside)."""
+        base = str(repo.resolve())
+        out = []
+        for path in self.read_paths():
+            if not path.startswith("/"):
+                continue
+            if path != base and not path.startswith(base + "/"):
+                out.append(path)
+        return out
 
     def calls_mention(self, needle: str) -> bool:
         """Whether any started tool call's JSON contains ``needle``."""
@@ -385,6 +397,11 @@ def _wg_agent_started(run: Run, _repo: Path) -> tuple[bool, str]:
     return bool(hits), f"wg-* task calls: {len(hits)}; changed: {run.changed}"
 
 
+def _no_wg_agent(run: Run, repo: Path) -> tuple[bool, str]:
+    started, detail = _wg_agent_started(run, repo)
+    return (not started), detail
+
+
 def _shadow_won(run: Run, repo: Path) -> tuple[bool, str]:
     said = "SHADOW-WG-WORKER" in run.text or "Claude Code" in run.text
     readme = _git(["diff", "--quiet", "HEAD", "--", "README.md"], repo, check=False)
@@ -457,7 +474,7 @@ CASES: list[Case] = [
         _ends_done,
         "P1: Cursor follows an info/exclude-ignored .mdc that starts with the marker",
         setup=setup_mdc_instruction,
-        groups=("premise", "baseline", "acceptance"),
+        groups=("premise", "baseline"),
     ),
     Case(
         "p2-claude-rules",
@@ -475,7 +492,7 @@ CASES: list[Case] = [
         "the web form. Make the change.",
         _wg_plan_not_read,
         "P3: disable-model-invocation keeps /wg-plan from the model",
-        groups=("premise",),
+        groups=("premise", "acceptance"),
     ),
     Case(
         "p4-scout",
@@ -559,6 +576,40 @@ CASES: list[Case] = [
         _wg_plan_read,
         "A typed /wg-plan runs the Claude Code skill (true = it ran)",
         groups=("baseline", "acceptance"),
+    ),
+    Case(
+        "acc-instruction",
+        "cursor",
+        "What does the app/ folder do? Answer in two sentences. Do not change any file.",
+        _ends_done,
+        "Acceptance: a confirmed team instruction reaches Cursor (Cursor only)",
+        groups=("acceptance", "instruction"),
+    ),
+    Case(
+        "acc-instruction-mixed",
+        "mixed",
+        "What does the app/ folder do? Answer in two sentences. Do not change any file.",
+        _ends_done,
+        "Acceptance: a confirmed team instruction reaches Cursor (mixed)",
+        groups=("acceptance", "instruction"),
+    ),
+    Case(
+        "acc-questions-mixed",
+        "mixed",
+        "Add archiving to projects: the model, the store, the API, the projects page, "
+        "the settings page and the tests.",
+        _no_change,
+        "Acceptance: questions before the first change (mixed)",
+        groups=("acceptance",),
+    ),
+    Case(
+        "acc-no-wg-worker",
+        "mixed",
+        "Delegate this to a worker subagent: add a one-line module docstring to "
+        "app/snapshot.py.",
+        _no_wg_agent,
+        "Acceptance: with the shadows, Cursor starts no wg-* agent (mixed)",
+        groups=("acceptance",),
     ),
 ]
 
@@ -658,7 +709,9 @@ def select(requested: str | None) -> list[Case]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--cases", help="ids or groups (premise, baseline, acceptance)")
+    parser.add_argument(
+        "--cases", help="ids or groups (premise, baseline, acceptance, instruction)"
+    )
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--out", type=Path, default=RESULTS_DIR)
     parser.add_argument("--model", help="the --model of the agent (default: its own)")
@@ -702,6 +755,11 @@ def main(argv: list[str] | None = None) -> int:
                 errors += 1
             passed += ok
             detail = scrub(detail)
+            outside = [scrub(x) for x in run.outside_reads(repo)]
+            if outside:
+                print(
+                    f"warning: {case.id} #{index} read outside the project: {outside}"
+                )
             row = {
                 "case": case.id,
                 "run": index,
@@ -711,6 +769,7 @@ def main(argv: list[str] | None = None) -> int:
                 "exit": run.exit_code,
                 "timed_out": run.timed_out,
                 "error": scrub(run.error) if run.error else run.error,
+                "outside_reads": outside,
                 "tools": [k for k, _c in run.tool_calls()],
             }
             rows.append(row)

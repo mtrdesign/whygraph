@@ -611,8 +611,8 @@ def _asset_exclude(
 ) -> tuple[str, ...]:
     """Bundled prefixes ``agent`` does not ship in this call.
 
-    Cursor reads ``.claude/skills/``, ``.claude/CLAUDE.md`` and
-    ``.claude/agents/`` too. While Claude Code stays set up (migrated in this
+    Cursor reads ``.claude/skills/`` and ``.claude/agents/`` too, and its
+    command-line agent reads ``.claude/CLAUDE.md`` (the app does not). While Claude Code stays set up (migrated in this
     call, or named by no action and recorded in the asset manifest) one rule
     applies: Cursor skips its own ``skills/`` only. It ships the full block
     (the Cursor app does not load ``.claude/CLAUDE.md``), the short

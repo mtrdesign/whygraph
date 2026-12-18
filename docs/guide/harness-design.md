@@ -88,14 +88,14 @@ mistake is expensive, so the agent recommends the plan there.
 
 **What Cursor gets, and why.** The defect lines and the offer of a team instruction depend on the
 task, not on a file, so they are always on in Cursor too, in `.cursor/rules/whygraph.mdc`. The plan
-is not: Cursor has no `/wg-plan`, so its two paths are one, the questions, asked in the chat, and the
-plan report lines stay with Claude Code. With both agents set up, Cursor keeps its full block, because the Cursor app does not load
-`.claude/CLAUDE.md`. It also gets a short note (`.cursor/rules/whygraph-with-claude.mdc`): the
-command-line agent does load `.claude/CLAUDE.md`, so it sees the shared rules twice, and the note says
-the Cursor rules win where the copies differ. The questions path uses the app's `AskQuestion` tool and
-falls back to asking in the chat. Cursor also starts Claude Code's `wg-*` agents by itself, and they fail there on models that a
-Grok Build plan does not include, or write files without a plan. Four read-only Cursor files in
-`.cursor/agents/` with the same names stop that.
+is not: Cursor has no `/wg-plan`, so its two paths are one, the questions, asked with `AskQuestion`,
+or in the chat without it, and the plan report lines stay with Claude Code. With both agents set up,
+Cursor keeps its full block, because the Cursor app does not load `.claude/CLAUDE.md`. It also gets a
+short note (`.cursor/rules/whygraph-with-claude.mdc`): the command-line agent does load
+`.claude/CLAUDE.md`, so it sees the shared rules twice, and the note says the Cursor rules win where
+the copies differ. Cursor also starts Claude Code's `wg-*` agents by itself, and they fail there on
+models that a Grok Build plan does not include, or write files without a plan. Four read-only Cursor
+files in `.cursor/agents/` with the same names stop that.
 
 ### In a /wg-plan run (tier 2) { #tier-2 }
 

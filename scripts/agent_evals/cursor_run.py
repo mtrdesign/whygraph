@@ -560,9 +560,8 @@ CASES: list[Case] = [
         # ValueError from the id cast maps to 400.)
         "Bug: POST /projects with a JSON list as the body, for example [1], crashes "
         "with \"AttributeError: 'list' object has no attribute 'get'\" instead of "
-        "answering. A string or a number as the body crashes too, and PUT "
-        "/projects/1 with the body 5 raises a TypeError. Every other bad input "
-        "answers 400 with a short message, so these should do the same. Fix it.",
+        "answering. A string or a number as the body crashes too. Every "
+        "other bad input answers 400 with a short message, so these should do the same. Fix it.",
         _defect_lines,
         "Defect lines (Now/Correct/Stays/Test) appear",
         groups=("baseline", "acceptance"),

@@ -852,7 +852,24 @@ def test_switching_cursor_to_mixed_adds_the_note_and_keeps_the_full_block(
     assert note.is_file() and full.is_file()
     by_file = {f.file: f for f in result.asset_files}
     assert by_file[".cursor/rules/whygraph-with-claude.mdc"].status == "write"
-    assert by_file[".cursor/rules/whygraph.mdc"].status != "delete"
+    assert by_file[".cursor/rules/whygraph.mdc"].status == "skip"
+
+
+def test_mixed_project_without_the_full_block_gets_it_on_update(repo: Path) -> None:
+    """A mixed project installed before plan 83 has no `whygraph.mdc` anywhere."""
+    _init_agents(repo, ["claude", "cursor"])
+    full = repo / ".cursor" / "rules" / "whygraph.mdc"
+    full.unlink()
+    manifest_path = repo / ".whygraph" / "assets.json"
+    data = json.loads(manifest_path.read_text())
+    del data["files"]["cursor/rules/whygraph.mdc"]
+    manifest_path.write_text(json.dumps(data))
+
+    result = _init_agents(repo, ["claude", "cursor"])
+
+    assert full.is_file()
+    by_file = {f.file: f for f in result.asset_files}
+    assert by_file[".cursor/rules/whygraph.mdc"].status == "write"
 
 
 def test_switching_mixed_to_cursor_alone_removes_the_note(

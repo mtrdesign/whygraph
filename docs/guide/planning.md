@@ -24,8 +24,8 @@ the paths.
 - **The block.** About 90 lines that the agent reads in every session (about 70 for Cursor, which has
   the defect lines and the questions path (not the offer of two paths) but no plan or plan report lines): `.claude/CLAUDE.md` for
   Claude Code, `.cursor/rules/whygraph.mdc` (an always-on rule) for Cursor. With both agents set up,
-  Cursor loads `.claude/CLAUDE.md` itself, so it gets only the short note
-  `.cursor/rules/whygraph-with-claude.mdc`.
+  the Cursor app does not load `.claude/CLAUDE.md`, so Cursor keeps its full block and also gets the
+  short note `.cursor/rules/whygraph-with-claude.mdc`.
 - **The skill `wg-why`.** It reads the recorded reasons for code before the agent changes the code.
 - **The skill `wg-note`.** It proposes a [project note](notes.md) after you correct the agent.
 - **Claude Code only: the skills `wg-plan` and `wg-plan-deep`** and four small agents, `wg-scout`,
@@ -56,7 +56,7 @@ The block tells the agent to:
   person can dispute, touches 6 or more files, touches permissions, payments, data deletion or a
   migration that the task names, removes or renames a part of a public API, or needs more than one
   session: in Claude Code, a plan, which you start by typing `/wg-plan` or `/wg-plan-deep`, or a few
-  questions about the disputed decisions (Cursor offers only the questions, which it asks in the chat), after which it does the task without a plan and lists your answers in a
+  questions about the disputed decisions (Cursor offers only the questions, which it asks with `AskQuestion`, or in the chat without it), after which it does the task without a plan and lists your answers in a
   `Decisions:` line of its report. It recommends the plan for the sensitive areas, a public API and
   work over several sessions (for the last one, the deep plan), and the questions for the rest. It asks in the question dialog when it
   can, asks about 3 decisions at most, waits for your answer, and offers the paths once for each task.
@@ -518,4 +518,4 @@ WhyGraph 2.11 replaced the planning and implementing pipeline with the block, tw
 | <a id="ui-evidence"></a>UI evidence (screen capture) | 2.11 | Nothing captures screens. For UI files, `wg-why` asks the agent to reuse a shared component it finds in the code, the hand-off report has three UI lines, and the [UI lens](#wg-plan-ui-lens) of `/wg-plan` checks the diff |
 | <a id="capturing-behind-a-login"></a>Screen capture behind a login | 2.11 | Nothing; screen capture is gone, and so is its login support |
 | <a id="end-to-end-tests"></a>End-to-end tests for a plan | 2.11 | Nothing; WhyGraph does not run or write end-to-end tests for a plan, but the `Verify` command of a `/wg-plan` step can run yours |
-| <a id="differences-between-editors"></a>Differences between editors, and VS Code and Codex | 2.11 | Claude Code and Cursor get the same two skills, the block's defect lines and the offer of team instructions. Claude Code also gets `/wg-plan`, `/wg-plan-deep`, their four agents and hooks, the plan lines of the block, and [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md). Cursor offers only the questions path, in the chat. In a project with both agents, Cursor loads `.claude/CLAUDE.md` and `.claude/skills/`, so it gets a short note (`.cursor/rules/whygraph-with-claude.mdc`) and four read-only shadows of the `wg-*` agents (`.cursor/agents/`) that stop it from starting them; the plan skills and the hooks work in Claude Code only. VS Code and Codex are not supported; see [Wiring your editor](editors.md) |
+| <a id="differences-between-editors"></a>Differences between editors, and VS Code and Codex | 2.11 | Claude Code and Cursor get the same two skills, the block's defect lines and the offer of team instructions. Claude Code also gets `/wg-plan`, `/wg-plan-deep`, their four agents and hooks, the plan lines of the block, and [`/wg-claude-md`](../portal/agents.md#whygraph-claude-md). Cursor offers only the questions path, with `AskQuestion`, or in the chat without it. In a project with both agents, Cursor keeps its full block, gets a short note (`.cursor/rules/whygraph-with-claude.mdc`) and four read-only shadows of the `wg-*` agents (`.cursor/agents/`) that stop it from starting them; the plan skills and the hooks work in Claude Code only. VS Code and Codex are not supported; see [Wiring your editor](editors.md) |

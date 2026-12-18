@@ -38,7 +38,7 @@ Each agent also gets its bundled assets, small texts that teach it when to call 
 
 | Asset | Claude Code | Cursor |
 |---|---|---|
-| **The block.** WhyGraph and CodeGraph rules, always on | `.claude/CLAUDE.md`, between WhyGraph's `BEGIN` and `END` markers | `.cursor/rules/whygraph.mdc`, with `alwaysApply: true`. With both agents selected: the short note `.cursor/rules/whygraph-with-claude.mdc` instead |
+| **The block.** WhyGraph and CodeGraph rules, always on | `.claude/CLAUDE.md`, between WhyGraph's `BEGIN` and `END` markers | `.cursor/rules/whygraph.mdc`, with `alwaysApply: true`. With both agents selected: the same file, plus the short note `.cursor/rules/whygraph-with-claude.mdc` |
 | **`wg-why`.** Reads the rationale card and the notes before a change | `.claude/skills/wg-why/SKILL.md` | `.cursor/skills/wg-why/SKILL.md` |
 | **`wg-note`.** Proposes a project note | `.claude/skills/wg-note/SKILL.md` | `.cursor/skills/wg-note/SKILL.md` |
 | **`wg-plan`.** Writes, checks and runs a plan for a complex change, only when you type it | `.claude/skills/wg-plan/` (`SKILL.md`, `plan-format.md`, `plan_check.py`, `plan_hook.py`) | - |
@@ -52,15 +52,17 @@ tell the agent to do.
 Cursor also reads `.claude/skills/`, so **with both agents selected, Cursor gets no `skills/` folder**:
 its copy would show every skill twice. Cursor keeps its own copy when Claude Code is not selected.
 
-Cursor loads `.claude/CLAUDE.md` and `.claude/agents/` too, so with both agents selected it also gets no
-full block. It gets `.cursor/rules/whygraph-with-claude.mdc`, a short always-on note: the rules in
-`.claude/CLAUDE.md` apply, `/wg-plan`, `/wg-plan-deep`, `/wg-claude-md` and the `wg-*` agents are for
-Claude Code, and of the two paths it offers only the questions, asked in the chat. Cursor would also
+The Cursor app does not load `.claude/CLAUDE.md`, so with both agents selected Cursor keeps its full
+block. It also gets `.cursor/rules/whygraph-with-claude.mdc`, a short always-on note. The command-line
+agent does load `.claude/CLAUDE.md`, so it sees the shared rules twice. The note says that the Cursor
+rules win where the copies differ, that `/wg-plan`, `/wg-plan-deep`, `/wg-claude-md` and the `wg-*`
+agents are for Claude Code, and that of the two paths it offers only the questions. The questions use
+the app's `AskQuestion` tool and fall back to asking in the chat. Cursor would also
 start Claude Code's `wg-*` agents by itself, and they fail there on a model that a Grok Build plan does
 not include. So the four files `.cursor/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md` and
 `wg-auditor.md` hide them: Cursor reads `.cursor/agents/` first, and each file is read-only and tells
-the agent to stop. Claude Code does not read them. If you remove Claude Code from the project, Cursor gets its full block
-and its own skills back, and the note and the shadows go. Your
+the agent to stop. Claude Code does not read them. If you remove Claude Code from the project, Cursor gets its own skills back, and the note and the
+shadows go. Your
 own text in `.claude/CLAUDE.md` is kept: the block is added below it, and replaced in place on the next
 update.
 
@@ -71,7 +73,7 @@ update.
 | `.mcp.json` | Claude Code | Initialize and Update agent files: the `whygraph` and `codegraph` entries |
 | `.cursor/mcp.json` | Cursor | Initialize and Update agent files: the `whygraph` and `codegraph` entries |
 | `.claude/CLAUDE.md` (the block, between markers) | Claude Code | Initialize and Update agent files |
-| `.cursor/rules/whygraph.mdc` | Cursor, only when Claude Code is not selected | Initialize and Update agent files |
+| `.cursor/rules/whygraph.mdc` | Cursor | Initialize and Update agent files |
 | `.cursor/rules/whygraph-with-claude.mdc` | Cursor, only when Claude Code is also selected | Initialize and Update agent files |
 | `.cursor/agents/wg-*.md` (4 files) | Cursor, only when Claude Code is also selected | Initialize and Update agent files |
 | `.claude/skills/` and `.claude/agents/` | Claude Code | Initialize and Update agent files |
@@ -373,6 +375,11 @@ files**.
   [Claude Code hook output](security.md#hook-output)).
 
 ## Cursor hooks { #cursor-hooks }
+
+!!! warning "Switch the servers on in Cursor"
+    In the Cursor app, the project's MCP servers (`whygraph` and `codegraph`) and its hooks work only
+    after you switch them on once in Cursor Settings, in the MCP section. Until then the agent has no
+    WhyGraph or CodeGraph tools and no hook notes.
 
 Cursor gets the same notes. How depends on the agents you selected:
 

@@ -66,11 +66,8 @@ CURSOR_HOOKS = agents_mod.CURSOR_HOOKS_REL
 HOOKS_FILES = frozenset({CLAUDE_SETTINGS, CURSOR_HOOKS})
 """The two agent hook files."""
 
-CURSOR_FULL_BLOCK = "rules/whygraph.mdc"
-"""Cursor's full block, shipped while Claude Code is not set up."""
-
 CURSOR_NOTE = "rules/whygraph-with-claude.mdc"
-"""Cursor's short note, shipped while Claude Code's block and skills serve it."""
+"""Cursor's short note, shipped while Claude Code is also set up."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -614,14 +611,15 @@ def _asset_exclude(
 ) -> tuple[str, ...]:
     """Bundled prefixes ``agent`` does not ship in this call.
 
-    Cursor reads ``.claude/skills/``, ``.claude/CLAUDE.md`` and
-    ``.claude/agents/`` too. While Claude Code stays set up (migrated in this
+    Cursor reads ``.claude/skills/`` and ``.claude/agents/`` too, and its
+    command-line agent reads ``.claude/CLAUDE.md`` (the app does not). While Claude Code stays set up (migrated in this
     call, or named by no action and recorded in the asset manifest) one rule
-    applies: Cursor skips its own ``skills/`` and full block (it ships the
-    short ``rules/whygraph-with-claude.mdc`` note) and ships its ``agents/``
-    shadows, which win a name conflict because Claude Code's agents fail in
-    Cursor (plan 83 D5, D6). Otherwise it ships the full block and its skills,
-    and neither the note nor the shadows.
+    applies: Cursor skips its own ``skills/`` only. It ships the full block
+    (the Cursor app does not load ``.claude/CLAUDE.md``), the short
+    ``rules/whygraph-with-claude.mdc`` note and its ``agents/`` shadows, which
+    win a name conflict because Claude Code's agents fail in Cursor (plan 83
+    D5, D6). Otherwise it ships the full block and its skills, and neither the
+    note nor the shadows.
     """
     if agent != "cursor":
         return ()
@@ -630,15 +628,13 @@ def _asset_exclude(
         "claude" not in actions and _claude_installed(root)
     )
     if claude_stays:
-        return ("skills/", CURSOR_FULL_BLOCK)
+        return ("skills/",)
     return (CURSOR_NOTE, "agents/")
 
 
 def _excluded_reason(root: Path, path: Path) -> str:
     """Why an excluded Cursor asset is removed or kept for confirmation."""
     rel = path.relative_to(root).as_posix()
-    if rel.endswith(CURSOR_FULL_BLOCK):
-        return "Claude Code's block in .claude/CLAUDE.md serves Cursor too"
     if rel.endswith(CURSOR_NOTE):
         return "only used while Claude Code is set up"
     if rel.startswith(".cursor/agents/"):

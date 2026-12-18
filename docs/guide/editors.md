@@ -40,9 +40,14 @@ Both agents get the notes hooks. Claude Code gets them in `.claude/settings.json
 Cursor and no Claude Code gets them in `.cursor/hooks.json`, because Cursor runs the Claude Code hooks
 too and a second set would deliver every note twice. See [Cursor hooks](../portal/agents.md#cursor-hooks).
 
-With both agents, Cursor also loads `.claude/CLAUDE.md`, so it gets a short note instead of the full
-block, and four read-only files that stop it from starting Claude Code's `wg-*` agents. See
-[What gets written](../portal/agents.md#what-gets-written).
+With both agents, Cursor keeps its full block (the Cursor app does not load `.claude/CLAUDE.md`) and
+also gets a short note, and four read-only files that stop it from starting Claude Code's `wg-*`
+agents. See [What gets written](../portal/agents.md#what-gets-written).
+
+!!! warning "Cursor: switch the project's servers on once"
+    In the Cursor app, the project's MCP servers (`whygraph` and `codegraph`) and its hooks work only
+    after you switch them on once in Cursor Settings, in the MCP section. Until then the agent has no
+    WhyGraph or CodeGraph tools and gets no notes from the hooks.
 
 **Update agent files** in the project's Settings asks first about a file that you edited. The option
 **Overwrite my edits too** replaces those files as well; see

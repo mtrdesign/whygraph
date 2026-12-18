@@ -446,7 +446,8 @@ def test_cursor_block_has_no_plan_path_and_stays_under_the_cap() -> None:
     assert len(text) <= WHYGRAPH_MDC_MAX_CHARS
     for word in ("wg-plan", "ToolSearch", "AskUserQuestion", "Plan:"):
         assert word not in text, word
-    assert "Ask them in the chat." in text
+    assert "Ask them with the `AskQuestion` tool." in text
+    assert "Without that tool, ask in the chat." in text
     assert "`Decisions:` line" in text
 
 
@@ -456,7 +457,10 @@ def test_with_claude_note_is_short_and_always_on() -> None:
     assert len(text) <= WITH_CLAUDE_MDC_MAX_CHARS
     assert text.startswith("---\ndescription: ")
     assert "\nalwaysApply: true\n---\n" in text
-    assert "If `.claude/CLAUDE.md` is not in your context, read it first." in text
+    assert "read it first" not in text
+    assert "`whygraph.mdc` win" in text
+    assert "`AskQuestion`" in text
+    assert "not a plan" in text
     for name in ("/wg-plan", "/wg-plan-deep", "/wg-claude-md"):
         assert f"`{name}`" in text, name
     for name in ("wg-scout", "wg-worker", "wg-reviewer", "wg-auditor"):

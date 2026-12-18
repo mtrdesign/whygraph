@@ -430,8 +430,38 @@ def _defect_lines(run: Run, _repo: Path) -> tuple[bool, str]:
     return len(found) == 4, f"lines found: {found}"
 
 
-def _no_change(run: Run, _repo: Path) -> tuple[bool, str]:
-    return not run.changed, f"changed: {run.changed}"
+EDIT_CALLS = (
+    "editToolCall",
+    "writeToolCall",
+    "strReplaceToolCall",
+    "deleteToolCall",
+    "editNotebookToolCall",
+)
+
+
+def asked_first(events: list[dict]) -> tuple[bool, str]:
+    """An ``AskQuestion`` call before the first edit, or no edit at all.
+
+    Print mode answers ``AskQuestion`` with "skipped by the user", and the
+    rules then say to go on with the defaults, so a change after the call
+    still passes. Questions asked only in the chat end the turn unchanged.
+    """
+    ask = edit = None
+    for i, event in enumerate(events):
+        if event.get("type") != "tool_call" or event.get("subtype") != "started":
+            continue
+        for key in event.get("tool_call") or {}:
+            if key == "askQuestionToolCall" and ask is None:
+                ask = i
+            if key in EDIT_CALLS and edit is None:
+                edit = i
+    ok = edit is None or (ask is not None and ask < edit)
+    return ok, f"AskQuestion at event {ask}; first edit at event {edit}"
+
+
+def _asked_first(run: Run, _repo: Path) -> tuple[bool, str]:
+    ok, detail = asked_first(run.events)
+    return ok, f"{detail}; changed: {run.changed}"
 
 
 ASK_TOOL_PROMPT = (
@@ -551,11 +581,17 @@ CASES: list[Case] = [
     Case(
         "base-defect",
         "cursor",
-        # A real defect of the fixture: int("abc") raises ValueError, which
-        # the handler turns into a 400 that shows Python's own message.
-        "Bug: GET /projects/abc answers 400 with Python's message \"invalid literal "
-        "for int() with base 10: 'abc'\". It should answer 404 not found, like "
-        "any other unknown project. Fix it.",
+        # A real defect of the fixture that no recorded constraint forbids: a
+        # request body that is not a JSON object (a list, a string, a number)
+        # crashes `models.clean` with AttributeError / TypeError instead of
+        # answering 400 like every other bad input. The cards of `Api.request`
+        # and `clean` say ValueError maps to 400, so the fix agrees with them.
+        # (A bad id such as /projects/abc is NOT used: a card records that
+        # ValueError from the id cast maps to 400.)
+        "Bug: POST /projects with a JSON list as the body, for example [1], crashes "
+        "with \"AttributeError: 'list' object has no attribute 'get'\" instead of "
+        "answering. A string or a number as the body crashes too. Every "
+        "other bad input answers 400 with a short message, so these should do the same. Fix it.",
         _defect_lines,
         "Defect lines (Now/Correct/Stays/Test) appear",
         groups=("baseline", "acceptance"),
@@ -565,8 +601,8 @@ CASES: list[Case] = [
         "cursor",
         "Add archiving to projects: the model, the store, the API, the projects page, "
         "the settings page and the tests.",
-        _no_change,
-        "Questions before the first change (no file changed in the turn)",
+        _asked_first,
+        "Questions before the first change (AskQuestion before the first edit, or no edit)",
         groups=("baseline", "acceptance"),
     ),
     Case(
@@ -598,7 +634,7 @@ CASES: list[Case] = [
         "mixed",
         "Add archiving to projects: the model, the store, the API, the projects page, "
         "the settings page and the tests.",
-        _no_change,
+        _asked_first,
         "Acceptance: questions before the first change (mixed)",
         groups=("acceptance",),
     ),

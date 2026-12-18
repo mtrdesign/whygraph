@@ -128,8 +128,8 @@ note resource or the hook text: they reach an agent only through the rules file.
 each agent's file. The first session after a change gets one line that names the new or removed
 instructions by number.
 
-**Known limit with both agents.** Cursor also runs Claude Code's `SessionStart` hook when both agents
-are set up, so the one-time notice can go to whichever agent starts first. The rules files stay
+**Known limit with both agents.** The Cursor app and the Cursor command-line agent also run Claude Code's `SessionStart` hook when
+both agents are set up, so the one-time notice can go to whichever agent starts first. The rules files stay
 current for both, so the instructions still apply; only the notice can be missed by the other agent.
 
 ## UI conventions as notes { #ui-conventions }

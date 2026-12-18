@@ -114,6 +114,9 @@ you come from:
   too, so update the platform first. See [WhyGraph 2.15.0](../releases/2.15.0.md).
 - **From 2.15.0**, `whygraph update`; no database changes and no manual steps. Run **Update agent files**
   once in each project to get the fixes. See [WhyGraph 2.15.1](../releases/2.15.1.md).
+- **From 2.15.1**, `whygraph update`; no database changes and no manual steps. Run **Update agent files**
+  once in each project that uses Cursor, and in the Cursor app switch the project's MCP servers and
+  hooks on once. See [WhyGraph 2.16.0](../releases/2.16.0.md).
 - **Since 2.1.0, agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you
   have not edited update silently and edited ones are listed first (a project set up before the

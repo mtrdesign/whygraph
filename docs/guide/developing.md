@@ -267,7 +267,7 @@ The files under `src/whygraph/assets/` are texts that a model reads and follows:
 - **One instruction, one action** (`STE-11`). "and then" joins two commands; write two sentences, "Run the tests. Then commit the files."
 - **Keep the modality of the source.** A rewrite keeps every "may", "might" and "can". A generator keeps the strength that its evidence states.
 
-The two copies of a text must match: the Claude Code and Cursor copies of a skill share one body below the frontmatter, and the Cursor block is the Claude Code block without its Claude-only parts (the ToolSearch line, the instruction offer, the defect lines, the two paths and the plan report lines). A change to a prompt therefore lands in both trees. `src/whygraph/assets/retired.json` holds the hashes of every file and block that an earlier release shipped, so that an update can recognise them. `scripts/gen_retired_assets.py` regenerates it from every `v*` tag; run it after an asset is renamed or removed.
+The two copies of a text must match: the Claude Code and Cursor copies of a skill share one body below the frontmatter, and every paragraph of the Cursor block that the Claude Code block also has is word for word the same; the Claude-only parts (the ToolSearch line, the two paths and the plan report lines) are left out, and the Cursor-only parts (the questions path) are listed in `CURSOR_ONLY_BLOCK_STARTS` in `tests/test_assets_text.py`. A change to a prompt therefore lands in both trees. `src/whygraph/assets/retired.json` holds the hashes of every file and block that an earlier release shipped, so that an update can recognise them. `scripts/gen_retired_assets.py` regenerates it from every `v*` tag; run it after an asset is renamed or removed.
 
 ## Agent evals
 

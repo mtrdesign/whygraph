@@ -800,7 +800,7 @@ def test_initialize_two_agents_write_two_files(repo: Path) -> None:
     assert (repo / ".mcp.json").is_file()
     assert (repo / ".cursor" / "mcp.json").is_file()
     assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
-    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
     assert result.configured_agents == ("claude", "cursor")
 
 
@@ -820,7 +820,7 @@ def test_cursor_skips_skills_when_claude_is_also_selected(repo: Path) -> None:
 
     assert (repo / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
     assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
-    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
     assert not (repo / ".cursor" / "skills").exists()
     assert not any(f.file.startswith(".cursor/skills/") for f in result.asset_files)
 
@@ -839,30 +839,29 @@ def test_cursor_alone_ships_the_full_block_and_not_the_note(repo: Path) -> None:
     assert not (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").exists()
 
 
-def test_switching_cursor_to_mixed_swaps_the_full_block_for_the_note(
+def test_switching_cursor_to_mixed_adds_the_note_and_keeps_the_full_block(
     repo: Path,
 ) -> None:
     _init_agents(repo, ["cursor"])
     full = repo / ".cursor" / "rules" / "whygraph.mdc"
     note = repo / ".cursor" / "rules" / "whygraph-with-claude.mdc"
-    assert full.is_file()
+    assert full.is_file() and not note.exists()
 
     result = _init_agents(repo, ["claude", "cursor"])
 
-    assert note.is_file() and not full.exists()
+    assert note.is_file() and full.is_file()
     by_file = {f.file: f for f in result.asset_files}
-    gone = by_file[".cursor/rules/whygraph.mdc"]
-    assert gone.status == "delete"
-    assert gone.reason == "Claude Code's block in .claude/CLAUDE.md serves Cursor too"
+    assert by_file[".cursor/rules/whygraph-with-claude.mdc"].status == "write"
+    assert by_file[".cursor/rules/whygraph.mdc"].status != "delete"
 
 
-def test_switching_mixed_to_cursor_alone_swaps_the_note_for_the_full_block(
+def test_switching_mixed_to_cursor_alone_removes_the_note(
     repo: Path,
 ) -> None:
     _init_agents(repo, ["claude", "cursor"])
     full = repo / ".cursor" / "rules" / "whygraph.mdc"
     note = repo / ".cursor" / "rules" / "whygraph-with-claude.mdc"
-    assert note.is_file()
+    assert note.is_file() and full.is_file()
 
     result = _init_agents(repo, ["cursor"], agent_actions={"claude": "remove"})
 
@@ -899,8 +898,7 @@ def test_both_agents_retire_an_earlier_cursor_skills_copy(repo: Path) -> None:
     assert asked.status == "needs_confirmation"
     assert asked.reason is not None and asked.reason.startswith(reason)
     assert not skill.exists() and edited.read_text() == "MY EDIT"
-    full_block = repo / ".cursor" / "rules" / "whygraph.mdc"
-    assert sorted(real.assets["cursor"].excluded) == sorted([skill, edited, full_block])
+    assert sorted(real.assets["cursor"].excluded) == sorted([skill, edited])
     assert real.assets["cursor"].disabled == []
 
 
@@ -1632,7 +1630,7 @@ def test_cursor_update_keeps_shadows_while_claude_agents_are_installed(
 
     assert all(p.is_file() for p in _shadow_paths(repo))
     assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
-    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
     assert not (repo / ".cursor" / "skills").exists()
 
 
@@ -1656,7 +1654,7 @@ def test_removing_claude_deletes_the_cursor_agent_shadows(repo: Path) -> None:
 
 def _assert_cursor_beside_claude(repo: Path) -> None:
     assert (repo / ".cursor" / "rules" / "whygraph-with-claude.mdc").is_file()
-    assert not (repo / ".cursor" / "rules" / "whygraph.mdc").exists()
+    assert (repo / ".cursor" / "rules" / "whygraph.mdc").is_file()
     assert not (repo / ".cursor" / "skills").exists()
     assert all(p.is_file() for p in _shadow_paths(repo))
 

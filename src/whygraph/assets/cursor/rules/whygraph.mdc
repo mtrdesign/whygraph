@@ -37,7 +37,8 @@ Before the first change, ask the user the questions below when one of these is t
 - The work needs more than one session.
 
 The questions:
-- Ask them in the chat. Ask about 3 decisions at most.
+- Ask them with the AskQuestion tool. Without that tool, ask in the chat.
+- Ask about 3 decisions at most.
 - Give each decision 2 to 4 options. Put your default first.
 - Then wait for the answers. Do not change a file before the answers.
 - After the answers, add a `Decisions:` line with each answer to the report.

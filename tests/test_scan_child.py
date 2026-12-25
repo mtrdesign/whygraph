@@ -981,6 +981,268 @@ def test_github_only_fails_when_the_forge_crawl_fails(
 
 
 # --------------------------------------------------------------------------- #
+# The discussion index check at the end of a scan (plan 84, section 5.2)
+# --------------------------------------------------------------------------- #
+
+
+def _raw(db_path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(db_path)
+
+
+def _insert_pr(db_path: Path, number: int, title: str) -> None:
+    conn = _raw(db_path)
+    conn.execute(
+        "INSERT INTO pull_request (number, title, state, created_at, updated_at, "
+        "head_sha, base_ref, html_url, labels, fetched_at) "
+        "VALUES (?, ?, 'open', 'x', 'x', 'h', 'main', 'u', '[]', 'x')",
+        (number, title),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _doc_titles(db_path: Path, word: str) -> list[int]:
+    conn = _raw(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT d.number FROM discussion_fts JOIN discussion_doc d "
+            "ON d.id = discussion_fts.rowid WHERE discussion_fts MATCH ?",
+            (f'"{word}"',),
+        ).fetchall()
+    finally:
+        conn.close()
+    return sorted(r[0] for r in rows)
+
+
+def test_the_repair_rebuilds_a_dropped_index(isolated_db: Path) -> None:
+    _insert_pr(isolated_db, 4, "quokka title")
+    conn = _raw(isolated_db)
+    conn.execute("DROP TABLE discussion_fts")
+    conn.commit()
+    conn.close()
+
+    child.repair_discussion_index(full=False)
+
+    assert _doc_titles(isolated_db, "quokka") == [4]
+
+
+def test_the_repair_rebuilds_on_a_count_mismatch(isolated_db: Path) -> None:
+    """A PR row without docs: what a crawl that could not write them leaves."""
+    _insert_pr(isolated_db, 4, "quokka title")
+    assert _doc_titles(isolated_db, "quokka") == []
+
+    child.repair_discussion_index(full=False)
+
+    assert _doc_titles(isolated_db, "quokka") == [4]
+
+
+def test_only_the_full_repair_sees_a_damaged_index(isolated_db: Path) -> None:
+    from whygraph.db.discussion_index import DISCUSSION_FTS_TRIGGERS
+
+    _insert_pr(isolated_db, 4, "quokka title")
+    child.repair_discussion_index(full=False)
+    conn = _raw(isolated_db)
+    for name in DISCUSSION_FTS_TRIGGERS:
+        conn.execute(f"DROP TRIGGER {name}")
+    conn.execute("UPDATE discussion_doc SET title = 'wombat title'")
+    conn.commit()
+    conn.close()
+
+    child.repair_discussion_index(full=False)  # the counts agree: nothing done
+    assert _doc_titles(isolated_db, "quokka") == [4]  # the index is still stale
+
+    child.repair_discussion_index(full=True)
+    assert _doc_titles(isolated_db, "quokka") == [4]  # rebuilt from pull_request
+    conn = _raw(isolated_db)
+    try:
+        assert conn.execute("SELECT title FROM discussion_doc").fetchall() == [
+            ("quokka title",)
+        ]
+        triggers = conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' "
+            "AND name LIKE 'discussion_fts_%'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert triggers == (3,)
+
+
+def test_the_repair_is_silent_without_the_table_and_never_raises(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    conn = _raw(isolated_db)
+    for name in ("discussion_fts_ai", "discussion_fts_ad", "discussion_fts_au"):
+        conn.execute(f"DROP TRIGGER {name}")
+    conn.execute("DROP TABLE discussion_fts")
+    conn.execute("DROP TABLE discussion_doc")
+    conn.commit()
+    conn.close()
+    with caplog.at_level("WARNING"):
+        child.repair_discussion_index(full=True)
+    assert caplog.text == ""
+
+    def boom():  # noqa: ANN202
+        raise RuntimeError("secret statement text")
+
+    monkeypatch.setattr("whygraph.db.get_engine", boom)
+    with caplog.at_level("WARNING"):
+        child.repair_discussion_index(full=True)  # no raise
+    assert "could not check the discussion index (RuntimeError)" in caplog.text
+    assert "secret statement text" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("argv", "failing", "full"),
+    [
+        ((), (), True),  # a scan a person started: the full check
+        (("--skip-analyze", "--no-remote"), (), False),  # a quick scan
+        (("--skip-analyze",), ("github",), True),  # a quick scan, failed crawl
+        (("--github-only",), (), False),
+        (("--github-only",), ("github",), True),
+    ],
+)
+def test_every_scan_path_ends_with_the_discussion_index_check(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: tuple[str, ...],
+    failing: tuple[str, ...],
+    full: bool,
+) -> None:
+    stubs = _patch_crawlers(monkeypatch, failing=failing)
+    stubs["github"].docs_failed = False
+    _with_github(monkeypatch)
+    monkeypatch.setattr(child, "repair_commit_fts", lambda: None)
+    ran: list[bool] = []
+    monkeypatch.setattr(
+        child, "repair_discussion_index", lambda *, full: ran.append(full)
+    )
+
+    _run(capsys, *argv)
+
+    assert ran == [full]
+
+
+def test_a_crawl_that_could_not_write_its_docs_gets_the_full_check(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stubs = _patch_crawlers(monkeypatch)
+    stubs["github"].docs_failed = True
+    _with_github(monkeypatch)
+    ran: list[bool] = []
+    monkeypatch.setattr(
+        child, "repair_discussion_index", lambda *, full: ran.append(full)
+    )
+
+    status, _, _ = _run(capsys, "--github-only")
+
+    assert status == 0 and ran == [True]
+
+
+class _ForgeClient:
+    """A GitHub client with one PR, for the real crawler in ``--github-only``."""
+
+    owner = "acme"
+    name = "widgets"
+
+    class _PRs:
+        def __init__(self, prs: list) -> None:
+            self._prs = prs
+
+        def __len__(self) -> int:
+            return len(self._prs)
+
+        def __iter__(self):  # noqa: ANN204
+            return iter(self._prs)
+
+        def updates_since(self, mark: str):  # noqa: ANN201
+            return iter(())  # the second, incremental crawl: nothing changed
+
+        def by_numbers(self, numbers):  # noqa: ANN001, ANN201
+            return iter(())
+
+        def review_threads(self, numbers, *, point_floor):  # noqa: ANN001, ANN201
+            raise AssertionError("no PR has threads")
+
+    class _Issues(tuple):
+        def updated_since(self, mark: str):  # noqa: ANN201
+            return iter(())
+
+    def __init__(self, prs: list) -> None:
+        self.pull_requests = self._PRs(prs)
+        self.issues = self._Issues()
+        self.milestones = ()
+
+    def is_private(self) -> bool:
+        return False
+
+
+def test_github_only_with_a_real_crawl_moves_crawled_at_and_indexes(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Criterion 15: the run a local refresh queues moves ``crawled_at``."""
+    from sqlmodel import select
+
+    from whygraph.db import get_session
+    from whygraph.db.models import ForgeCrawlState
+    from whygraph.services.github.pull_request import PullRequest as PullRequestDC
+
+    pr = PullRequestDC(
+        number=7,
+        title="Tune the numbat cache",
+        body="",
+        state="open",
+        draft=False,
+        created_at="2026-10-01T10:00:00Z",
+        updated_at="2026-10-01T10:00:00Z",
+        closed_at=None,
+        merged_at=None,
+        merge_commit_sha=None,
+        head_sha="h",
+        head_ref="f",
+        base_ref="main",
+        author="dev",
+        html_url="u",
+        labels=(),
+        commits=(),
+        closing_issue_numbers=(),
+        comments=(),
+    )
+    monkeypatch.setattr(
+        "whygraph.scan.github_crawler.GitHubClient.check_auth",
+        staticmethod(lambda env=None: None),
+    )
+    monkeypatch.setattr(
+        child, "_select_github_client", lambda *a, **k: _ForgeClient([pr])
+    )
+
+    status, events, _ = _run(capsys, "--github-only")
+
+    assert status == 0 and events[-1]["status"] == "ok"
+    with get_session() as session:
+        first = {
+            s.kind: s.crawled_at for s in session.exec(select(ForgeCrawlState)).all()
+        }
+    assert first["pull_request"]
+    assert _doc_titles(isolated_db, "numbat") == [7]
+
+    status, _, _ = _run(capsys, "--github-only")
+
+    assert status == 0
+    with get_session() as session:
+        second = {
+            s.kind: s.crawled_at for s in session.exec(select(ForgeCrawlState)).all()
+        }
+    assert second["pull_request"] > first["pull_request"]
+
+
+# --------------------------------------------------------------------------- #
 # --codegraph-only with the real crawler
 # --------------------------------------------------------------------------- #
 

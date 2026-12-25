@@ -33,19 +33,27 @@ floor; the next crawl resumes it. Its stops and errors never fail the crawl.
 What is stored follows plan 62's R19: bot and minimized comments are not
 stored, except a review thread's opener (kept, flagged and clipped, as
 context for a human reply).
+
+Every written PR and issue also gets its search rows in ``discussion_doc``
+(:mod:`whygraph.db.discussion_index`), in the same transaction. They are
+derived data: a failed write of them never fails the crawl
+(:class:`_DocIndex`), and the scan's end repairs the index.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import NamedTuple, TypeVar
 
 from rich.progress import Progress
+from sqlalchemy.exc import DatabaseError
 from sqlmodel import col, delete, select
 
 from whygraph.db import get_session
+from whygraph.db.discussion_index import issue_docs, pr_docs, replace_docs
 from whygraph.db.models.forge_crawl_state import ForgeCrawlState
 from whygraph.db.models.issue import Issue as IssueRow
 from whygraph.db.models.milestone import Milestone as MilestoneRow
@@ -62,6 +70,8 @@ from whygraph.services.github.pull_request import ReviewThread as ReviewThreadDC
 from whygraph.services.github.pull_requests import THREAD_BATCH
 
 from .crawler import Crawler
+
+_log = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
@@ -122,6 +132,74 @@ def _incremental(state: _State | None, repo: str) -> bool:
     return not _is_full(state, repo) and state.watermark is not None
 
 
+class _DocIndex:
+    """Writes the search rows of one crawl's PRs and issues.
+
+    The rows in ``discussion_doc`` are derived data, so a write of them
+    that fails must not fail the crawl. SQLite rolls back the failed
+    statement alone: the PR and issue rows of the same transaction are
+    still committed. After the first failure no more docs are written in
+    this crawl, and :attr:`failed` tells the scan to check the whole index
+    at its end.
+
+    Attributes
+    ----------
+    failed : bool
+        Whether a write failed.
+    """
+
+    def __init__(self) -> None:
+        self.failed = False
+
+    def pr(self, session, row: PullRequestRow) -> None:
+        """Write the docs of a PR row about to be stored."""
+        self._write(
+            session,
+            "pr",
+            row.number,
+            lambda: pr_docs(
+                number=row.number,
+                title=row.title,
+                body=row.body,
+                author=row.author,
+                created_at=row.created_at,
+                comments=row.comments,
+                review_summaries=row.review_summaries,
+                review_threads=row.review_threads,
+            ),
+        )
+
+    def issue(self, session, row: IssueRow) -> None:
+        """Write the docs of an issue row about to be stored."""
+        self._write(
+            session,
+            "issue",
+            row.number,
+            lambda: issue_docs(
+                number=row.number,
+                title=row.title,
+                body=row.body,
+                author=row.author,
+                created_at=row.created_at,
+                comments=row.comments,
+            ),
+        )
+
+    def _write(self, session, kind: str, number: int, build) -> None:
+        if self.failed:
+            return
+        try:
+            replace_docs(session, kind, number, build())
+        except DatabaseError as exc:
+            # The class name only: the error's text holds the statement and
+            # its parameters, which are the discussion's text.
+            self.failed = True
+            _log.warning(
+                "could not write the discussion index (%s); the scan's end rebuilds it",
+                type(exc).__name__,
+            )
+
+
 class GitHubCrawler(Crawler):
     """Crawl the repository's pull requests and issues, incrementally.
 
@@ -144,11 +222,23 @@ class GitHubCrawler(Crawler):
     client : GitHubClient
         The GitHub client to read PRs and issues through. Typically
         constructed via :meth:`GitHubClient.for_repository`.
+
+    Attributes
+    ----------
+    docs_failed : bool
+        Whether a write of the search rows (``discussion_doc``) failed in
+        this crawl. The crawl itself goes on; the scan then runs the full
+        check of the discussion index at its end.
     """
 
     def __init__(self, progress: Progress, *, client: GitHubClient) -> None:
         super().__init__("github", progress, total=None)
         self._client = client
+        self._docs = _DocIndex()
+
+    @property
+    def docs_failed(self) -> bool:
+        return self._docs.failed
 
     def work(self) -> None:
         GitHubClient.check_auth()
@@ -207,6 +297,7 @@ class GitHubCrawler(Crawler):
                     fetched_at=fetched_at,
                     force=force_pr,
                     private=private,
+                    docs=self._docs,
                 )
             pr_new, pr_upd = pr_new + n, pr_upd + u
         for chunk in _chunks(issues, WRITE_CHUNK):
@@ -217,6 +308,7 @@ class GitHubCrawler(Crawler):
                     stored=stored_issues,
                     fetched_at=fetched_at,
                     force=force_issue,
+                    docs=self._docs,
                 )
             is_new, is_upd = is_new + n, is_upd + u
         with get_session() as session:
@@ -298,12 +390,12 @@ class GitHubCrawler(Crawler):
             for result in run:
                 batch.append(result)
                 if len(batch) >= THREAD_BATCH:
-                    synced += _write_threads(batch, private)
+                    synced += _write_threads(batch, private, self._docs)
                     batch = []
         except Exception as exc:  # noqa: BLE001 - the thread pass never fails the crawl
             error = exc
         if batch:
-            synced += _write_threads(batch, private)
+            synced += _write_threads(batch, private, self._docs)
         suffix = f" · threads: {synced} PRs synced"
         if error is not None:
             suffix += f" · thread pass stopped: {error}"
@@ -354,6 +446,7 @@ def _upsert_prs(
     fetched_at: str,
     private: bool,
     force: bool = False,
+    docs: _DocIndex | None = None,
 ) -> tuple[int, int]:
     """Write new and changed PRs; return ``(new, updated)``.
 
@@ -361,14 +454,18 @@ def _upsert_prs(
     incremental run, rewrites them). The thread pass owns
     ``review_threads``: an updated row keeps the stored threads (a transient
     row would carry the ``'[]'`` default), and every written row gets the
-    sync flag from :func:`_set_thread_sync`.
+    sync flag from :func:`_set_thread_sync`. Every written row also gets
+    its search rows through ``docs``, the kept threads included.
     """
+    docs = docs or _DocIndex()
     new = updated = 0
     for pr in prs:
         if pr.number not in stored:
-            session.add(
-                _set_thread_sync(_pr_to_row(pr, fetched_at=fetched_at, private=private))
+            row = _set_thread_sync(
+                _pr_to_row(pr, fetched_at=fetched_at, private=private)
             )
+            session.add(row)
+            docs.pr(session, row)
             new += 1
         elif not force and stored[pr.number] == pr.updated_at:
             continue
@@ -378,6 +475,7 @@ def _upsert_prs(
             if existing is not None:
                 row.review_threads = existing.review_threads
             session.merge(_set_thread_sync(row))
+            docs.pr(session, row)
             session.exec(
                 delete(PRIssueLink).where(
                     PRIssueLink.pr_number == pr.number,
@@ -413,13 +511,17 @@ def _set_thread_sync(row: PullRequestRow) -> PullRequestRow:
 
 
 def _write_threads(
-    results: list[tuple[int, tuple[ReviewThreadDC, ...] | None]], private: bool
+    results: list[tuple[int, tuple[ReviewThreadDC, ...] | None]],
+    private: bool,
+    docs: _DocIndex | None = None,
 ) -> int:
     """Store one group of thread-pass results in one transaction; return the count.
 
     A not-found PR (``None``) is stored with no threads; either way the row
-    is marked synced. A PR whose row is gone is skipped.
+    is marked synced. A PR whose row is gone is skipped. The row's search
+    rows are written again through ``docs``, with the new threads.
     """
+    docs = docs or _DocIndex()
     written = 0
     with get_session() as session:
         for number, threads in results:
@@ -429,6 +531,7 @@ def _write_threads(
             row.review_threads = json.dumps(_stored_threads(threads or (), private))
             row.review_threads_synced = 1
             session.add(row)
+            docs.pr(session, row)
             written += 1
     return written
 
@@ -440,18 +543,25 @@ def _upsert_issues(
     stored: dict[int, str],
     fetched_at: str,
     force: bool = False,
+    docs: _DocIndex | None = None,
 ) -> tuple[int, int]:
     """Write new and changed issues; return ``(new, updated)``.
 
     ``force`` rewrites rows whose ``updated_at`` is unchanged (a fields backfill).
+    Every written row also gets its search rows through ``docs``.
     """
+    docs = docs or _DocIndex()
     new = updated = 0
     for issue in issues:
         if issue.number not in stored:
-            session.add(_issue_to_row(issue, fetched_at=fetched_at))
+            row = _issue_to_row(issue, fetched_at=fetched_at)
+            session.add(row)
+            docs.issue(session, row)
             new += 1
         elif force or stored[issue.number] != issue.updated_at:
-            session.merge(_issue_to_row(issue, fetched_at=fetched_at))
+            row = _issue_to_row(issue, fetched_at=fetched_at)
+            session.merge(row)
+            docs.issue(session, row)
             updated += 1
     return new, updated
 

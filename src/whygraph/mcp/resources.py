@@ -81,6 +81,7 @@ from whygraph.db.models import (
     PRIssueLink,
     Plan,
     PullRequest,
+    Release,
     Tag,
 )
 from whygraph.scan.authors import is_bot
@@ -699,6 +700,40 @@ is a cheap index the model can scan in one round, and a dozen full paragraphs
 would cost more context than the drill-down calls it replaces."""
 
 
+_RECENT_RELEASES = 5
+"""Releases listed by the recent-activity index, newest first."""
+
+_RECENT_RELEASE_BODY_CHARS = 1_000
+"""Release notes are clipped to this in the recent-activity listing."""
+
+
+def _recent_releases(session: Session, since_days: int | None) -> list[dict]:
+    """The newest releases, those published inside the window when there is one."""
+    rows = session.exec(
+        select(Release).order_by(
+            col(Release.published_at).desc(), col(Release.tag_name)
+        )
+    ).all()
+    if since_days is not None:
+        floor = datetime.now(timezone.utc) - timedelta(days=since_days)
+        # Parsed, not compared as text: GitHub writes "Z", the cutoff "+00:00".
+        rows = [
+            r
+            for r in rows
+            if (published := _parse_ts(r.published_at)) and published >= floor
+        ]
+    return [
+        {
+            "tag": r.tag_name,
+            "name": r.name,
+            "published_at": r.published_at,
+            "prerelease": r.prerelease,
+            "body": _clip(r.body, _RECENT_RELEASE_BODY_CHARS),
+        }
+        for r in rows[:_RECENT_RELEASES]
+    ]
+
+
 def _recent_activity_resource(limit: int = 10, since_days: int | None = None) -> dict:
     """Most recent commits, pull requests, and issues — a scannable index.
 
@@ -729,9 +764,10 @@ def _recent_activity_resource(limit: int = 10, since_days: int | None = None) ->
     Returns
     -------
     dict
-        ``{"limit", "commits", "pull_requests", "issues",
+        ``{"limit", "releases", "commits", "pull_requests", "issues",
         "forge_data_as_of"}``, plus ``"since_days"`` when a window was
-        applied. A category with nothing scanned comes back as an empty
+        applied. ``releases`` holds at most :data:`_RECENT_RELEASES`,
+        whatever ``limit`` is. A category with nothing scanned comes back as an empty
         list rather than being omitted, so the model can tell "none" from
         "not asked". ``forge_data_as_of`` dates the pull request and issue
         lists (see :func:`_forge_data_as_of`).
@@ -775,6 +811,8 @@ def _recent_activity_resource(limit: int = 10, since_days: int | None = None) ->
             return {
                 "limit": limit,
                 **({"since_days": since_days} if since_days is not None else {}),
+                # Before the long lists: a result cut takes the end first.
+                "releases": _recent_releases(session, since_days),
                 "commits": [
                     {
                         "sha": c.sha,
@@ -1913,6 +1951,23 @@ def _resolve_ref(session: Session, ref: str | None, *, role: str) -> dict:
     )
 
 
+_COMPARE_RELEASE_BODY_CHARS = 2_000
+"""Release notes are clipped to this on a ``compare_refs`` endpoint."""
+
+
+def _attach_release(session: Session, endpoint: dict) -> None:
+    """Add ``release`` to a tag endpoint that has a published release."""
+    if endpoint["kind"] != "tag":
+        return
+    release = session.get(Release, endpoint["ref"])
+    if release is not None:
+        endpoint["release"] = {
+            "name": release.name,
+            "date": release.published_at,
+            "body": _clip(release.body, _COMPARE_RELEASE_BODY_CHARS),
+        }
+
+
 def _compare_refs_resource(
     from_ref: str | None,
     to_ref: str | None = None,
@@ -1949,6 +2004,8 @@ def _compare_refs_resource(
         ``{"from", "to", "total_commits", "not_scanned", "by_area",
         "pull_requests", "issues_closed", "commits", "forge_data_as_of",
         "limit", "omitted"}``, plus a ``"note"`` when something needs saying.
+        ``from`` / ``to`` of a tag with a release also hold ``release``
+        (``name``, ``date``, ``body``).
 
     Raises
     ------
@@ -1972,6 +2029,8 @@ def _compare_refs_resource(
         with get_session() as session:
             start = _resolve_ref(session, from_ref, role="from_ref")
             end = _resolve_ref(session, to_ref, role="to_ref")
+            _attach_release(session, start)
+            _attach_release(session, end)
             if not (
                 _FULL_SHA.fullmatch(start["sha"]) and _FULL_SHA.fullmatch(end["sha"])
             ):

@@ -3640,3 +3640,80 @@ def test_chat_never_reads_or_proposes_a_team_instruction(
         anchor=PROJECT,
     )
     assert "error" in json.dumps(refused)
+
+
+# ---------------------------------------------------------------------------
+# Releases (plan 85, step 7)
+# ---------------------------------------------------------------------------
+
+
+def _release(tag: str, published_at: str, **kw):
+    from whygraph.db.models.release import Release
+
+    fields = {
+        "tag_name": tag,
+        "name": f"Release {tag}",
+        "body": "notes",
+        "published_at": published_at,
+        "html_url": f"https://example.invalid/releases/{tag}",
+        "fetched_at": "2026-07-30T00:00:00+00:00",
+        **kw,
+    }
+    return Release(**fields)
+
+
+def test_recent_activity_lists_the_newest_releases(seeded_history: Path) -> None:
+    from whygraph.db import get_session
+
+    with get_session() as session:
+        for n in range(1, 8):
+            session.add(_release(f"v{n}", f"2026-07-0{n}T00:00:00Z"))
+        session.add(_release("v8", "2026-07-08T00:00:00Z", body="x" * 1_500))
+
+    result = _result(ToolRegistry(max_rationale_generations=0), "list_recent_activity")
+    keys = list(result)
+    assert keys.index("releases") < keys.index("commits")
+    assert [r["tag"] for r in result["releases"]] == ["v8", "v7", "v6", "v5", "v4"]
+    assert result["releases"][0]["body"] == "x" * 1_000 + "..."
+    assert result["releases"][1] == {
+        "tag": "v7",
+        "name": "Release v7",
+        "published_at": "2026-07-07T00:00:00Z",
+        "prerelease": 0,
+        "body": "notes",
+    }
+
+
+def test_recent_activity_releases_follow_the_window(seeded_history: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from whygraph.db import get_session
+
+    def ago(**delta) -> str:
+        moment = datetime.now(timezone.utc) - timedelta(**delta)
+        return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with get_session() as session:
+        session.add(_release("inside", ago(days=6, hours=23)))
+        session.add(_release("outside", ago(days=7, hours=1)))
+
+    registry = ToolRegistry(max_rationale_generations=0)
+    result = _result(registry, "list_recent_activity", since_days=7)
+    assert [r["tag"] for r in result["releases"]] == ["inside"]
+
+
+def test_compare_refs_attaches_the_release_of_a_tag_end(released) -> None:
+    from whygraph.db import get_session
+
+    with get_session() as session:
+        session.add(_release("v1.1", "2026-03-03T14:00:00Z", body="y" * 2_500))
+
+    result = _compare(from_ref="v1.0", to_ref="v1.1")
+    assert "release" not in result["from"]
+    assert result["to"]["release"] == {
+        "name": "Release v1.1",
+        "date": "2026-03-03T14:00:00Z",
+        "body": "y" * 2_000 + "...",
+    }
+    by_sha = _compare(from_ref="v1.0", to_ref=released.shas[2])
+    assert "release" not in by_sha["to"]

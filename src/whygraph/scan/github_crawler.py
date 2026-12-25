@@ -7,6 +7,9 @@ are flattened into ``prissuelink`` rows under ``link_kind='closes'``.
 Milestones are few: every crawl re-lists all of them into the ``milestone``
 table and deletes the ones GitHub no longer has (kind ``"milestone"`` keeps
 a state row too, but its watermark is never used to filter).
+Releases are one request for the newest ones; rows are only added or updated,
+never deleted, and a failed read leaves them (and their state row, kind
+``"release"``) as they were without failing the crawl.
 
 Each kind keeps a ``forge_crawl_state`` row (the repository and the
 newest ``updatedAt`` seen). With a matching row the crawl is
@@ -67,7 +70,8 @@ from whygraph.db.models.issue import Issue as IssueRow
 from whygraph.db.models.milestone import Milestone as MilestoneRow
 from whygraph.db.models.pr_issue_link import PRIssueLink
 from whygraph.db.models.pull_request import PullRequest as PullRequestRow
-from whygraph.services.github import GitHubClient
+from whygraph.db.models.release import Release as ReleaseRow
+from whygraph.services.github import GitHubClient, GitHubError
 from whygraph.services.github.commands import parse_github_ts
 from whygraph.services.github.issue import Issue as IssueDC
 from whygraph.services.github.milestones import Milestone as MilestoneDC
@@ -76,6 +80,7 @@ from whygraph.services.github.pull_request import PullRequest as PullRequestDC
 from whygraph.services.github.pull_request import Review as ReviewDC
 from whygraph.services.github.pull_request import ReviewThread as ReviewThreadDC
 from whygraph.services.github.pull_requests import THREAD_BATCH
+from whygraph.services.github.releases import Release as ReleaseDC
 
 from .crawler import Crawler
 
@@ -119,6 +124,9 @@ pass stops below it and the next crawl resumes.
 
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 """``authorAssociation`` values trusted in a public repository (plan 72, 5.3)."""
+
+RELEASE_BODY_STORE_CHARS = 20_000
+"""Characters kept of a release's notes."""
 
 BOT_OPENER_STORE_CHARS = 300
 """Characters kept of a bot or minimized review-thread opener's body (R19)."""
@@ -304,6 +312,12 @@ class GitHubCrawler(Crawler):
         issue_marks = [i.updated_at for i in issues]
         milestones = self._drain(iter(self._client.milestones))
         milestone_marks = [m.updated_at for m in milestones]
+        releases: list[ReleaseDC] | None
+        try:
+            releases = list(self._client.releases)
+        except GitHubError as exc:
+            _log.warning("could not read the releases: %s", exc)
+            releases = None
 
         # (c) rows in short chunked transactions, then the state last
         fetched_at = datetime.now(timezone.utc).isoformat()
@@ -337,6 +351,9 @@ class GitHubCrawler(Crawler):
             is_new, is_upd = is_new + n, is_upd + u
         with get_session() as session:
             _replace_milestones(session, milestones, fetched_at=fetched_at)
+        if releases is not None:
+            with get_session() as session:
+                _upsert_releases(session, releases, fetched_at=fetched_at)
         with get_session() as session:
             _save_state(
                 session,
@@ -357,6 +374,15 @@ class GitHubCrawler(Crawler):
                 states.get("milestone"),
                 fetched_at,
             )
+            if releases is not None:
+                _save_state(
+                    session,
+                    "release",
+                    repo,
+                    [r.published_at for r in releases if r.published_at],
+                    states.get("release"),
+                    fetched_at,
+                )
 
         self.set_total(len(prs) + len(issues) + len(milestones))
         if full_pr and full_issue:
@@ -369,6 +395,8 @@ class GitHubCrawler(Crawler):
                 f"{is_new} new · {is_upd} updated issues · "
                 f"{len(milestones)} milestones"
             )
+        if releases is None:
+            self.summary += " · releases: failed"
         self.summary += self._thread_pass(private)
 
     def _thread_pass(self, private: bool) -> str:
@@ -663,6 +691,23 @@ def _replace_milestones(
                 updated_at=m.updated_at,
                 progress_pct=m.progress_pct,
                 html_url=m.html_url,
+                fetched_at=fetched_at,
+            )
+        )
+
+
+def _upsert_releases(session, releases: list[ReleaseDC], *, fetched_at: str) -> None:
+    """Add or update the listed releases; a row the listing lacks stays."""
+    for r in releases:
+        session.merge(
+            ReleaseRow(
+                tag_name=r.tag_name,
+                name=r.name,
+                body=None if r.body is None else r.body[:RELEASE_BODY_STORE_CHARS],
+                published_at=r.published_at,
+                prerelease=1 if r.prerelease else 0,
+                author=r.author,
+                html_url=r.html_url,
                 fetched_at=fetched_at,
             )
         )

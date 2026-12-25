@@ -1177,6 +1177,7 @@ class _ForgeClient:
         self.pull_requests = self._PRs(prs)
         self.issues = self._Issues()
         self.milestones = ()
+        self.releases = ()
 
     def is_private(self) -> bool:
         return False

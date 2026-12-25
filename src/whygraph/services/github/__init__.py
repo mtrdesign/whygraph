@@ -9,6 +9,8 @@ Public API
 * :class:`PullRequests`, :class:`Issues` — reusable
   :class:`collections.abc.Collection` views over a repository's PRs and
   issues. Iterate to paginate; ``len()`` runs a ``totalCount`` query.
+* :class:`Releases`, :class:`Release` — the newest releases of a repository,
+  read in one request.
 * :class:`PullRequest`, :class:`Issue`, :class:`Comment` — value
   objects yielded by the collections.
 * :class:`GitHubError` — raised on any ``gh`` failure (missing binary,
@@ -39,6 +41,7 @@ from .issue import Issue
 from .issues import Issues
 from .pull_request import Comment, PullRequest
 from .pull_requests import PullRequests
+from .releases import Release, Releases
 from .token import github_token
 
 __all__ = [
@@ -49,6 +52,8 @@ __all__ = [
     "Issues",
     "PullRequest",
     "PullRequests",
+    "Release",
+    "Releases",
     "RepoAccess",
     "RepoAccessError",
     "check_repo_access",

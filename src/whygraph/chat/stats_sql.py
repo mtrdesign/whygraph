@@ -49,6 +49,7 @@ _ALLOWED_TABLES = frozenset(
         "author",
         "milestone",
         "tag",
+        "release",
     }
 )
 """The read allowlist — **the** security boundary of this module.
@@ -238,6 +239,10 @@ milestone — number INTEGER PK · title, description, state TEXT
   html_url, fetched_at TEXT
 
 tag — name TEXT PK · sha TEXT · tagged_at TEXT NULL · subject TEXT NULL
+
+release — tag_name TEXT PK (tag.name) · name, body, author, html_url TEXT
+  published_at TEXT NULL · prerelease INTEGER 0/1. Published GitHub releases
+  only; one deleted on GitHub stays.
 
 pr_issue_link — pr_number, issue_number, link_kind ('closes')
 

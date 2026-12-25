@@ -17,6 +17,7 @@ from whygraph.db.models import (
     Milestone,
     PRIssueLink,
     PullRequest,
+    Release,
 )
 from whygraph.scan import github_crawler
 from whygraph.scan.github_crawler import GitHubCrawler
@@ -24,6 +25,7 @@ from whygraph.services.git import CommitSummary
 from whygraph.services.github import GitHubError
 from whygraph.services.github.issue import Issue as IssueDC
 from whygraph.services.github.milestones import Milestone as MilestoneDC
+from whygraph.services.github.releases import Release as ReleaseDC
 from whygraph.core.code_anchor import Anchor
 from whygraph.services.github.pull_request import Comment, Review, ReviewThread
 from whygraph.services.github.pull_request import PullRequest as PullRequestDC
@@ -200,6 +202,17 @@ class FakeMilestones:
         return iter(list(self.milestones))
 
 
+class FakeReleases:
+    def __init__(self, releases: list[ReleaseDC]) -> None:
+        self.releases = releases
+        self.error: GitHubError | None = None
+
+    def __iter__(self):
+        if self.error is not None:
+            raise self.error
+        return iter(list(self.releases))
+
+
 class FakeClient:
     def __init__(
         self,
@@ -209,7 +222,9 @@ class FakeClient:
         name="Widgets",
         milestones=(),
         private=False,
+        releases=(),
     ) -> None:
+        self.releases = FakeReleases(list(releases))
         self.private = private
         self.milestones = FakeMilestones(list(milestones))
         self.owner = owner
@@ -734,6 +749,60 @@ def test_milestones_are_relisted_and_absent_ones_deleted(
     crawl(client)
     with get_session() as session:
         assert session.exec(select(Milestone)).all() == []
+
+
+def rel_dc(tag: str, **kw) -> ReleaseDC:
+    base = dict(
+        tag_name=tag,
+        name=f"Release {tag}",
+        body="notes",
+        published_at=T1,
+        prerelease=False,
+        author="ann",
+        html_url=f"https://example.test/releases/{tag}",
+    )
+    base.update(kw)
+    return ReleaseDC(**base)
+
+
+def release_rows() -> dict[str, dict]:
+    with get_session() as session:
+        return {r.tag_name: r.model_dump() for r in session.exec(select(Release)).all()}
+
+
+def test_releases_are_added_and_updated_but_never_deleted(
+    whygraph_db_initialized: Path,
+) -> None:
+    long = "x" * (github_crawler.RELEASE_BODY_STORE_CHARS + 1)
+    client = FakeClient(releases=[rel_dc("v1", body=long), rel_dc("v2", body=None)])
+    c = crawl(client)
+    assert c.error is None
+    assert c.summary == "0 PRs · 0 issues · 0 milestones"
+    rows = release_rows()
+    assert len(rows["v1"]["body"]) == github_crawler.RELEASE_BODY_STORE_CHARS
+    assert rows["v2"]["body"] is None and rows["v2"]["prerelease"] == 0
+    assert states()["release"].repo == "acme/widgets"
+
+    client.releases.releases = [rel_dc("v2", name="renamed", prerelease=True)]
+    assert crawl(client).error is None
+    rows = release_rows()
+    assert set(rows) == {"v1", "v2"}
+    assert rows["v2"]["name"] == "renamed" and rows["v2"]["prerelease"] == 1
+
+
+def test_a_failed_release_read_leaves_the_crawl_ok(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient([pr_dc(1)], releases=[rel_dc("v1")])
+    crawl(client)
+    before, state = release_rows(), states()["release"].model_dump()
+
+    client.releases.error = GitHubError("boom")
+    c = crawl(client)
+    assert c.error is None
+    assert c.summary.endswith("0 milestones · releases: failed")
+    assert release_rows() == before
+    assert states()["release"].model_dump() == state
 
 
 # ---------------------------------------------------------------------------

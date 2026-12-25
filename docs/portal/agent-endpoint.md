@@ -158,18 +158,18 @@ or `render_chart`.
 |---|---|
 | `find_changes` | Searches the commit history by what changed (keywords, a path, an area). The place to start for a topic. |
 | `get_commit` | One commit by SHA: message, stats, author and its linked pull requests. |
-| `get_pr` | One pull request by number: title, body, labels, review comments and the issues it closes. |
-| `get_issue` | One issue by number: title, body, labels, discussion and the pull requests that closed it. |
+| `get_pr` | One pull request by number: title, body, labels, review comments, the issues it closes and its [mentions](../reference/mcp.md#mentions). |
+| `get_issue` | One issue by number: title, body, labels, discussion, the pull requests that closed it and its [mentions](../reference/mcp.md#mentions). |
 | `find_discussions` | Searches what was said in pull requests and issues (titles, descriptions, comments, reviews) by keyword. The place to start for "was this discussed?". |
 | `get_area_history` | The commits that ever touched a file path, with its rename predecessors. |
 | `get_evidence` | The commits, pull requests and issues behind a symbol's lines (line ranges, no source). |
 | `get_rationale` | A symbol's rationale card, only when one already exists. |
 | `find_notes` | Confirmed team notes: decisions, constraints and gotchas, with their anchors. |
 | `get_repo_overview` | Repository totals, the date range of the history and the top contributors. |
-| `list_recent_activity` | The latest commits, pull requests and issues, newest first. |
-| `get_work_in_flight` | Open pull requests and issues, with their idle time. |
+| `list_recent_activity` | The latest commits, pull requests and issues, and the newest GitHub releases. |
+| `get_work_in_flight` | Open pull requests and issues, with their idle time; each pull request's merge state. CI state is [not tracked in production](../deploy/production.md#the-github-app) today. |
 | `get_area_owners` | Who knows the code of an area or a path, by share of commits. |
-| `compare_refs` | What lies between two releases, commits or dates. |
+| `compare_refs` | What lies between two releases, commits or dates, with the notes of a tag's GitHub release. |
 | `get_milestones` | Milestones, how each is tracking, and a burndown for one. |
 | `run_project_stats` | Read-only aggregate questions about the history, as SQL. |
 

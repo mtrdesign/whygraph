@@ -2725,7 +2725,13 @@ class ScanRunner:
         if job.github_no_token:
             summary["github"] = "no_token"
         finished_at = _now()
-        if job.scanned and (coverage := self._coverage(job)) is not None:
+        # No snapshot for a forge-only run: coverage does not change in one,
+        # and an hourly point would crowd the chart (plan 84, decision R7).
+        if (
+            job.scanned
+            and job.spec.trigger != "forge"
+            and (coverage := self._coverage(job)) is not None
+        ):
             summary["coverage"] = {**coverage, "at": finished_at}
         self._codegraph_after(job, summary)
         if status in {"cancelled", "interrupted"}:
@@ -4124,14 +4130,15 @@ def _finish_run(
         if status == "cancelled" and job.stop_reason != "budget":
             run.cancelled_by = job.cancelled_by
         session.add(run)
-        if status == "ok" and job.scanned:
+        # A forge-only run (--github-only) scanned neither the commits nor
+        # the code index. It is not "the last scan" (plan 84, decision R7),
+        # and HEAD stays "not scanned", so the next push sync or reconcile
+        # still runs them (plan 38, C3).
+        if status == "ok" and job.scanned and job.spec.trigger != "forge":
             project = session.get(Project, job.spec.project_id)
             if project is not None:
                 project.last_scan_at = now
-                # A forge-only run (--github-only) scanned neither the commits
-                # nor the code index: HEAD stays "not scanned", so the next
-                # push sync or reconcile still runs them (plan 38, C3).
-                if job.head and job.spec.trigger != "forge":
+                if job.head:
                     project.last_scanned_head = job.head
                 session.add(project)
 

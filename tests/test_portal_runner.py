@@ -2783,6 +2783,50 @@ def _cancel(  # noqa: ANN202
     )
 
 
+def _forge_request(client: TestClient, slug: str) -> int:
+    """A GitHub-only run, queued as the local refresh and the webhook queue it."""
+    runner = client.app.state.portal.runner
+    return client.portal.call(
+        partial(
+            runner._request,
+            _project_ref(slug).id,
+            kind="scan",
+            trigger="forge",
+            analyze=False,
+            requested_by=None,
+            scan_requested=True,
+            may_spend=False,
+        )
+    )
+
+
+def _scan_marks(slug: str) -> tuple[str | None, str | None]:
+    with portal_db.get_session() as session:
+        project = session.exec(select(Project).where(Project.slug == slug)).one()
+        return project.last_scan_at, project.last_scanned_head
+
+
+def test_an_ok_forge_run_is_not_the_last_scan(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    """Plan 84, decision R7: it fetched GitHub data; it scanned no commit."""
+    root = local_project(portal, env, "demo")
+    first = first_scan(portal, "demo")
+    assert "coverage" in first["summary"]
+    scanned_at, scanned_head = _scan_marks("demo")
+    assert scanned_at and scanned_head
+    commit(root, "x = 2\n")  # HEAD moves: the forge run must not record it
+
+    run = wait_run(portal, "demo", _forge_request(portal, "demo"))
+
+    assert (run["status"], run["trigger"], run["kind"]) == ("ok", "forge", "scan")
+    assert runner_flags(scanner.calls()[-1]) == ["--github-only"]
+    assert "coverage" not in run["summary"]  # no hourly point on the chart
+    assert _scan_marks("demo") == (scanned_at, scanned_head)
+    listed = portal.get("/api/projects/demo").json()
+    assert listed["last_scan_at"] == scanned_at
+
+
 def test_a_request_that_would_spend_needs_may_spend(
     portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
 ) -> None:

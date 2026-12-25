@@ -46,6 +46,7 @@ from whygraph.db.models.core import (
     CoreRename,
     CoreState,
 )
+from whygraph.db.models.discussion_doc import DiscussionDoc
 from whygraph.db.models.forge_crawl_state import ForgeCrawlState
 from whygraph.db.models.imported_actor import ImportedActor
 from whygraph.db.models.imported_chat import ImportedChat
@@ -76,6 +77,7 @@ __all__ = [
     "CoreFile",
     "CoreRename",
     "CoreState",
+    "DiscussionDoc",
     "ForgeCrawlState",
     "ImportedActor",
     "ImportedChat",

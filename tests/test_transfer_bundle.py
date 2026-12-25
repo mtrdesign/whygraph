@@ -1185,6 +1185,7 @@ NOT_TRANSFERRED: dict[str, str] = {
     "note_suggest_run": "run bookkeeping; its ids mean nothing on the target (plan 72)",
     "note_suggestion": "quotes of the source repository stay there (plan 72)",
     "commit_embedding": "derived vectors; the target's own sync rebuilds them (plan 75)",
+    "discussion_doc": "derived search text; the target's forge crawl rebuilds it (plan 84)",
 }
 """Tables that never travel, with why."""
 

@@ -54,7 +54,14 @@ from sqlmodel import col, delete, select
 
 from whygraph.db import get_session
 from whygraph.db.discussion_index import issue_docs, pr_docs, replace_docs
-from whygraph.db.forge_links import pr_commit_rows, replace_pr_commits
+from whygraph.db.forge_links import (
+    issue_mention_texts,
+    mentioned_numbers,
+    pr_commit_rows,
+    pr_mention_texts,
+    replace_mentions,
+    replace_pr_commits,
+)
 from whygraph.db.models.forge_crawl_state import ForgeCrawlState
 from whygraph.db.models.issue import Issue as IssueRow
 from whygraph.db.models.milestone import Milestone as MilestoneRow
@@ -288,6 +295,7 @@ class GitHubCrawler(Crawler):
 
         # (c) rows in short chunked transactions, then the state last
         fetched_at = datetime.now(timezone.utc).isoformat()
+        forge_repo = (self._client.owner, self._client.name)
         pr_new = pr_upd = is_new = is_upd = 0
         for chunk in _chunks(prs, WRITE_CHUNK):
             with get_session() as session:
@@ -299,6 +307,7 @@ class GitHubCrawler(Crawler):
                     force=force_pr,
                     private=private,
                     docs=self._docs,
+                    repo=forge_repo,
                 )
             pr_new, pr_upd = pr_new + n, pr_upd + u
         for chunk in _chunks(issues, WRITE_CHUNK):
@@ -310,6 +319,7 @@ class GitHubCrawler(Crawler):
                     fetched_at=fetched_at,
                     force=force_issue,
                     docs=self._docs,
+                    repo=forge_repo,
                 )
             is_new, is_upd = is_new + n, is_upd + u
         with get_session() as session:
@@ -365,6 +375,7 @@ class GitHubCrawler(Crawler):
             plus ``" · M PRs pending (rate limit)"`` or
             ``" · thread pass stopped: <error>"`` when it stopped.
         """
+        forge_repo = (self._client.owner, self._client.name)
         with get_session() as session:
             numbers = list(
                 session.exec(
@@ -391,12 +402,14 @@ class GitHubCrawler(Crawler):
             for result in run:
                 batch.append(result)
                 if len(batch) >= THREAD_BATCH:
-                    synced += _write_threads(batch, private, self._docs)
+                    synced += _write_threads(
+                        batch, private, self._docs, repo=forge_repo
+                    )
                     batch = []
         except Exception as exc:  # noqa: BLE001 - the thread pass never fails the crawl
             error = exc
         if batch:
-            synced += _write_threads(batch, private, self._docs)
+            synced += _write_threads(batch, private, self._docs, repo=forge_repo)
         suffix = f" · threads: {synced} PRs synced"
         if error is not None:
             suffix += f" · thread pass stopped: {error}"
@@ -448,6 +461,7 @@ def _upsert_prs(
     private: bool,
     force: bool = False,
     docs: _DocIndex | None = None,
+    repo: tuple[str, str] | None = None,
 ) -> tuple[int, int]:
     """Write new and changed PRs; return ``(new, updated)``.
 
@@ -456,7 +470,8 @@ def _upsert_prs(
     ``review_threads``: an updated row keeps the stored threads (a transient
     row would carry the ``'[]'`` default), and every written row gets the
     sync flag from :func:`_set_thread_sync`. Every written row also gets
-    its search rows through ``docs``, the kept threads included.
+    its search rows through ``docs``, the kept threads included, and its
+    ``forge_mention`` rows; ``repo`` is ``(owner, name)`` for the URLs there.
     """
     docs = docs or _DocIndex()
     new = updated = 0
@@ -493,6 +508,7 @@ def _upsert_prs(
                 head_sha=row.head_sha,
             ),
         )
+        _write_pr_mentions(session, row, repo)
         for issue_number in dict.fromkeys(pr.closing_issue_numbers):
             session.add(
                 PRIssueLink(
@@ -502,6 +518,27 @@ def _upsert_prs(
                 )
             )
     return new, updated
+
+
+def _write_pr_mentions(
+    session, row: PullRequestRow, repo: tuple[str, str] | None
+) -> None:
+    """Replace a PR's ``forge_mention`` rows from the row as it is stored."""
+    texts = pr_mention_texts(
+        body=row.body,
+        comments=row.comments,
+        review_summaries=row.review_summaries,
+        review_threads=row.review_threads,
+    )
+    numbers = mentioned_numbers(texts, repo=repo, own=row.number)
+    replace_mentions(session, "pr", str(row.number), numbers)
+
+
+def _write_issue_mentions(session, row: IssueRow, repo: tuple[str, str] | None) -> None:
+    """Replace an issue's ``forge_mention`` rows from the row as it is stored."""
+    texts = issue_mention_texts(body=row.body, comments=row.comments)
+    numbers = mentioned_numbers(texts, repo=repo, own=row.number)
+    replace_mentions(session, "issue", str(row.number), numbers)
 
 
 def _set_thread_sync(row: PullRequestRow) -> PullRequestRow:
@@ -524,12 +561,14 @@ def _write_threads(
     results: list[tuple[int, tuple[ReviewThreadDC, ...] | None]],
     private: bool,
     docs: _DocIndex | None = None,
+    repo: tuple[str, str] | None = None,
 ) -> int:
     """Store one group of thread-pass results in one transaction; return the count.
 
     A not-found PR (``None``) is stored with no threads; either way the row
     is marked synced. A PR whose row is gone is skipped. The row's search
-    rows are written again through ``docs``, with the new threads.
+    rows are written again through ``docs``, with the new threads, and so are
+    its ``forge_mention`` rows.
     """
     docs = docs or _DocIndex()
     written = 0
@@ -542,6 +581,7 @@ def _write_threads(
             row.review_threads_synced = 1
             session.add(row)
             docs.pr(session, row)
+            _write_pr_mentions(session, row, repo)
             written += 1
     return written
 
@@ -554,11 +594,13 @@ def _upsert_issues(
     fetched_at: str,
     force: bool = False,
     docs: _DocIndex | None = None,
+    repo: tuple[str, str] | None = None,
 ) -> tuple[int, int]:
     """Write new and changed issues; return ``(new, updated)``.
 
     ``force`` rewrites rows whose ``updated_at`` is unchanged (a fields backfill).
-    Every written row also gets its search rows through ``docs``.
+    Every written row also gets its search rows through ``docs`` and its
+    ``forge_mention`` rows; ``repo`` is ``(owner, name)`` for the URLs there.
     """
     docs = docs or _DocIndex()
     new = updated = 0
@@ -567,11 +609,13 @@ def _upsert_issues(
             row = _issue_to_row(issue, fetched_at=fetched_at)
             session.add(row)
             docs.issue(session, row)
+            _write_issue_mentions(session, row, repo)
             new += 1
         elif force or stored[issue.number] != issue.updated_at:
             row = _issue_to_row(issue, fetched_at=fetched_at)
             session.merge(row)
             docs.issue(session, row)
+            _write_issue_mentions(session, row, repo)
             updated += 1
     return new, updated
 

@@ -743,3 +743,78 @@ def test_a_failed_tag_listing_keeps_the_rows_and_the_crawl(
 
     assert crawler.error is None
     assert set(_tags()) == {"v1"}
+
+
+# --------------------------------------------------------------------------- #
+# forge_mention (plan 85, 5.2)
+# --------------------------------------------------------------------------- #
+
+_MENTION_BODY = (
+    "see https://github.com/acme/rocket/pull/7 and https://github.com/acme/other/pull/8"
+)
+
+
+def _mentions() -> list[tuple[str, int]]:
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT c.subject, m.dst_number FROM forge_mention m "
+            "JOIN \"commit\" c ON c.sha = m.src_ref WHERE m.src_kind = 'commit' "
+            "ORDER BY c.subject, m.dst_number"
+        )
+        return [tuple(row) for row in rows.all()]
+
+
+def _commit_messages(root: Path, name: str, *messages: str) -> None:
+    (root / name).write_text(name)
+    _git(root, "add", name)
+    _git(root, "commit", "-q", *(arg for m in messages for arg in ("-m", m)))
+
+
+def test_a_new_commit_writes_its_mentions_once(repo_root: Path) -> None:
+    _commit_messages(repo_root, "m.txt", "fix (#5)", _MENTION_BODY)
+    forge_repo = ("Acme", "Rocket")
+    GitCrawler(
+        Progress(), repository=Repository(repo_root), forge_repo=forge_repo
+    ).run()
+    assert _mentions() == [("fix (#5)", 5), ("fix (#5)", 7)]
+
+    with get_session() as session:
+        session.connection().exec_driver_sql("DELETE FROM forge_mention")
+    _commit_messages(repo_root, "n.txt", "next #6")
+    crawler = GitCrawler(
+        Progress(), repository=Repository(repo_root), forge_repo=forge_repo
+    )
+    crawler.run()
+
+    assert crawler.error is None
+    assert _mentions() == [("next #6", 6)]  # the existing commit writes none
+
+
+def test_without_a_forge_repo_only_the_hash_form_is_read(repo_root: Path) -> None:
+    _commit_messages(repo_root, "m.txt", "fix (#5)", _MENTION_BODY)
+    GitCrawler(Progress(), repository=Repository(repo_root)).run()
+    assert _mentions() == [("fix (#5)", 5)]
+
+
+def test_mentions_are_written_after_the_commit_walk(
+    repo_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The walk runs one git call per new commit: no write lock across them."""
+    _commit_messages(repo_root, "m.txt", "#1")
+    _commit_messages(repo_root, "n.txt", "#2")
+    order: list[str] = []
+    repository = Repository(repo_root)
+    file_changes = repository.commit_file_changes
+    monkeypatch.setattr(
+        repository,
+        "commit_file_changes",
+        lambda dc: order.append("git") or file_changes(dc),
+    )
+    monkeypatch.setattr(
+        "whygraph.scan.git_crawler.add_mentions",
+        lambda *args: order.append("write"),
+    )
+
+    GitCrawler(Progress(), repository=repository).run()
+
+    assert order == ["git"] * 5 + ["write"] * 5

@@ -1437,3 +1437,78 @@ def test_a_dropped_index_does_not_fail_the_crawl(
     assert caplog.text.count("could not write the discussion index") == 1
     # Neither the statement nor a parameter: they hold the discussion's text.
     assert "secretword" not in caplog.text and "INSERT" not in caplog.text
+
+
+# ---- forge_mention (plan 85, 5.2) -----------------------------------------
+
+
+def mention_table() -> list[tuple[str, str, int]]:
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT src_kind, src_ref, dst_number FROM forge_mention "
+            "ORDER BY src_kind, src_ref, dst_number"
+        )
+        return [tuple(row) for row in rows.all()]
+
+
+def clear_mentions() -> None:
+    with get_session() as session:
+        session.connection().exec_driver_sql("DELETE FROM forge_mention")
+
+
+# The fake client is Acme/Widgets; the URL's letter case differs.
+_URL = "https://github.com/acme/widgets/issues/"
+_OTHER = "https://github.com/acme/other/issues/99"
+
+
+def test_the_crawl_writes_mentions_for_new_and_updated_prs(
+    whygraph_db_initialized: Path,
+) -> None:
+    pr = pr_dc(
+        1,
+        T0,
+        title="not read #90",
+        body=f"#1 is me, see #2 and {_URL}3 not {_OTHER}",
+        comments=(cm("dev", "#4"), cm("ci[bot]", "#91", bot=True)),
+        review_summaries=(Review("dev", "APPROVED", T0, body="#5"),),
+    )
+    client = FakeClient(prs=[pr])
+    crawl(client)
+    assert mention_table() == [("pr", "1", n) for n in (2, 3, 4, 5)]
+
+    client.pull_requests.prs = [pr_dc(1, T1, body="now #6")]
+    crawl(client)
+    assert mention_table() == [("pr", "1", 6)]
+
+
+def test_the_thread_pass_adds_thread_mentions_and_keeps_the_others(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(1, T0, body="#2", review_threads_total=1)])
+    client.pull_requests.threads = {1: (thread(cm("dev", f"#3 {_URL}4")),)}
+    crawl(client)
+    assert mention_table() == [("pr", "1", n) for n in (2, 3, 4)]
+
+    # A re-read keeps the stored threads, so their mentions stay too.
+    client.pull_requests.prs = [pr_dc(1, T1, body="#5", review_threads_total=1)]
+    client.pull_requests.thread_pass_kw = {"stop_after": 0}
+    crawl(client)
+    assert mention_table() == [("pr", "1", n) for n in (3, 4, 5)]
+
+
+def test_the_crawl_writes_issue_mentions_and_skips_an_unchanged_issue(
+    whygraph_db_initialized: Path,
+) -> None:
+    body = f"#7 is me, {_URL}8 not {_OTHER}"
+    issue = issue_dc(7, T0, title="#90", body=body, comments=(cm("dev", "#9"),))
+    client = FakeClient(issues=[issue])
+    crawl(client)
+    assert mention_table() == [("issue", "7", 8), ("issue", "7", 9)]
+
+    clear_mentions()
+    crawl(client)
+    assert mention_table() == []
+
+    client.issues.issues = [issue_dc(7, T1, body="#10")]
+    crawl(client)
+    assert mention_table() == [("issue", "7", 10)]

@@ -45,6 +45,7 @@ _ALLOWED_TABLES = frozenset(
         "issue",
         "pr_issue_link",
         "pr_commit",
+        "forge_mention",
         "author",
         "milestone",
         "tag",
@@ -244,6 +245,10 @@ pr_commit — pr_number, sha, role ('commit'|'merge'|'head'). Count a PR's
   commits with role = 'commit'; use COUNT(DISTINCT sha) across roles; join a
   squash merge to the default branch with role = 'merge'. At most 250 commits
   per PR are listed.
+
+forge_mention - src_kind ('pr'|'issue'|'commit'), src_ref, dst_number. A
+  number that is no stored PR or issue can occur; join to pull_request or issue
+  before you count. CAST(src_ref AS INTEGER) for a 'pr' or 'issue' source.
 
 author — resolved contributor identities, ONE ROW PER HUMAN. Built by the
   scan's author phase from evidence only (git mailmap, GitHub's own

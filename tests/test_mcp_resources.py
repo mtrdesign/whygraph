@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from whygraph.db import get_session
-from whygraph.db.forge_links import rebuild_pr_commits
+from whygraph.db.forge_links import rebuild_mentions, rebuild_pr_commits
 from whygraph.db.models import Author, Commit, Issue, PRIssueLink, PullRequest
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.resources import (
@@ -431,6 +431,109 @@ def test_issue_resource_carries_comments_and_nested_stays_compact(
     assert direct["omitted"] == {"comments": 10, "comment_chars": 5}
     assert nested["number"] == 56
     assert "comments" not in nested and "omitted" not in nested
+
+
+def _keys_before(payload: dict, key: str) -> list[str]:
+    keys = list(payload)
+    return keys[keys.index(key) - 2 : keys.index(key)]
+
+
+def test_mentions_both_ways_and_key_order(whygraph_db_initialized: Path) -> None:
+    """Plan 85 criterion 5: a PR body, a thread comment and a commit message."""
+    own, other = "a" * 40, "b" * 40
+    with get_session() as session:
+        session.add(_db_issue(number=60))
+        session.add(_db_pr(number=61, body="Part of #60, see #99999."))
+        threaded = _db_pr(
+            number=62,
+            body=None,
+            commit_titles=json.dumps([{"oid": own, "messageHeadline": "h"}]),
+        )
+        threaded.review_threads = json.dumps(
+            [_review_thread("a.py", "is this #60?", "see #61 and #62")]
+        )
+        session.add(threaded)
+        session.add(_db_commit(own, subject="squash (#62)", body="Fixes #60"))
+        session.add(_db_commit(other, subject="follow up", body="Refs #60, #62"))
+        session.flush()
+        rebuild_pr_commits(session.connection())
+        rebuild_mentions(session.connection())
+
+    issue = _issue_resource(60)["issue"]
+    assert issue["mentions"] == []
+    assert issue["mentioned_by"][:2] == [
+        {"kind": "pr", "number": 62, "title": "A pull request", "state": "merged"},
+        {"kind": "pr", "number": 61, "title": "A pull request", "state": "merged"},
+    ]
+    # Commits follow; an issue has no commits of its own to leave out.
+    assert sorted(m["sha"] for m in issue["mentioned_by"][2:]) == [own, other]
+    assert _keys_before(issue, "comments") == ["mentions", "mentioned_by"]
+
+    pr = _pr_resource(62)["pull_request"]
+    assert [(m["kind"], m["number"]) for m in pr["mentions"]] == [
+        ("pr", 61),
+        ("issue", 60),
+    ]
+    # Its own commit names it and is left out.
+    assert pr["mentioned_by"] == [
+        {"kind": "commit", "sha": other, "subject": "follow up"}
+    ]
+    assert _keys_before(pr, "commit_titles") == ["mentions", "mentioned_by"]
+
+    # A number with no stored row is left out.
+    assert [m["number"] for m in _pr_resource(61)["pull_request"]["mentions"]] == [60]
+
+
+def test_mentions_are_empty_lists_and_nested_items_have_none(
+    whygraph_db_initialized: Path,
+) -> None:
+    with get_session() as session:
+        session.add(_db_issue(number=70))
+        session.add(_db_pr(number=71))
+        session.add(PRIssueLink(pr_number=71, issue_number=70, link_kind="closes"))
+
+    pr = _pr_resource(71)
+    issue = _issue_resource(70)
+
+    for item in (pr["pull_request"], issue["issue"]):
+        assert item["mentions"] == [] and item["mentioned_by"] == []
+    for item in (pr["closing_issues"][0], issue["closing_prs"][0]):
+        assert "mentions" not in item and "mentioned_by" not in item
+
+
+def test_mentions_cap_order_and_missing_numbers(
+    whygraph_db_initialized: Path,
+) -> None:
+    """At most 20, highest number first, then commits newest first."""
+    with get_session() as session:
+        # #500-#504 are named and not stored: they take no place under the cap.
+        named = [*range(500, 505), *range(100, 125), 80]
+        session.add(_db_pr(number=80, body=" ".join(f"#{n}" for n in named)))
+        for n in range(100, 125):
+            session.add(_db_issue(number=n))
+        session.add(_db_issue(number=90))
+        for n in range(200, 218):
+            session.add(_db_pr(number=n, body="#90"))
+        # The newest instant is written with an offset that sorts lower as text.
+        for n, when in enumerate(
+            [
+                "2026-01-01T00:00:00+00:00",
+                "2026-03-01T23:00:00+00:00",
+                "2026-03-02T01:00:00+00:00",
+                "2026-03-01T22:00:00-05:00",
+            ]
+        ):
+            session.add(_db_commit(str(n) * 40, committed_at=when, body="#90"))
+        session.flush()
+        rebuild_mentions(session.connection())
+
+    mentions = _pr_resource(80)["pull_request"]["mentions"]
+    assert [m["number"] for m in mentions] == list(range(124, 104, -1))
+
+    mentioned_by = _issue_resource(90)["issue"]["mentioned_by"]
+    assert len(mentioned_by) == 20
+    assert [m["number"] for m in mentioned_by[:18]] == list(range(217, 199, -1))
+    assert [m["sha"][0] for m in mentioned_by[18:]] == ["3", "2"]
 
 
 def test_issue_resource_not_found(whygraph_db_initialized: Path) -> None:

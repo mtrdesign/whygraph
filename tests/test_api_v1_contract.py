@@ -82,7 +82,7 @@ from whygraph.api_v1 import (
 )
 from whygraph.core.context import use_project
 from whygraph.db import get_session
-from whygraph.db.forge_links import rebuild_pr_commits
+from whygraph.db.forge_links import rebuild_mentions, rebuild_pr_commits
 from whygraph.db.models import Issue, PRIssueLink, PullRequest
 from whygraph.portal.platform_client import PlatformHttp, PlatformRefused
 
@@ -240,6 +240,7 @@ def world(v1: V1World, generator: type[_Generator], monkeypatch) -> V1World:  # 
         )
         session.flush()
         rebuild_pr_commits(session.connection())
+        rebuild_mentions(session.connection())
     return v1
 
 

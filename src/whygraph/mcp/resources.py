@@ -6,9 +6,10 @@ costs:
 
 * ``whygraph://commit/{sha}`` — a scanned commit and the pull requests
   that contain it.
-* ``whygraph://pr/{number}`` — a pull request and the issues it closes.
-* ``whygraph://issue/{number}`` — an issue and the pull requests that
-  close it.
+* ``whygraph://pr/{number}`` — a pull request, the issues it closes and
+  what it mentions and is mentioned by.
+* ``whygraph://issue/{number}`` — an issue, the pull requests that close it
+  and what it mentions and is mentioned by.
 * ``whygraph://repo/overview`` — counts, scan-freshness timestamps,
   LLM-description coverage, and the top-10 commit authors.
 
@@ -54,7 +55,7 @@ from pathlib import Path
 from typing import Callable
 
 from mcp.server.fastmcp import FastMCP
-from sqlalchemy import func, or_
+from sqlalchemy import Integer, cast, func, or_
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
 
@@ -73,6 +74,7 @@ from whygraph.db.models import (
     Commit,
     CommitFileChange,
     ForgeCrawlState,
+    ForgeMention,
     Issue,
     Milestone,
     PrCommit,
@@ -111,6 +113,9 @@ _log = logging.getLogger(__name__)
 _DISCUSSION_BODY_MAX_CHARS = 1000
 """Characters of a review summary, review-thread comment or issue comment a
 resource keeps (conversation comments keep :data:`PROSE_BODY_MAX_CHARS`)."""
+
+_MENTIONS_MAX = 20
+"""The most entries of a ``mentions`` or ``mentioned_by`` list."""
 
 _DB_UNSCANNED_MESSAGE = (
     "WhyGraph DB is missing or unscanned — scan from the WhyGraph portal first"
@@ -196,7 +201,12 @@ def _hydrate_threads(raw: str | None) -> tuple[list[dict], int, int]:
     return out, cut, clipped
 
 
-def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
+def _hydrate_pr(
+    pr: PullRequest,
+    *,
+    nested: bool = False,
+    mentions: dict[str, list[dict]] | None = None,
+) -> dict:
     """Serialize a :class:`PullRequest` row to a JSON-ready dict.
 
     Parameters
@@ -209,6 +219,9 @@ def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
         row stays compact inside another resource's payload. Direct reads
         of ``whygraph://pr/{number}`` use ``nested=False`` and include them
         decoded as lists.
+    mentions : dict, optional
+        The ``mentions`` and ``mentioned_by`` lists of :func:`_mentions_for`,
+        for a top-level pull request. They go before ``commit_titles``.
 
     Notes
     -----
@@ -239,6 +252,7 @@ def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
         "author": pr.author,
         "html_url": pr.html_url,
         "labels": _json_list(pr.labels),
+        **(mentions or {}),
     }
     if not nested:
         payload["commit_titles"] = _json_list(pr.commit_titles)
@@ -265,7 +279,12 @@ def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
     return payload
 
 
-def _hydrate_issue(issue: Issue, *, nested: bool = False) -> dict:
+def _hydrate_issue(
+    issue: Issue,
+    *,
+    nested: bool = False,
+    mentions: dict[str, list[dict]] | None = None,
+) -> dict:
     """Serialize an :class:`Issue` row to a JSON-ready dict.
 
     Parameters
@@ -279,6 +298,9 @@ def _hydrate_issue(issue: Issue, *, nested: bool = False) -> dict:
         :data:`PR_COMMENTS_MAX`, each clipped to
         :data:`_DISCUSSION_BODY_MAX_CHARS`, with ``omitted`` counting what
         was cut when anything was.
+    mentions : dict, optional
+        The ``mentions`` and ``mentioned_by`` lists of :func:`_mentions_for`,
+        for a top-level issue. They go before ``comments``.
     """
     payload: dict = {
         "number": issue.number,
@@ -291,6 +313,7 @@ def _hydrate_issue(issue: Issue, *, nested: bool = False) -> dict:
         "author": issue.author,
         "html_url": issue.html_url,
         "labels": _json_list(issue.labels),
+        **(mentions or {}),
     }
     if not nested:
         comments = _json_list(issue.comments)
@@ -341,6 +364,83 @@ def _closing_prs_for_issue(session: Session, issue_number: int) -> list[PullRequ
         select(PullRequest).where(col(PullRequest.number).in_(pr_numbers))
     ).all()
     return sorted(prs, key=lambda pr: pr.number)
+
+
+def _mention_items(session: Session, numbers, own: int) -> list[dict]:
+    """The stored PRs and issues among ``numbers``, highest number first.
+
+    ``numbers`` is a subquery, so any count of mentions costs two queries. A
+    number with no stored row, and ``own``, take no place under the cap.
+    """
+    items: dict[int, dict] = {}
+    for kind, model in (("issue", Issue), ("pr", PullRequest)):
+        rows = session.exec(
+            select(model.number, model.title, model.state)
+            .where(col(model.number).in_(numbers))
+            .where(model.number != own)
+            .order_by(col(model.number).desc())
+            .limit(_MENTIONS_MAX)
+        ).all()
+        for number, title, state in rows:
+            items[number] = {
+                "kind": kind,
+                "number": number,
+                "title": title,
+                "state": state,
+            }
+    return [items[number] for number in sorted(items, reverse=True)][:_MENTIONS_MAX]
+
+
+def _mentions_for(session: Session, number: int, *, kind: str) -> dict[str, list[dict]]:
+    """What one pull request or issue names, and what names it.
+
+    Parameters
+    ----------
+    session : Session
+        An open session on the project database.
+    number : int
+        The pull request's or issue's number.
+    kind : str
+        ``"pr"`` or ``"issue"``, the item's own kind.
+
+    Returns
+    -------
+    dict[str, list[dict]]
+        ``mentions`` (what the item's own text names) and ``mentioned_by``,
+        each at most :data:`_MENTIONS_MAX` long. Pull requests and issues are
+        ``{kind, number, title, state}``, highest number first; in
+        ``mentioned_by`` the commits follow them as ``{kind, sha, subject}``,
+        newest first. A pull request's ``mentioned_by`` leaves out its own
+        commits.
+    """
+    named = select(ForgeMention.dst_number).where(
+        ForgeMention.src_kind == kind, ForgeMention.src_ref == str(number)
+    )
+    # ``src_ref`` is text, and only a 'pr' or 'issue' row holds a number there.
+    namers = select(cast(ForgeMention.src_ref, Integer)).where(
+        ForgeMention.dst_number == number,
+        col(ForgeMention.src_kind).in_(("pr", "issue")),
+    )
+    mentioned_by = _mention_items(session, namers, number)
+    commits = (
+        select(Commit.sha, Commit.subject)
+        .join(ForgeMention, col(ForgeMention.src_ref) == col(Commit.sha))
+        .where(ForgeMention.src_kind == "commit", ForgeMention.dst_number == number)
+        # ``julianday``: the stored timestamps carry different offsets.
+        .order_by(func.julianday(Commit.committed_at).desc(), col(Commit.sha))
+        .limit(_MENTIONS_MAX - len(mentioned_by))
+    )
+    if kind == "pr":
+        own = select(PrCommit.sha).where(PrCommit.pr_number == number)
+        commits = commits.where(col(Commit.sha).not_in(own))
+    mentioned_by += [
+        {"kind": "commit", "sha": sha, "subject": subject}
+        for sha, subject in session.exec(commits).all()
+    ]
+    return {
+        "mentions": _mention_items(session, named, number),
+        "mentioned_by": mentioned_by,
+    }
 
 
 # ---- linked projects -----------------------------------------------------
@@ -480,7 +580,9 @@ def _pr_resource(number: int) -> dict:
                 return {"error": "not_found", "number": number}
             issues = _closing_issues_for_pr(session, number)
             return {
-                "pull_request": _hydrate_pr(pr),
+                "pull_request": _hydrate_pr(
+                    pr, mentions=_mentions_for(session, number, kind="pr")
+                ),
                 "closing_issues": [
                     _hydrate_issue(issue, nested=True) for issue in issues
                 ],
@@ -510,7 +612,9 @@ def _issue_resource(number: int) -> dict:
                 return {"error": "not_found", "number": number}
             prs = _closing_prs_for_issue(session, number)
             return {
-                "issue": _hydrate_issue(issue),
+                "issue": _hydrate_issue(
+                    issue, mentions=_mentions_for(session, number, kind="issue")
+                ),
                 "closing_prs": [_hydrate_pr(pr, nested=True) for pr in prs],
             }
     except OperationalError as exc:
@@ -2632,7 +2736,8 @@ def register(mcp: FastMCP) -> None:
         description=(
             "A pull request and the issues it closes. Includes "
             "`commit_titles`, review summaries, review threads on every "
-            "file, and `comments` (capped, `omitted` counts cuts)."
+            "file, `comments` (capped, `omitted` counts cuts), and "
+            "`mentions` / `mentioned_by` (the numbers it names and what names it)."
         ),
         mime_type="application/json",
     )(_pr_resource)
@@ -2640,8 +2745,9 @@ def register(mcp: FastMCP) -> None:
         "whygraph://issue/{number}",
         name="whygraph_issue",
         description=(
-            "An issue, its comments (capped, `omitted` counts cuts) and the "
-            "pull requests that close it."
+            "An issue, its comments (capped, `omitted` counts cuts), the "
+            "pull requests that close it, and `mentions` / `mentioned_by` "
+            "(the numbers it names and what names it)."
         ),
         mime_type="application/json",
     )(_issue_resource)

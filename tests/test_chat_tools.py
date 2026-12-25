@@ -34,7 +34,7 @@ from whygraph.chat.tools import (
 from whygraph.core.config import ChatConfig, Config
 from whygraph.db import engine as db_engine
 from whygraph.db import ensure_initialized
-from whygraph.db.forge_links import rebuild_pr_commits
+from whygraph.db.forge_links import rebuild_mentions, rebuild_pr_commits
 from whygraph.mcp.evidence import EvidenceResult
 
 # ---------------------------------------------------------------------------
@@ -1752,6 +1752,46 @@ def test_get_pr_drops_the_stored_trusted_flag(searchable_history: Path) -> None:
 
     assert '"ok"' in raw and '"q"' in raw
     assert "trusted" not in raw
+
+
+def test_get_pr_and_get_issue_carry_mentions_both_ways(
+    searchable_history: Path,
+) -> None:
+    from whygraph.db import get_session
+    from whygraph.db.models import Issue
+
+    with get_session() as session:
+        session.add(
+            Issue(
+                number=39,
+                title="the dropdown resets",
+                body="Fixed by #38?",
+                state="open",
+                created_at="2026-07-01T00:00:00+00:00",
+                updated_at="2026-07-04T00:00:00+00:00",
+                author="dev",
+                html_url="https://example.invalid/issue/39",
+                labels="[]",
+                fetched_at="2026-07-30T00:00:00+00:00",
+            )
+        )
+        session.flush()
+        rebuild_mentions(session.connection())
+        session.commit()
+    registry = ToolRegistry(max_rationale_generations=0)
+
+    pr = _result(registry, "get_pr", number=38)["pull_request"]
+    issue = _result(registry, "get_issue", number=39)["issue"]
+
+    assert pr["mentioned_by"] == [
+        {"kind": "issue", "number": 39, "title": "the dropdown resets", "state": "open"}
+    ]
+    assert [(m["kind"], m["number"]) for m in issue["mentions"]] == [("pr", 38)]
+    assert pr["mentions"] == [] and issue["mentioned_by"] == []
+    keys = list(pr)
+    assert keys.index("mentioned_by") + 1 == keys.index("commit_titles")
+    keys = list(issue)
+    assert keys.index("mentioned_by") + 1 == keys.index("comments")
 
 
 def test_find_changes_matches_description_content_case_insensitively(

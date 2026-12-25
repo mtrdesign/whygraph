@@ -249,6 +249,7 @@ def test_the_allowlist_is_a_literal_not_derived() -> None:
         "issue",
         "pr_issue_link",
         "pr_commit",
+        "forge_mention",
         "author",
         "milestone",
         "tag",
@@ -276,6 +277,24 @@ def test_commits_can_be_counted_for_each_pull_request(stats_db: Path) -> None:
     )
     assert "error" not in result, result
     assert result["rows"] == [[1, 2]]
+
+
+def test_mentions_are_readable_and_described(stats_db: Path) -> None:
+    conn = sqlite3.connect(stats_db)
+    conn.executemany(
+        "INSERT INTO forge_mention VALUES (?, ?, ?)",
+        [("pr", "1", 5), ("commit", "a1", 5)],
+    )
+    conn.commit()
+    conn.close()
+    result = run_stats_query(
+        "SELECT src_kind, count(*) FROM forge_mention WHERE dst_number = 5 "
+        "GROUP BY src_kind ORDER BY src_kind",
+        db_path=stats_db,
+    )
+    assert "error" not in result, result
+    assert result["rows"] == [["commit", 1], ["pr", 1]]
+    assert "forge_mention - src_kind ('pr'|'issue'|'commit')" in stats_sql._SCHEMA_DOC
 
 
 def test_the_database_is_byte_identical_after_every_hostile_query(

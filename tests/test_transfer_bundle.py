@@ -1170,6 +1170,7 @@ NOT_TRANSFERRED: dict[str, str] = {
     "issue": "rebuilt by the target's forge crawl",
     "milestone": "rebuilt by the target's forge crawl",
     "pr_issue_link": "rebuilt by the target's forge crawl",
+    "pr_commit": "rebuilt by the target's forge crawl",
     "pr_origin_skip": "the target's own crawl bookkeeping",
     "forge_crawl_state": "the target's own crawl bookkeeping",
     "project_import": "target-side import log",

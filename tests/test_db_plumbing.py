@@ -41,6 +41,7 @@ SQLMODEL_TABLES = {
     "note_suggestion",
     "plan",
     "plan_link",
+    "pr_commit",
     "pr_issue_link",
     "pr_origin_skip",
     "project_import",

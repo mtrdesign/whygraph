@@ -20,6 +20,7 @@ from whygraph.db.models import (
 )
 from whygraph.scan import github_crawler
 from whygraph.scan.github_crawler import GitHubCrawler
+from whygraph.services.git import CommitSummary
 from whygraph.services.github import GitHubError
 from whygraph.services.github.issue import Issue as IssueDC
 from whygraph.services.github.milestones import Milestone as MilestoneDC
@@ -758,6 +759,50 @@ def thread(*comments: Comment, path: str = "a.py", anchor=None, total=None):
 def pr_row(number: int) -> PullRequest:
     with get_session() as session:
         return PullRequest(**session.get(PullRequest, number).model_dump())
+
+
+def _listed(oid: str) -> CommitSummary:
+    return CommitSummary(oid, "x", None, None, None)
+
+
+def pr_commit_table() -> list[tuple[int, str, str]]:
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT pr_number, sha, role FROM pr_commit ORDER BY pr_number, sha, role"
+        )
+        return [tuple(row) for row in rows.all()]
+
+
+def test_the_crawl_writes_pr_commit_for_new_and_updated_prs(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(
+        [pr_dc(1, T0, commits=(_listed("a"),), head_sha="a"), pr_dc(2, T0)]
+    )
+    crawl(client)
+    assert pr_commit_table() == [
+        (1, "a", "commit"),
+        (1, "a", "head"),
+        (2, "head2", "head"),
+    ]
+
+    client.pull_requests.prs = [
+        pr_dc(
+            1,
+            T1,
+            commits=(_listed("b"),),
+            head_sha="b",
+            merge_commit_sha="m",
+        ),
+        pr_dc(2, T0),
+    ]
+    crawl(client)
+    assert pr_commit_table() == [
+        (1, "b", "commit"),
+        (1, "b", "head"),
+        (1, "m", "merge"),
+        (2, "head2", "head"),
+    ]
 
 
 def test_v1_state_forces_full_walk_and_rewrite(whygraph_db_initialized: Path) -> None:

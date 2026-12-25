@@ -75,6 +75,7 @@ from whygraph.db.models import (
     ForgeCrawlState,
     Issue,
     Milestone,
+    PrCommit,
     PRIssueLink,
     Plan,
     PullRequest,
@@ -719,9 +720,9 @@ def _pr_commit_shas(pr: PullRequest) -> set[str]:
 
     The inverse of :func:`whygraph.mcp.evidence._linked_prs`: that function
     asks "which PRs contain this commit", this one asks "which commits does
-    this PR contain". Same three sources — the merge commit, the head commit,
-    and the ``commit_titles`` blob — and the same discipline of comparing
-    ``oid`` exactly rather than scanning the JSON as text.
+    this PR contain", from the PR row itself. Same three sources the
+    ``pr_commit`` table holds — the merge commit, the head commit, and the
+    ``commit_titles`` blob.
     """
     shas = {pr.merge_commit_sha, pr.head_sha}
     shas.update(
@@ -737,17 +738,16 @@ _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 """A full SHA-1 commit id: the only revision text that may reach ``git`` argv."""
 
 _LINK_CHUNK = 100
-"""SHAs per query in :func:`_linked_prs_many` (three bound values each)."""
+"""SHAs (and then PR numbers) per query in :func:`_linked_prs_many`."""
 
 
 def _linked_prs_many(session: Session, shas: set[str]) -> dict[str, list[PullRequest]]:
     """Pull requests per commit, for many commits in a few queries.
 
-    The batched form of :func:`whygraph.mcp.evidence._linked_prs`, with the
-    same three sources (merge commit, head commit, ``commit_titles``): one
-    query per :data:`_LINK_CHUNK` SHAs instead of one per commit, each match
-    confirmed by :func:`_pr_commit_shas` rather than by the ``LIKE`` alone.
-    Only full hex SHAs are looked up, so none needs ``LIKE`` escaping.
+    The batched form of :func:`whygraph.mcp.evidence._linked_prs`, over the
+    same ``pr_commit`` rows: a query per :data:`_LINK_CHUNK` SHAs instead of
+    one per commit, then the PR rows by number. Only full hex SHAs are looked
+    up.
 
     Returns
     -------
@@ -756,24 +756,24 @@ def _linked_prs_many(session: Session, shas: set[str]) -> dict[str, list[PullReq
         contains are absent.
     """
     wanted = sorted(sha for sha in shas if _FULL_SHA.fullmatch(sha))
-    found: dict[int, PullRequest] = {}
+    links: set[tuple[int, str]] = set()
     for start in range(0, len(wanted), _LINK_CHUNK):
         chunk = wanted[start : start + _LINK_CHUNK]
-        stmt = select(PullRequest).where(
-            or_(
-                col(PullRequest.merge_commit_sha).in_(chunk),
-                col(PullRequest.head_sha).in_(chunk),
-                *(col(PullRequest.commit_titles).like(f"%{sha}%") for sha in chunk),
-            )
+        stmt = select(PrCommit.pr_number, PrCommit.sha).where(
+            col(PrCommit.sha).in_(chunk)
         )
+        links.update((number, sha) for number, sha in session.exec(stmt).all())
+    numbers = sorted({number for number, _ in links})
+    found: dict[int, PullRequest] = {}
+    for start in range(0, len(numbers), _LINK_CHUNK):
+        chunk_numbers = numbers[start : start + _LINK_CHUNK]
+        stmt = select(PullRequest).where(col(PullRequest.number).in_(chunk_numbers))
         for pr in session.exec(stmt).all():
             found[pr.number] = pr
-    wanted_set = set(wanted)
     linked: dict[str, list[PullRequest]] = {}
-    for number in sorted(found):
-        pr = found[number]
-        for sha in _pr_commit_shas(pr) & wanted_set:
-            linked.setdefault(sha, []).append(pr)
+    for number, sha in sorted(links):
+        if number in found:
+            linked.setdefault(sha, []).append(found[number])
     return linked
 
 

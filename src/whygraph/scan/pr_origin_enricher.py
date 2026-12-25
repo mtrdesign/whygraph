@@ -12,9 +12,9 @@ refactor-walk).
 Only the squashes that actually lost history are enriched (the *balanced
 gate*, see :func:`_select_candidates`), and the fetch is one targeted
 batched ``git fetch`` carrying only the gated candidates' refspecs — never
-the ``refs/pull/*`` wildcard. No PR↔commit link row is written: the
-association is already carried by the PR's ``commit_titles`` and resolved
-at query time by ``mcp/evidence.py:_linked_prs``.
+the ``refs/pull/*`` wildcard. No PR↔commit link row is written here: the
+association is already in ``pr_commit`` (from the PR's ``commit_titles``) and
+resolved at query time by ``mcp/evidence.py:_linked_prs``.
 
 The recovered commits' diffs and LLM descriptions stay lazy — this crawler
 writes only the ``commit`` row (full message + stats from ``git log``),

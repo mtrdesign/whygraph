@@ -248,6 +248,7 @@ def test_the_allowlist_is_a_literal_not_derived() -> None:
         "pull_request",
         "issue",
         "pr_issue_link",
+        "pr_commit",
         "author",
         "milestone",
         "tag",
@@ -257,6 +258,24 @@ def test_the_allowlist_is_a_literal_not_derived() -> None:
     assert "rationale_cache" not in _ALLOWED_TABLES
     assert "project_note" not in _ALLOWED_TABLES
     assert "project_purpose_run" not in _ALLOWED_TABLES
+
+
+def test_commits_can_be_counted_for_each_pull_request(stats_db: Path) -> None:
+    """Plan 85 criterion 3: ``pr_commit`` is readable through ``role``."""
+    conn = sqlite3.connect(stats_db)
+    conn.executemany(
+        "INSERT INTO pr_commit VALUES (?, ?, ?)",
+        [(1, "a1", "commit"), (1, "a2", "commit"), (1, "a2", "head")],
+    )
+    conn.commit()
+    conn.close()
+    result = run_stats_query(
+        "SELECT pr_number, count(*) FROM pr_commit WHERE role = 'commit' "
+        "GROUP BY pr_number",
+        db_path=stats_db,
+    )
+    assert "error" not in result, result
+    assert result["rows"] == [[1, 2]]
 
 
 def test_the_database_is_byte_identical_after_every_hostile_query(

@@ -15,6 +15,7 @@ import pytest
 
 from whygraph.analyze import AnalyzeError, CommitEvidence, Item, ItemRef, Rationale
 from whygraph.db import get_session
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.db.models import Commit
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.rationale import whygraph_rationale_brief
@@ -2092,6 +2093,8 @@ def test_a_completion_rebuilds_context_commits_that_left_the_evidence(
                 merge_commit_sha=gone,
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
     current = _ring_evidence([9, 1])
     stored = f"{gone} {'09' * 20} {'d' * 40}"  # the last one is in no table
 

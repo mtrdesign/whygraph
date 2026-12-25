@@ -28,6 +28,7 @@ from whygraph.core.config import Config
 from whygraph.core.context import ProjectContext, use_project
 from whygraph.db import get_session
 from whygraph.db.engine import get_engine
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.db.models import (
     Commit,
     CommitFileChange,
@@ -526,6 +527,8 @@ def _squash_pr(feature: str, *, merge_commit_sha: str | None, number: int = 7) -
                 commit_titles=json.dumps([{"oid": feature, "title": "feature"}]),
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
 
 
 def test_subset_removed_reachable(repo: Path) -> None:

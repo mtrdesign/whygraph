@@ -34,6 +34,7 @@ from whygraph.chat.tools import (
 from whygraph.core.config import ChatConfig, Config
 from whygraph.db import engine as db_engine
 from whygraph.db import ensure_initialized
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.mcp.evidence import EvidenceResult
 
 # ---------------------------------------------------------------------------
@@ -1533,6 +1534,8 @@ def seeded_history(chat_repo: Path):
                 fetched_at="2026-07-30T00:00:00+00:00",
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
         session.commit()
     return chat_repo
 
@@ -1708,6 +1711,8 @@ def searchable_history(chat_repo: Path):
                 fetched_at="2026-07-30T00:00:00+00:00",
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
         session.commit()
     return chat_repo
 
@@ -2936,6 +2941,8 @@ def released(chat_repo: Path, monkeypatch: pytest.MonkeyPatch):
         )
         session.add(_issue(20, state="closed", closed_at="2026-03-03T13:00:00Z"))
         session.add(PRIssueLink(pr_number=51, issue_number=20, link_kind="closes"))
+        session.flush()
+        rebuild_pr_commits(session.connection())
         session.commit()
     return SimpleNamespace(root=chat_repo, shas=shas)
 

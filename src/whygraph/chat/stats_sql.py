@@ -44,6 +44,7 @@ _ALLOWED_TABLES = frozenset(
         "pull_request",
         "issue",
         "pr_issue_link",
+        "pr_commit",
         "author",
         "milestone",
         "tag",
@@ -238,6 +239,11 @@ milestone — number INTEGER PK · title, description, state TEXT
 tag — name TEXT PK · sha TEXT · tagged_at TEXT NULL · subject TEXT NULL
 
 pr_issue_link — pr_number, issue_number, link_kind ('closes')
+
+pr_commit — pr_number, sha, role ('commit'|'merge'|'head'). Count a PR's
+  commits with role = 'commit'; use COUNT(DISTINCT sha) across roles; join a
+  squash merge to the default branch with role = 'merge'. At most 250 commits
+  per PR are listed.
 
 author — resolved contributor identities, ONE ROW PER HUMAN. Built by the
   scan's author phase from evidence only (git mailmap, GitHub's own

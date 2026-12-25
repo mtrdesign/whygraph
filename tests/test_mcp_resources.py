@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from whygraph.db import get_session
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.db.models import Author, Commit, Issue, PRIssueLink, PullRequest
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.resources import (
@@ -163,6 +164,8 @@ def test_commit_resource_via_merge_commit_sha(
     with get_session() as session:
         session.add(_db_commit(sha))
         session.add(_db_pr(number=5, merge_commit_sha=sha))
+        session.flush()
+        rebuild_pr_commits(session.connection())
 
     result = _commit_resource(sha)
 
@@ -185,6 +188,8 @@ def test_commit_resource_via_commit_titles_match(
         session.add(_db_commit(sha))
         # No merge_commit_sha / head_sha match — only commit_titles ties them.
         session.add(_db_pr(number=7, commit_titles=commit_titles_blob))
+        session.flush()
+        rebuild_pr_commits(session.connection())
 
     result = _commit_resource(sha)
     assert [pr["number"] for pr in result["linked_prs"]] == [7]

@@ -56,6 +56,7 @@ from whygraph.analyze.note_candidates import (
 )
 from whygraph.analyze.rationale_generator import _clean_thread_comment
 from whygraph.core.config import Config
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.db.models import Commit, CommitFileChange, ProjectNote, PullRequest
 from whygraph.mcp.evidence import _linked_prs
 from whygraph.services.git import Repository
@@ -219,6 +220,8 @@ class Fx:
             author_trusted=trusted,
         )
         self.session.add(row)
+        self.session.flush()
+        rebuild_pr_commits(self.session.connection())
         self.session.commit()
         return row
 

@@ -56,6 +56,7 @@ from whygraph.db.models.note_suggest_run import NoteSuggestRun
 from whygraph.db.models.note_suggestion import NoteSuggestion
 from whygraph.db.models.plan import Plan
 from whygraph.db.models.plan_link import PlanLink
+from whygraph.db.models.pr_commit import PrCommit
 from whygraph.db.models.pr_issue_link import PRIssueLink
 from whygraph.db.models.pr_origin_skip import PROriginSkip
 from whygraph.db.models.project_import import ProjectImport
@@ -87,6 +88,7 @@ __all__ = [
     "NoteSuggestion",
     "Plan",
     "PlanLink",
+    "PrCommit",
     "PRIssueLink",
     "PROriginSkip",
     "ProjectImport",

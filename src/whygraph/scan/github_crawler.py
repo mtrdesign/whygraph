@@ -54,6 +54,7 @@ from sqlmodel import col, delete, select
 
 from whygraph.db import get_session
 from whygraph.db.discussion_index import issue_docs, pr_docs, replace_docs
+from whygraph.db.forge_links import pr_commit_rows, replace_pr_commits
 from whygraph.db.models.forge_crawl_state import ForgeCrawlState
 from whygraph.db.models.issue import Issue as IssueRow
 from whygraph.db.models.milestone import Milestone as MilestoneRow
@@ -483,6 +484,15 @@ def _upsert_prs(
                 )
             )
             updated += 1
+        replace_pr_commits(
+            session,
+            pr.number,
+            pr_commit_rows(
+                commit_titles=row.commit_titles,
+                merge_commit_sha=row.merge_commit_sha,
+                head_sha=row.head_sha,
+            ),
+        )
         for issue_number in dict.fromkeys(pr.closing_issue_numbers):
             session.add(
                 PRIssueLink(

@@ -139,10 +139,10 @@ def _result(registry: ToolRegistry, name: str, **arguments) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_twenty_three_tools_with_unique_names_and_object_schemas() -> None:
+def test_twenty_four_tools_with_unique_names_and_object_schemas() -> None:
     names = [spec.name for spec in TOOL_SPECS]
-    assert len(names) == 23
-    assert len(set(names)) == 23
+    assert len(names) == 24
+    assert len(set(names)) == 24
     assert set(names) == {
         "search_symbols",
         "get_symbol",
@@ -154,6 +154,7 @@ def test_twenty_three_tools_with_unique_names_and_object_schemas() -> None:
         "get_commit",
         "get_pr",
         "get_issue",
+        "find_discussions",
         "get_repo_overview",
         "list_recent_activity",
         "get_work_in_flight",
@@ -759,6 +760,82 @@ def test_fit_result_holds_for_escaped_and_non_ascii_text() -> None:
         text = fit_result(value, cap)
         assert len(text) <= cap
         assert RESULT_CUT_KEY in json.loads(text)
+
+
+# ---------------------------------------------------------------------------
+# find_discussions (plan 84, part A)
+# ---------------------------------------------------------------------------
+
+
+def test_find_discussions_spec() -> None:
+    spec = next(s for s in TOOL_SPECS if s.name == "find_discussions")
+    props = spec.parameters["properties"]
+    assert spec.parameters["required"] == ["query"]
+    assert props["kind"]["enum"] == ["pr", "issue"]
+    assert props["state"]["enum"] == ["open", "closed", "merged"]
+    assert set(props) == {"query", "kind", "state", "since_days", "limit"}
+    assert "find_discussions" not in chat_tools.SERIAL_TOOLS
+    flight = next(s for s in TOOL_SPECS if s.name == "get_work_in_flight")
+    assert len(spec.description) <= len(flight.description)
+    for phrase in ("get_pr or get_issue", "bots", "forge_data_as_of", "'all'"):
+        assert phrase in spec.description
+
+
+def test_find_discussions_dispatches_to_the_search(chat_repo: Path) -> None:
+    from whygraph.db import ensure_initialized, get_session
+    from whygraph.db.discussion_index import pr_docs, replace_docs
+    from whygraph.db.models import PullRequest
+
+    ensure_initialized()
+    comments = json.dumps(
+        [{"author": "ann", "body": "should we keep the okapi shim?", "created_at": "x"}]
+    )
+    with get_session() as session:
+        session.add(
+            PullRequest(
+                number=7,
+                title="the PR",
+                state="closed",
+                created_at="2026-07-02T00:00:00Z",
+                updated_at="2026-07-06T00:00:00Z",
+                merged_at="2026-07-06T00:00:00Z",
+                head_sha="bbb",
+                base_ref="main",
+                author="dev1",
+                html_url="https://example.invalid/pr/7",
+                labels="[]",
+                fetched_at="2026-07-30T00:00:00Z",
+                comments=comments,
+            )
+        )
+        docs = pr_docs(
+            number=7,
+            title="the PR",
+            body=None,
+            author="dev1",
+            created_at="2026-07-02T00:00:00Z",
+            comments=comments,
+            review_summaries="[]",
+            review_threads="[]",
+        )
+        replace_docs(session, "pr", 7, docs)
+
+    registry = ToolRegistry(max_rationale_generations=0)
+    result = _result(registry, "find_discussions", query="okapi shim", state="merged")
+    (row,) = result["results"]
+    assert (row["kind"], row["number"], row["state"]) == ("pr", 7, "merged")
+    assert (row["match"], row["hit"]["part"], row["hit"]["author"]) == (
+        "all",
+        "comment",
+        "ann",
+    )
+    assert "forge_data_as_of" in result and result["search"] == {"mode": "keyword"}
+
+    # The registry does not validate arguments: the handler does.
+    assert "error" in _result(registry, "find_discussions", query="okapi", kind="x")
+    assert "error" in _result(registry, "find_discussions", query="  ")
+    missing = _result(registry, "find_discussions")
+    assert "invalid arguments for find_discussions" in missing["error"]
 
 
 def test_no_chart_ref_for_a_result_over_the_cap(chat_repo: Path) -> None:

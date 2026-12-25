@@ -213,6 +213,15 @@
           "note #{pending}\\b"
         ]
       }
+    },
+    {
+      "id": "E17",
+      "question": "Was removing the `claude-cli` provider discussed in a pull request, and what were the objections?",
+      "expect": {
+        "tools_any": [
+          "find_discussions"
+        ]
+      }
     }
   ]
 }

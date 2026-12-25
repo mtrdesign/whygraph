@@ -6,14 +6,15 @@ drift from the rest of WhyGraph, because there is one implementation per
 capability and both surfaces are adapters over it. No MCP protocol
 roundtrip is involved — these are plain in-process calls.
 
-The twenty-three tools span **six sources**, and the system prompt tells the
+The twenty-four tools span **six sources**, and the system prompt tells the
 model which to reach for:
 
 * **CodeGraph** answers *what the code is* — structure, relationships, and
   (via ``get_area_outline``) what a whole directory contains.
 * **WhyGraph** answers *why it is that way* and *what has happened* —
-  rationale, evidence, path history, and content search over the
-  diff-derived commit descriptions — plus *what is open now*
+  rationale, evidence, path history, content search over the
+  diff-derived commit descriptions, and (``find_discussions``) a search
+  over what was said in pull requests and issues — plus *what is open now*
   (``get_work_in_flight``), *who knows the code* (``get_area_owners``),
   *what lies between two releases* (``compare_refs``) and *how each
   milestone is tracking* (``get_milestones``).
@@ -60,6 +61,9 @@ from whygraph.core.config import AreaConfig
 from whygraph.core.usage import CallOutcome
 from whygraph.mcp.area_history import whygraph_area_history
 from whygraph.mcp.descriptions import DESCRIPTION_AUTHORITY, QUALIFIED_NAME_DESC
+from whygraph.mcp.discussion_search import KINDS as DISCUSSION_KINDS
+from whygraph.mcp.discussion_search import STATES as DISCUSSION_STATES
+from whygraph.mcp.discussion_search import find_discussions_resource
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.evidence import collect_evidence_result, whygraph_evidence_for
 from whygraph.mcp.notes import (
@@ -400,6 +404,58 @@ _SPECS: tuple[ToolSpec, ...] = (
                 "number": {"type": "integer", "description": "Issue number."}
             },
             "required": ["number"],
+        },
+    ),
+    ToolSpec(
+        name="find_discussions",
+        description=(
+            "Search pull requests and issues by what was SAID in them: titles, "
+            "descriptions, comments, review summaries and review-thread "
+            "comments. THE tool for 'was this discussed', 'is there an issue "
+            "about X' and 'who objected to Y'. Not for code changes: "
+            "find_changes searches commits. Each result is one item with its "
+            "best-matching part as `hit` (which part, who wrote it, when, a "
+            "snippet, and `path` for a review thread). `match` 'all' means "
+            "every word is somewhere in the item; 'some' means only part of "
+            "them. A hit is a candidate: read it with get_pr or get_issue "
+            "before you cite it. Comments by bots are not searched; a "
+            "bot-written description is. Items that do not fit are counted in "
+            "`omitted`: narrow with `kind`, `state` or `since_days`. State "
+            "`forge_data_as_of` (when GitHub was last crawled)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "The words to look for, as a person would write them in "
+                        'a comment. A "quoted span" is one phrase.'
+                    ),
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": list(DISCUSSION_KINDS),
+                    "description": "Only pull requests (`pr`) or only issues.",
+                },
+                "state": {
+                    "type": "string",
+                    "enum": list(DISCUSSION_STATES),
+                    "description": (
+                        "Only items in this state. A merged pull request is "
+                        "`merged`, so `closed` means closed and not merged."
+                    ),
+                },
+                "since_days": {
+                    "type": "integer",
+                    "description": "Only items updated in the last N days.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max items. Default 8, at most 25.",
+                },
+            },
+            "required": ["query"],
         },
     ),
     ToolSpec(
@@ -1131,6 +1187,24 @@ def _get_issue(number: int) -> dict:
     return _issue_resource(int(number))
 
 
+def _find_discussions(
+    query: str,
+    kind: str | None = None,
+    state: str | None = None,
+    since_days: int | None = None,
+    limit: int | None = None,
+) -> dict:
+    """Handler for ``find_discussions``.
+
+    The resource checks ``kind`` and ``state`` itself (the registry does not
+    validate arguments) and handles every database error, so no statement
+    text reaches the registry's log.
+    """
+    return find_discussions_resource(
+        query, kind=kind, state=state, since_days=since_days, limit=limit
+    )
+
+
 def _get_repo_overview() -> dict:
     """Handler for ``get_repo_overview``.
 
@@ -1417,6 +1491,7 @@ class ToolRegistry:
             "get_commit": _get_commit,
             "get_pr": _get_pr,
             "get_issue": _get_issue,
+            "find_discussions": _find_discussions,
             "get_repo_overview": _get_repo_overview,
             "list_recent_activity": _list_recent_activity,
             "get_work_in_flight": _get_work_in_flight,

@@ -117,6 +117,16 @@ resource keeps (conversation comments keep :data:`PROSE_BODY_MAX_CHARS`)."""
 _MENTIONS_MAX = 20
 """The most entries of a ``mentions`` or ``mentioned_by`` list."""
 
+_MENTION_SUBJECT_MAX_CHARS = 200
+"""Characters of a commit subject kept in ``mentioned_by``."""
+
+_CONVERSATION_HEAD = 5
+"""Conversation comments kept from the start of a cut list."""
+
+_CONVERSATION_BUDGET_CHARS = 12_000
+"""Body characters a cut conversation keeps, so that Chat's result cap does not
+reach the newest comments."""
+
 _DB_UNSCANNED_MESSAGE = (
     "WhyGraph DB is missing or unscanned — scan from the WhyGraph portal first"
 )
@@ -170,6 +180,40 @@ def _clipped_entries(entries: list, limit: int, max_chars: int) -> tuple[list, i
             entry = {**{k: v for k, v in entry.items() if k != "trusted"}, "body": new}
         out.append(entry)
     return out, clipped
+
+
+def _conversation_entries(
+    entries: list, limit: int, max_chars: int
+) -> tuple[list, int]:
+    """The first few and the newest entries, within a count and a character budget.
+
+    All entries are kept when there are at most ``limit`` and their clipped
+    bodies fit :data:`_CONVERSATION_BUDGET_CHARS`. Otherwise the first
+    :data:`_CONVERSATION_HEAD` are kept, then one unbroken run of the newest;
+    the head and the newest entry stay even when they pass the budget. Stored
+    order, bodies clipped, ``trusted`` dropped; also returns the characters
+    clipped from the kept bodies.
+    """
+    shown = []
+    for entry in entries:
+        kept, chars = _clipped_entries([entry], 1, max_chars)
+        body = kept[0].get("body") if isinstance(kept[0], dict) else None
+        size = len(body) if isinstance(body, str) else 0
+        shown.append((kept[0], chars, size))
+    total = sum(size for _, _, size in shown)
+    if len(shown) > limit or total > _CONVERSATION_BUDGET_CHARS:
+        head = shown[: min(_CONVERSATION_HEAD, limit)]
+        spent = sum(size for _, _, size in head)
+        tail: list = []
+        for item in reversed(shown[len(head) :]):
+            if len(head) + len(tail) >= limit:
+                break
+            if tail and spent + item[2] > _CONVERSATION_BUDGET_CHARS:
+                break
+            tail.append(item)
+            spent += item[2]
+        shown = head + tail[::-1]
+    return [entry for entry, _, _ in shown], sum(chars for _, chars, _ in shown)
 
 
 def _hydrate_threads(raw: str | None) -> tuple[list[dict], int, int]:
@@ -228,12 +272,13 @@ def _hydrate_pr(
     The review summaries and the review threads (on every file, without
     the stored ``anchor``; a resource has no target, so no ``current``)
     come **before** ``comments``, so a reader that cuts the payload short
-    (Chat's result cap) drops old conversation comments first. At most
+    (Chat's result cap) reaches them first. At most
     :data:`PR_COMMENTS_MAX` conversation comments (clipped to
     :data:`PROSE_BODY_MAX_CHARS`), review summaries and thread comments (in
     total) are kept, the review bodies clipped to
     :data:`_DISCUSSION_BODY_MAX_CHARS`; ``omitted`` counts what was cut
-    when anything was.
+    when anything was. A cut conversation keeps its first few and its newest
+    comments (:func:`_conversation_entries`), within a character budget.
     """
     payload: dict = {
         "number": pr.number,
@@ -264,7 +309,7 @@ def _hydrate_pr(
             pr.review_threads
         )
         comments = _json_list(pr.comments)
-        payload["comments"], clipped = _clipped_entries(
+        payload["comments"], clipped = _conversation_entries(
             comments, PR_COMMENTS_MAX, PROSE_BODY_MAX_CHARS
         )
         omitted = {
@@ -297,7 +342,8 @@ def _hydrate_issue(
         ``nested=False`` and add the stored comments: at most
         :data:`PR_COMMENTS_MAX`, each clipped to
         :data:`_DISCUSSION_BODY_MAX_CHARS`, with ``omitted`` counting what
-        was cut when anything was.
+        was cut when anything was. A cut list keeps the first few and the
+        newest comments (:func:`_conversation_entries`).
     mentions : dict, optional
         The ``mentions`` and ``mentioned_by`` lists of :func:`_mentions_for`,
         for a top-level issue. They go before ``comments``.
@@ -317,7 +363,7 @@ def _hydrate_issue(
     }
     if not nested:
         comments = _json_list(issue.comments)
-        payload["comments"], clipped = _clipped_entries(
+        payload["comments"], clipped = _conversation_entries(
             comments, PR_COMMENTS_MAX, _DISCUSSION_BODY_MAX_CHARS
         )
         omitted = {
@@ -434,7 +480,11 @@ def _mentions_for(session: Session, number: int, *, kind: str) -> dict[str, list
         own = select(PrCommit.sha).where(PrCommit.pr_number == number)
         commits = commits.where(col(Commit.sha).not_in(own))
     mentioned_by += [
-        {"kind": "commit", "sha": sha, "subject": subject}
+        {
+            "kind": "commit",
+            "sha": sha,
+            "subject": _clip(subject, _MENTION_SUBJECT_MAX_CHARS),
+        }
         for sha, subject in session.exec(commits).all()
     ]
     return {

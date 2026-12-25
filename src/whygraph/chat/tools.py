@@ -383,7 +383,10 @@ _SPECS: tuple[ToolSpec, ...] = (
         description=(
             "Get one pull request by number — title, body, labels, review "
             "comments, and the issues it closes. PR discussion is usually "
-            "where design intent was actually argued out."
+            "where design intent was actually argued out. "
+            "`mentions` lists the numbers its text names. `mentioned_by` lists "
+            "what names it, commits included. Cut comments keep the first few "
+            "and the newest (`omitted` counts the rest)."
         ),
         parameters={
             "type": "object",
@@ -396,7 +399,10 @@ _SPECS: tuple[ToolSpec, ...] = (
         description=(
             "Get one issue by number — title, body, labels, its discussion, "
             "and the PRs that closed it. Issues carry the original problem "
-            "statement."
+            "statement. "
+            "`mentions` lists the numbers its text names. `mentioned_by` lists "
+            "what names it, commits included. Cut comments keep the first few "
+            "and the newest (`omitted` counts the rest)."
         ),
         parameters={
             "type": "object",

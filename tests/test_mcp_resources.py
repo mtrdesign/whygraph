@@ -22,7 +22,9 @@ from whygraph.db.forge_links import rebuild_mentions, rebuild_pr_commits
 from whygraph.db.models import Author, Commit, Issue, PRIssueLink, PullRequest
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.resources import (
+    _clipped_entries,
     _commit_resource,
+    _conversation_entries,
     _issue_resource,
     _pr_resource,
     _repo_overview_resource,
@@ -223,14 +225,16 @@ def test_pr_resource_includes_full_blobs(
 
 
 def test_pr_resource_caps_comments(whygraph_db_initialized: Path) -> None:
-    """80 comments come back as the first 50, long bodies clipped, with ``omitted``."""
+    """80 comments come back as the first 5 and the newest 45, with ``omitted``."""
     comments = [{"author": "a", "body": f"c{i}"} for i in range(80)]
     comments[0]["body"] = "x" * 4100
     with get_session() as session:
         session.add(_db_pr(number=43, comments=json.dumps(comments)))
 
     pr = _pr_resource(43)["pull_request"]
-    assert [c["body"] for c in pr["comments"][1:]] == [f"c{i}" for i in range(1, 50)]
+    assert [c["body"] for c in pr["comments"][1:]] == [
+        f"c{i}" for i in [*range(1, 5), *range(35, 80)]
+    ]
     assert pr["comments"][0]["body"] == "x" * 4000 + "..."
     assert pr["omitted"] == {
         "comments": 30,
@@ -239,6 +243,56 @@ def test_pr_resource_caps_comments(whygraph_db_initialized: Path) -> None:
         "review_comments": 0,
         "review_comment_chars": 0,
     }
+
+
+def _bodies(*sizes: int) -> list[dict]:
+    """Entries whose body starts with its position and has the given length."""
+    return [{"body": f"{i:03d}".ljust(n, "x")} for i, n in enumerate(sizes)]
+
+
+def _positions(entries: list) -> list[int]:
+    return [int(e["body"][:3]) for e in entries]
+
+
+def test_conversation_entries_keeps_all_that_fit() -> None:
+    entries = [{"body": "a", "trusted": True}, "odd", {"body": None}]
+    assert _conversation_entries(entries, 50, 1000) == (
+        [{"body": "a"}, "odd", {"body": None}],
+        0,
+    )
+
+
+def test_conversation_entries_stops_the_newest_run_at_the_budget() -> None:
+    """A big entry ends the walk: no older small one is taken past it."""
+    entries = _bodies(*[100] * 7, 100, 11_000, 900, 900)
+    kept, _ = _conversation_entries(entries, 50, 20_000)
+    assert _positions(kept) == [0, 1, 2, 3, 4, 9, 10]
+    # The budget bounds the count too, even under the count limit.
+    kept, _ = _conversation_entries(_bodies(*[900] * 100), 50, 4000)
+    assert _positions(kept) == [*range(5), *range(92, 100)]
+
+
+def test_conversation_entries_always_keeps_the_head_and_the_newest() -> None:
+    entries = _bodies(*[5000] * 10)
+    kept, clipped = _conversation_entries(entries, 50, 4000)
+    assert _positions(kept) == [0, 1, 2, 3, 4, 9]
+    assert clipped == 6 * 1000
+    assert all(len(e["body"]) == 4003 for e in kept)
+
+
+@pytest.mark.parametrize("limit", [0, 3, 5, 6])
+@pytest.mark.parametrize("count", [2, 5, 6, 30])
+def test_entry_helpers_at_small_limits(limit: int, count: int) -> None:
+    entries = _bodies(*[10] * count)
+
+    first, _ = _clipped_entries(entries, limit, 1000)
+    assert _positions(first) == list(range(min(limit, count)))
+
+    kept, _ = _conversation_entries(entries, limit, 1000)
+    positions = _positions(kept)
+    assert len(positions) == min(limit, count) == len(set(positions))
+    if limit > 5 and count > limit:
+        assert positions == [0, 1, 2, 3, 4, count - 1]
 
 
 def test_pr_resource_no_omitted_when_small(whygraph_db_initialized: Path) -> None:
@@ -499,6 +553,19 @@ def test_mentions_are_empty_lists_and_nested_items_have_none(
         assert item["mentions"] == [] and item["mentioned_by"] == []
     for item in (pr["closing_issues"][0], issue["closing_prs"][0]):
         assert "mentions" not in item and "mentioned_by" not in item
+
+
+def test_mentioned_by_clips_a_long_commit_subject(
+    whygraph_db_initialized: Path,
+) -> None:
+    with get_session() as session:
+        session.add(_db_issue(number=95))
+        session.add(_db_commit("d" * 40, subject="s" * 500, body="#95"))
+        session.flush()
+        rebuild_mentions(session.connection())
+
+    (entry,) = _issue_resource(95)["issue"]["mentioned_by"]
+    assert entry["subject"] == "s" * 200 + "..."
 
 
 def test_mentions_cap_order_and_missing_numbers(

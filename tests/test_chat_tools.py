@@ -1794,6 +1794,41 @@ def test_get_pr_and_get_issue_carry_mentions_both_ways(
     assert keys.index("mentioned_by") + 1 == keys.index("comments")
 
 
+def test_get_pr_keeps_the_newest_comments_under_the_result_cap(
+    searchable_history: Path,
+) -> None:
+    """Plan 85 criterion 6: the newest of 100 comments is never cut away."""
+    from whygraph.db import get_session
+    from whygraph.db.models import PullRequest
+
+    with get_session() as session:
+        row = session.get(PullRequest, 38)
+        row.comments = json.dumps(
+            [
+                {"author": "a", "body": f"{i:03d}".ljust(900, "x"), "created_at": "t"}
+                for i in range(100)
+            ]
+        )
+        session.add(row)
+        session.commit()
+    registry = ToolRegistry(max_rationale_generations=0)
+
+    result = _result(registry, "get_pr", number=38)
+
+    assert RESULT_CUT_KEY not in result
+    pr = result["pull_request"]
+    positions = [int(c["body"][:3]) for c in pr["comments"]]
+    assert positions == [*range(5), *range(92, 100)]
+    assert pr["omitted"]["comments"] == 87
+
+
+@pytest.mark.parametrize("name", ["get_pr", "get_issue"])
+def test_pr_and_issue_specs_name_the_new_keys(name: str) -> None:
+    (spec,) = [s for s in TOOL_SPECS if s.name == name]
+    for phrase in ("`mentions`", "`mentioned_by`", "commits", "newest", "`omitted`"):
+        assert phrase in spec.description
+
+
 def test_find_changes_matches_description_content_case_insensitively(
     searchable_history: Path,
 ) -> None:

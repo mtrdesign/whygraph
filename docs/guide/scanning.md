@@ -70,9 +70,10 @@ actually run this time, so a Quick rescan counts 3 to 5 phases ("Phase 1 of 4", 
     whether it has a merge conflict and, when the token may read it, the state of the checks on its
     last commit. It stores the newest 100 published
     [GitHub releases](#releases) too. Review threads come from a separate **thread pass**
-    that reads the first 20 threads of each pull request and stops when the GitHub rate limit is
-    down to a reserve of 1,000 points, then resumes on the next scan, so a large repository can take
-    several scans to finish. Bot comments and minimized (hidden) comments are not stored, except a
+    that reads up to 100 threads of each pull request, 10 comments of each. A pull request's threads
+    are stored only when all of them are read. The pass stops when the GitHub rate limit is down to a
+    reserve of 1,000 points, then resumes on the next scan, so a large repository can take several
+    scans to finish. Bot comments and minimized (hidden) comments are not stored, except a
     bot's or hidden opening comment of a thread a human answered. The first GitHub scan after
     upgrading to a release that stores new fields reads every pull request and issue once more.
     Git-hook
@@ -287,6 +288,10 @@ How fresh an open pull request is:
   until then.
 
 A repository with more than 300 open pull requests takes longer.
+
+GitHub works out the merge state only after somebody asks for it, and again after a push to the base
+branch. So right after the first sweep it is unknown for many open pull requests, and a later crawl
+or sweep fills it in. A known value stays while the pull request's last commit is the same.
 
 #### GitHub releases { #releases }
 

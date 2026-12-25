@@ -146,7 +146,7 @@ answered (cut short).
 was written about still exists in today's file, `false` when it is gone or cannot be placed. The
 threads on other files are not inlined: `review_threads_elsewhere` counts them and
 `whygraph://pr/{n}` carries every file's. `review_threads_total` is GitHub's own count of threads on
-the pull request, which can exceed what was stored (the first 20 threads are kept).
+the pull request, which can exceed what was stored (at most 100 threads are kept).
 
 An entry that lost anything carries `omitted`: on a pull request `{ "comments": n, "commit_titles": m,
 "body_chars": k, "review_summaries": a, "review_comments": b, "review_threads_elsewhere": c }`, on an
@@ -473,7 +473,7 @@ Read-only, JSON, addressed by URI.
 | URI | Name | Description |
 |---|---|---|
 | `whygraph://commit/{sha}` | `whygraph_commit` | A scanned commit and the pull requests that contain it (closing issues not inlined). |
-| `whygraph://pr/{number}` | `whygraph_pull_request` | A pull request, the issues it closes, and [`mentions` and `mentioned_by`](#mentions). Includes full `commit_titles`, and at most 50 `comments` (each body cut to 4,000 characters; a [cut list](#mentions) keeps the first five and the newest); when anything was cut, an `omitted` key says how many comments (`comments`) and characters (`comment_chars`). Also carries `review_summaries` and the review threads on **every** file (each with its `path`; no `current`, because a resource has no target), plus `review_threads_total`. |
+| `whygraph://pr/{number}` | `whygraph_pull_request` | A pull request, the issues it closes, and [`mentions` and `mentioned_by`](#mentions). Includes full `commit_titles`, and at most 50 `comments` (each body cut to 4,000 characters; a [cut list](#mentions) keeps the first five and the newest); when anything was cut, an `omitted` key says how many comments (`comments`) and characters (`comment_chars`). Also carries `review_summaries` and the review threads on **every** file (each with its `path`; no `current`, because a resource has no target; at most 50 thread comments in all, in stored order), plus `review_threads_total`. |
 | `whygraph://issue/{number}` | `whygraph_issue` | An issue, the pull requests that close it, and [`mentions` and `mentioned_by`](#mentions). Includes at most 50 of the issue's stored `comments` (oldest first, human only, each body cut to 1,000 characters; a [cut list](#mentions) keeps the first five and the newest, and `omitted` counts the cuts). |
 | `whygraph://repo/overview` | `whygraph_repo_overview` | Repo-level summary: row counts, commit date range, scan freshness, LLM-description coverage, top contributors, and a `freshness` block. |
 | `whygraph://plan/{stem}` | `whygraph_plan` | A committed [plan](#plans)'s decision digest, its links and a contents list. Intent, not history. |

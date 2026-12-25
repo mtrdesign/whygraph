@@ -178,7 +178,7 @@ from .routes import (
     projects_router,
     public_router,
 )
-from .runner import ScanRunner
+from .runner import FORGE_PRUNE_EVERY_SEC, ScanRunner, prune_forge_runs
 from .area_suggest_routes import area_suggest_router
 from .suggest_routes import suggest_read_router, suggest_write_router
 from .security import (
@@ -705,6 +705,7 @@ async def _serving(state: PortalState) -> AsyncIterator[None]:
                 watcher.start_soon(_sample_storage, state)
         elif state.mode == "local" and not state.degraded:
             watcher.start_soon(_refresh_link_statuses, state)
+            watcher.start_soon(_prune_forge_runs, state)
         set_strict(True)
         state.origins = origins
         try:
@@ -832,6 +833,23 @@ async def _prune_usage_events() -> None:
             if deleted:
                 _log.info("usage ledger pruning: %d row(s) deleted", deleted)
         await anyio.sleep(USAGE_PRUNE_EVERY_SEC)
+
+
+async def _prune_forge_runs(state: PortalState) -> None:
+    """Delete old GitHub-only runs with their files: at start, then daily; never fatal.
+
+    Local mode only: the hourly GitHub refresh leaves about 24 such runs a
+    day for each project (:func:`~whygraph.portal.runner.prune_forge_runs`).
+    """
+    while True:
+        try:
+            deleted = await anyio.to_thread.run_sync(prune_forge_runs, state.data_dir)
+        except Exception:  # noqa: BLE001 -- a failed prune is retried tomorrow
+            _log.exception("pruning of GitHub-only runs failed")
+        else:
+            if deleted:
+                _log.info("GitHub-only runs: %d old run(s) deleted", deleted)
+        await anyio.sleep(FORGE_PRUNE_EVERY_SEC)
 
 
 async def _flush_agent_calls(book: agent_calls.AgentCallBook) -> None:

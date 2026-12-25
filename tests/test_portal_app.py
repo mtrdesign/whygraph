@@ -918,6 +918,62 @@ def test_the_builtin_org_is_seeded_at_start_and_setup_makes_its_owner(
         assert len(session.exec(select(Organization)).all()) == 1
 
 
+def _recorded_prunes(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Replace the portal's prune of old GitHub-only runs with a recorder."""
+    from whygraph.portal import app as app_mod
+
+    calls: list[Path] = []
+
+    def prune(base: Path) -> int:
+        calls.append(base)
+        if len(calls) == 1:
+            raise RuntimeError("the loop must survive this")
+        return 3
+
+    monkeypatch.setattr(app_mod, "prune_forge_runs", prune)
+    monkeypatch.setattr(app_mod, "FORGE_PRUNE_EVERY_SEC", 0.05)
+    return calls
+
+
+def test_a_local_portal_prunes_old_github_only_runs(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At start, then again after the interval; a failed pass is not fatal (plan 84)."""
+    calls = _recorded_prunes(monkeypatch)
+    with portal_client() as client:
+        deadline = time.monotonic() + 10
+        while len(calls) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert client.get("/api/portal/state").status_code == 200
+    assert len(calls) >= 2 and set(calls) == {env.data}
+
+
+def test_a_degraded_portal_prunes_no_runs(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _recorded_prunes(monkeypatch)
+
+    def _boom() -> None:
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(portal_db, "ensure_initialized", _boom)
+    with portal_client() as client:
+        assert client.app.state.portal.degraded is not None
+        time.sleep(0.3)
+    assert calls == []
+
+
+def test_a_production_portal_prunes_no_runs(
+    production_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Production's Dashboard counts runs for each day: nothing is removed there."""
+    calls = _recorded_prunes(monkeypatch)
+    with prod_portal() as client:
+        assert client.app.state.portal.mode == "production"
+        time.sleep(0.3)
+    assert calls == []
+
+
 def test_setup_is_404_without_a_builtin_org(production_env: SimpleNamespace) -> None:
     """A production portal: no built-in org, so no unauthenticated setup."""
     from whygraph.portal.models import Organization, User

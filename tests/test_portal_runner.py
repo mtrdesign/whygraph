@@ -1652,6 +1652,166 @@ def test_run_files_outside_the_runs_dir_are_never_deleted(
     assert outside.read_text() == "keep"
 
 
+# ---------------------------------------------------------------------------
+# Pruning old GitHub-only runs (local mode, plan 84 section 5.10)
+# ---------------------------------------------------------------------------
+
+PRUNE_NOW = datetime(2026, 6, 30, 12, 0, tzinfo=timezone.utc)
+
+
+def _old_run(
+    data: Path,
+    project_id: int,
+    *,
+    trigger: str = "forge",
+    status: str = "ok",
+    days_ago: float | None = 30,
+    files: bool = True,
+) -> int:
+    """A ``scan_runs`` row that ended ``days_ago`` before :data:`PRUNE_NOW`, with its files."""
+    finished = (
+        None
+        if days_ago is None
+        else (PRUNE_NOW - timedelta(days=days_ago)).isoformat(timespec="seconds")
+    )
+    with portal_db.get_session() as session:
+        row = ScanRun(
+            project_id=project_id,
+            trigger=trigger,
+            status=status,
+            finished_at=finished,
+        )
+        session.add(row)
+        session.flush()
+        run_id = int(row.id)
+        row.events_path = f"runs/{run_id}.jsonl"
+        row.log_path = f"runs/{run_id}.log"
+        session.add(row)
+    if files:
+        (data / "runs").mkdir(parents=True, exist_ok=True)
+        for ext in (".jsonl", ".log"):
+            (data / "runs" / f"{run_id}{ext}").write_text("x")
+    return run_id
+
+
+def _run_ids() -> set[int]:
+    with portal_db.get_session() as session:
+        return {int(i) for i in session.exec(select(ScanRun.id)).all()}
+
+
+def _run_file_ids(data: Path) -> set[int]:
+    return {int(p.stem) for p in (data / "runs").glob("*.jsonl")} | {
+        int(p.stem) for p in (data / "runs").glob("*.log")
+    }
+
+
+@pytest.fixture
+def two_projects(portal: TestClient, env: SimpleNamespace) -> tuple[int, int]:
+    """Two scanned local projects, their own runs cleared."""
+    local_project(portal, env, "demo")
+    local_project(portal, env, "other")
+    wait_idle(portal, "demo")
+    wait_idle(portal, "other")
+    ids = (_project_ref("demo").id, _project_ref("other").id)
+    with portal_db.get_session() as session:
+        session.exec(delete(ScanRun))
+    for path in (env.data / "runs").glob("*"):
+        path.unlink()
+    return ids
+
+
+def test_prune_forge_runs_removes_old_runs_with_their_files(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    demo, other = two_projects
+    old = [_old_run(env.data, demo, days_ago=d) for d in (40, 30, 15)]
+    old_failed = _old_run(env.data, demo, status="failed", days_ago=20)
+    young = _old_run(env.data, demo, days_ago=13)
+    newest_failed = _old_run(env.data, demo, status="failed", days_ago=1)
+    other_old = _old_run(env.data, other, days_ago=40)
+    other_last = _old_run(env.data, other, days_ago=35)
+
+    deleted = runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW)
+
+    assert deleted == 5
+    kept = {young, newest_failed, other_last}
+    assert _run_ids() == kept
+    assert _run_file_ids(env.data) == kept
+    assert not {*old, old_failed, other_old} & _run_ids()
+    # A second pass finds nothing.
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == 0
+
+
+def test_prune_forge_runs_keeps_the_newest_run_and_the_newest_ok_run(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    """After a long pause the Scan history's filter and the token's last use still have a run."""
+    demo, _ = two_projects
+    gone = _old_run(env.data, demo, days_ago=90)
+    newest_ok = _old_run(env.data, demo, days_ago=60)
+    gone_failed = _old_run(env.data, demo, status="failed", days_ago=50)
+    newest = _old_run(env.data, demo, status="failed", days_ago=40)
+
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == 2
+    assert _run_ids() == {newest_ok, newest}
+    assert not {gone, gone_failed} & _run_file_ids(env.data)
+
+
+def test_prune_forge_runs_leaves_other_runs(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    demo, _ = two_projects
+    keep = [
+        _old_run(env.data, demo, trigger=trigger, days_ago=400)
+        for trigger in ("manual", "hook", "initial", "describe", "poll")
+    ]
+    keep.append(_old_run(env.data, demo, status="queued", days_ago=None))
+    keep.append(_old_run(env.data, demo, status="running", days_ago=None))
+    # A finished row without an end time is left: its age is not known.
+    keep.append(_old_run(env.data, demo, status="interrupted", days_ago=None))
+    gone = [
+        _old_run(env.data, demo, status=status, days_ago=30)
+        for status in ("ok", "failed", "interrupted", "cancelled")
+    ]
+    keep.append(_old_run(env.data, demo, days_ago=2))  # the newest, and ok
+
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == len(gone)
+    assert _run_ids() == set(keep)
+    assert _run_file_ids(env.data) == set(keep)
+
+
+def test_prune_forge_runs_takes_the_days_it_is_given(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    demo, _ = two_projects
+    gone = _old_run(env.data, demo, days_ago=3)
+    kept = _old_run(env.data, demo, days_ago=1)
+    assert runner_mod.FORGE_RUN_RETENTION_DAYS == 14
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == 0
+    assert runner_mod.prune_forge_runs(env.data, days=2, now=PRUNE_NOW) == 1
+    assert _run_ids() == {kept} and gone not in _run_file_ids(env.data)
+
+
+def test_prune_forge_runs_survives_missing_and_unsafe_files(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    demo, _ = two_projects
+    outside = env.tmp / "precious.log"
+    outside.write_text("keep")
+    no_files = _old_run(env.data, demo, days_ago=40, files=False)
+    unsafe = _old_run(env.data, demo, days_ago=30)
+    with portal_db.get_session() as session:
+        row = session.get(ScanRun, unsafe)
+        row.log_path = "runs/../../precious.log"
+        session.add(row)
+    newest = _old_run(env.data, demo, days_ago=1)
+
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == 2
+    assert _run_ids() == {newest}
+    assert no_files not in _run_ids()
+    assert outside.read_text() == "keep"
+
+
 class FakeClock:
     """An ``async sleep`` the test advances by hand."""
 

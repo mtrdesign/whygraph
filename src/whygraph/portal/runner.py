@@ -193,7 +193,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -202,7 +202,7 @@ from typing import IO, TYPE_CHECKING, Any, NamedTuple
 import anyio
 import anyio.to_thread
 from fastapi.responses import StreamingResponse
-from sqlalchemy import update
+from sqlalchemy import delete, func, update
 from sqlalchemy.exc import OperationalError
 from sqlmodel import col, select
 
@@ -303,6 +303,12 @@ FORGE_DEBOUNCE_SEC = 5 * 60
 
 LOCAL_FORGE_INTERVAL_SEC = 60 * 60
 """Age of a local project's GitHub data past which a forge run is queued."""
+
+FORGE_RUN_RETENTION_DAYS = 14
+"""Age past which a finished GitHub-only run is removed with its files (local mode)."""
+
+FORGE_PRUNE_EVERY_SEC = 24 * 60 * 60
+"""How often old GitHub-only runs are pruned (also at start; local mode)."""
 
 TRIGGER_PRECEDENCE: tuple[str, ...] = (
     "forge",
@@ -4014,6 +4020,82 @@ def remove_run_files(
     return removed
 
 
+def prune_forge_runs(
+    base: Path,
+    *,
+    days: int = FORGE_RUN_RETENTION_DAYS,
+    now: datetime | None = None,
+) -> int:
+    """Remove old finished GitHub-only runs: their rows, then their files.
+
+    The hourly refresh of local mode (:meth:`ScanRunner.refresh_forge`)
+    leaves about 24 ``forge`` runs a day for each project, and nothing else
+    removes a run before its project goes. The row goes with the files: a
+    row without its log is a run page that shows nothing.
+
+    Removed is a run with ``trigger = "forge"``, a finished status and a
+    ``finished_at`` older than ``days``. Kept, whatever their age, are each
+    project's newest ``forge`` run and its newest ``ok`` one, so the Scan
+    history's "GitHub activity" filter is not empty after a long pause and
+    the GitHub token's "last used" keeps its run. A queued or running run,
+    a run of another trigger and a run without ``finished_at`` are never
+    touched.
+
+    The rows are deleted in one transaction, then the files (the order of a
+    project's removal). A file that is already gone is fine; a path that
+    leaves ``<base>/runs`` is left and logged (:func:`remove_run_files`).
+
+    Parameters
+    ----------
+    base : Path
+        The data directory.
+    days : int, optional
+        The retention, :data:`FORGE_RUN_RETENTION_DAYS` by default.
+    now : datetime, optional
+        The current time (aware); for tests.
+
+    Returns
+    -------
+    int
+        How many rows were deleted.
+
+    Notes
+    -----
+    Blocking: call it from a worker thread. Local mode only: production's
+    admin Dashboard counts runs for each day, so nothing is pruned there.
+    """
+    moment = now or datetime.now(timezone.utc)
+    cutoff = (moment.astimezone(timezone.utc) - timedelta(days=days)).isoformat(
+        timespec="seconds"
+    )
+    forge = ScanRun.trigger == "forge"
+    newest = select(func.max(ScanRun.id)).where(forge).group_by(ScanRun.project_id)
+    newest_ok = (
+        select(func.max(ScanRun.id))
+        .where(forge, ScanRun.status == "ok")
+        .group_by(ScanRun.project_id)
+    )
+    with get_session() as session:
+        rows = session.exec(
+            select(ScanRun.id, ScanRun.events_path, ScanRun.log_path).where(
+                forge,
+                col(ScanRun.status).in_(("ok", "failed", "interrupted", "cancelled")),
+                col(ScanRun.finished_at).is_not(None),
+                col(ScanRun.finished_at) < cutoff,
+                col(ScanRun.id).not_in(newest),
+                col(ScanRun.id).not_in(newest_ok),
+            )
+        ).all()
+        runs = [(int(run_id), events, log) for run_id, events, log in rows]
+        if not runs:
+            return 0
+        session.exec(
+            delete(ScanRun).where(col(ScanRun.id).in_([run[0] for run in runs]))
+        )
+    remove_run_files(base, runs)
+    return len(runs)
+
+
 def _github_project(project_id: int) -> _GitHubProject | None:
     """A GitHub App project's identity, or ``None`` (missing, or not imported through the app)."""
     with get_session() as session:
@@ -4640,6 +4722,8 @@ __all__ = [
     "COST_SUMMARY_KEYS",
     "EXPLICIT_TRIGGERS",
     "FORGE_DEBOUNCE_SEC",
+    "FORGE_PRUNE_EVERY_SEC",
+    "FORGE_RUN_RETENTION_DAYS",
     "LOCAL_FORGE_INTERVAL_SEC",
     "LOG_TAIL_BYTES",
     "MAX_CONCURRENT",
@@ -4674,6 +4758,7 @@ __all__ = [
     "git_head",
     "log_tail",
     "merge_trigger",
+    "prune_forge_runs",
     "redactor",
     "resolve_analyze",
     "scan_argv",

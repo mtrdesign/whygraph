@@ -1502,6 +1502,17 @@ def test_the_ci_state_and_its_refusal_are_stored(
     assert states()["pull_request"].refused == '["statusCheckRollup"]'
 
 
+def test_every_thread_the_pass_yields_is_stored(whygraph_db_initialized: Path) -> None:
+    client = FakeClient(prs=[pr_dc(1, review_threads_total=150)])
+    client.pull_requests.threads = {
+        1: tuple(thread(cm("bob", f"t{i}")) for i in range(100))
+    }
+    crawl(client)
+    row = pr_row(1)
+    assert len(json.loads(row.review_threads)) == 100
+    assert (row.review_threads_total, row.review_threads_synced) == (150, 1)
+
+
 # ---------------------------------------------------------------------------
 # Plan 85: the sweep of the open pull requests
 # ---------------------------------------------------------------------------

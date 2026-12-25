@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Collection, Iterator, Sequence
+from enum import Enum
 
 from whygraph.core import Shell, ShellError
 
@@ -167,20 +168,31 @@ query($owner: String!, $name: String!) {
 }
 """
 
+THREAD_PAGE = 20
+"""Review threads per page."""
+
+MIN_THREAD_PAGE = 5
+"""Smallest follow-up page: a 502 / 504 halves it (20, 10, 5)."""
+
+THREAD_MAX_PER_PR = 100
+"""Review threads read of one PR, in GitHub's order."""
+
 _THREAD_FIELDS = """\
         number
         reviewThreads(first: 20) {
           totalCount
-          nodes { path originalLine isResolved isOutdated subjectType diffSide
+          pageInfo { hasNextPage endCursor }
+          nodes { id path originalLine isResolved isOutdated subjectType diffSide
             comments(first: 10) { totalCount nodes { author { __typename login } authorAssociation body createdAt isMinimized diffHunk } } }
         }
 """
-"""Fields of the thread pass: the first 20 threads, 10 comments each.
+"""Fields of the thread pass: a page of 20 threads, 10 comments each.
 
 Only the first comment's ``diffHunk`` is used (the anchor,
 :meth:`ReviewThread.from_graphql_node`); the others are discarded at
-parse. No follow-up pagination: the list pass's ``reviewThreads {
-totalCount }`` reports the rest.
+parse. The rest of a longer PR is read page by page, up to
+:data:`THREAD_MAX_PER_PR`; the list pass's ``reviewThreads { totalCount }``
+reports what lies past that.
 """
 
 THREAD_BATCH = 5
@@ -226,14 +238,24 @@ ThreadResult = tuple[int, tuple[ReviewThread, ...] | None]
 """One thread-pass result: a PR number and its threads (``None`` = not found)."""
 
 
+class _Outcome(Enum):
+    """How reading the rest of one PR's threads ended without a result."""
+
+    STOPPED = "the rate-limit floor"
+    SKIPPED = "a page timed out at the smallest size"
+
+
 class ThreadPass(Iterator[ThreadResult]):
     """One run of the review-thread pass, iterated batch by batch.
 
     Returned by :meth:`PullRequests.review_threads`. Iterating sends
     aliased ``pullRequest(number:)`` requests of :data:`THREAD_BATCH`
-    PRs and yields ``(number, threads)`` per PR, in the order asked, only
-    after that PR's whole batch returned. The outcome is read from the
-    attributes **after** iteration ends, normally or by a raised
+    PRs and yields ``(number, threads)`` per PR, only when that PR is
+    complete (or holds :data:`THREAD_MAX_PER_PR` threads). Of one batch, the
+    PRs that fit on the first page come first, in the order asked; then the
+    longer ones, each paged to its end by requests of its own. So a stop or
+    an error on a long PR never loses the others of its batch. The outcome is
+    read from the attributes **after** iteration ends, normally or by a raised
     :class:`GitHubError`.
 
     Parameters
@@ -251,11 +273,12 @@ class ThreadPass(Iterator[ThreadResult]):
         ``True`` when the pass stopped at the rate-limit floor; no error
         is raised for it.
     pending : tuple[int, ...]
-        PRs not fetched because of that stop (empty otherwise), in the
-        order asked.
+        PRs not yielded because of that stop (empty otherwise): a PR it cut
+        in the middle of its pages, the longer ones after it in the batch,
+        then the rest in the order asked.
     skipped : tuple[int, ...]
-        PRs that still failed with a 502 / 504 alone; skipped for this
-        run (each logged), to be retried by the next one.
+        PRs that still failed with a 502 / 504 alone, or whose next page
+        did at :data:`MIN_THREAD_PAGE` threads; skipped for this run (each logged), to be retried by the next one.
     remaining : int or None
         ``rateLimit.remaining`` of the last response that carried it.
     reset_at : str or None
@@ -267,8 +290,9 @@ class ThreadPass(Iterator[ThreadResult]):
     response's ``remaining`` is below ``point_floor`` (no extra request:
     every request also asks ``rateLimit { cost remaining resetAt }``).
     A ``NOT_FOUND`` alias (a deleted PR) yields ``None`` for that PR; a
-    502 / 504 halves the batch down to 1 and then skips that PR; any
-    other failure raises :class:`GitHubError` after the batches already
+    502 / 504 halves the batch down to 1 (a follow-up page: its size, down
+    to :data:`MIN_THREAD_PAGE`) and then skips that PR; any
+    other failure raises :class:`GitHubError` after the PRs already
     yielded.
     """
 
@@ -292,17 +316,8 @@ class ThreadPass(Iterator[ThreadResult]):
         size = THREAD_BATCH
         skipped: list[int] = []
         while pending:
-            if self.remaining is not None and self.remaining < point_floor:
-                self.stopped = True
-                self.pending = tuple(pending)
-                _log.info(
-                    "Thread pass stopped at the rate-limit floor "
-                    "(%d < %d points left, reset %s); %d PR(s) pending",
-                    self.remaining,
-                    point_floor,
-                    self.reset_at,
-                    len(pending),
-                )
+            if self._below(point_floor):
+                self._stop(pending, point_floor)
                 return
             batch, rest = pending[:size], pending[size:]
             try:
@@ -328,9 +343,84 @@ class ThreadPass(Iterator[ThreadResult]):
                     detail = exc.stderr.strip() or exc.stdout.strip()
                     raise GitHubError(f"gh api graphql failed: {detail}") from exc
             self._note_rate_limit(data)
-            results = _parse_thread_batch(data, batch)
+            results, cursors = _parse_thread_batch(data, batch)
             pending = rest
-            yield from results
+            yield from (r for r in results if r[0] not in cursors)
+            long = [(n, threads or ()) for n, threads in results if n in cursors]
+            for i, (n, threads) in enumerate(long):
+                whole = self._read_rest(prs, n, threads, cursors[n], point_floor)
+                if whole is _Outcome.STOPPED:
+                    self._stop([m for m, _ in long[i:]] + pending, point_floor)
+                    return
+                if whole is _Outcome.SKIPPED:
+                    skipped.append(n)
+                    self.skipped = tuple(skipped)
+                    continue
+                yield n, whole
+
+    def _read_rest(
+        self,
+        prs: PullRequests,
+        number: int,
+        first: tuple[ReviewThread, ...],
+        cursor: str | None,
+        point_floor: int,
+    ) -> tuple[ReviewThread, ...] | None | _Outcome:
+        """Read the pages after ``first`` of one PR; ``None`` = it is gone now.
+
+        GitHub does not document the order of threads as stable, so a thread
+        that shows up on two pages is kept once, by its id.
+        """
+        threads = list(first)
+        seen = {t.id for t in first}
+        size = THREAD_PAGE
+        while cursor is not None and len(threads) < THREAD_MAX_PER_PR:
+            if self._below(point_floor):
+                return _Outcome.STOPPED
+            try:
+                data = prs._more_threads(number, size, cursor)
+            except ShellError as exc:
+                data = tolerated_data(exc, _not_found)
+                if data is not None:
+                    pass
+                elif is_gateway_timeout(exc) and size > MIN_THREAD_PAGE:
+                    size = max(size // 2, MIN_THREAD_PAGE)
+                    continue
+                elif is_gateway_timeout(exc):
+                    _log.warning(
+                        "A page of PR #%d's review threads timed out; skipped "
+                        "for this run",
+                        number,
+                    )
+                    return _Outcome.SKIPPED
+                else:
+                    detail = exc.stderr.strip() or exc.stdout.strip()
+                    raise GitHubError(f"gh api graphql failed: {detail}") from exc
+            self._note_rate_limit(data)
+            [(_, page)], cursors = _parse_thread_batch(data, [number])
+            if page is None:
+                return None
+            threads += [t for t in page if t.id is None or t.id not in seen]
+            seen.update(t.id for t in page)
+            cursor = cursors.get(number)
+        return tuple(threads[:THREAD_MAX_PER_PR])
+
+    def _below(self, point_floor: int) -> bool:
+        """Whether the last answer left fewer points than ``point_floor``."""
+        return self.remaining is not None and self.remaining < point_floor
+
+    def _stop(self, pending: list[int], point_floor: int) -> None:
+        """Record a stop at the rate-limit floor."""
+        self.stopped = True
+        self.pending = tuple(pending)
+        _log.info(
+            "Thread pass stopped at the rate-limit floor "
+            "(%s < %d points left, reset %s); %d PR(s) pending",
+            self.remaining,
+            point_floor,
+            self.reset_at,
+            len(pending),
+        )
 
     def _note_rate_limit(self, data: dict) -> None:
         """Record ``rateLimit`` from a response, when it carries one."""
@@ -344,8 +434,13 @@ class ThreadPass(Iterator[ThreadResult]):
         self.reset_at = limit.get("resetAt")
 
 
-def _parse_thread_batch(data: dict, batch: Sequence[int]) -> list[ThreadResult]:
+def _parse_thread_batch(
+    data: dict, batch: Sequence[int]
+) -> tuple[list[ThreadResult], dict[int, str]]:
     """Parse one thread-pass response for ``batch``, all or nothing.
+
+    Returns the results, and the cursor of the next page for each PR that has
+    one.
 
     Raises
     ------
@@ -357,6 +452,7 @@ def _parse_thread_batch(data: dict, batch: Sequence[int]) -> list[ThreadResult]:
     if not isinstance(repo, dict):
         raise GitHubError("GraphQL response missing repository")
     results: list[ThreadResult] = []
+    cursors: dict[int, str] = {}
     for n in batch:
         alias = f"pr{n}"
         if alias not in repo:
@@ -372,7 +468,10 @@ def _parse_thread_batch(data: dict, batch: Sequence[int]) -> list[ThreadResult]:
             ReviewThread.from_graphql_node(t) for t in conn.get("nodes") or [] if t
         )
         results.append((n, threads))
-    return results
+        page_info = conn.get("pageInfo") or {}
+        if page_info.get("hasNextPage") and page_info.get("endCursor"):
+            cursors[n] = page_info["endCursor"]
+    return results, cursors
 
 
 class PullRequests(Collection[PullRequest]):
@@ -613,7 +712,7 @@ class PullRequests(Collection[PullRequest]):
         )
 
     def review_threads(self, numbers: Sequence[int], *, point_floor: int) -> ThreadPass:
-        """Fetch the first 20 review threads of each given PR (the thread pass).
+        """Fetch the review threads of each given PR (the thread pass).
 
         Sends :data:`THREAD_BATCH` PRs per request as aliased
         ``pullRequest(number:)`` fields, each request also asking
@@ -623,7 +722,8 @@ class PullRequests(Collection[PullRequest]):
         Parameters
         ----------
         numbers : Sequence[int]
-            PR numbers to fetch, in the order wanted.
+            PR numbers to fetch, in the order wanted (see
+            :class:`ThreadPass` for where a long PR departs from it).
         point_floor : int
             Stop, without error, before a request when the previous
             response left fewer rate-limit points than this.
@@ -641,7 +741,7 @@ class PullRequests(Collection[PullRequest]):
         ------
         GitHubError
             While iterating, on any failure other than a tolerated
-            ``NOT_FOUND`` alias or a 502 / 504, after the batches already
+            ``NOT_FOUND`` alias or a 502 / 504, after the PRs already
             yielded.
         """
         return ThreadPass(self, numbers, point_floor)
@@ -660,6 +760,26 @@ class PullRequests(Collection[PullRequest]):
         )
         return self._shell.run(
             GhApiGraphqlCmd(query, {"owner": self.owner, "name": self.name}),
+            env=token_env(GH_TOKEN_ENV),
+        )
+
+    def _more_threads(self, number: int, size: int, cursor: str) -> dict:
+        """Ask for one more page of a PR's threads, in the shape of a batch of one."""
+        fields = _THREAD_FIELDS.replace(
+            f"reviewThreads(first: {THREAD_PAGE})",
+            f"reviewThreads(first: {size}, after: $cursor)",
+        )
+        query = (
+            "query($owner: String!, $name: String!, $cursor: String!) {\n"
+            "  rateLimit { cost remaining resetAt }\n"
+            "  repository(owner: $owner, name: $name) {\n"
+            f"    pr{number}: pullRequest(number: {number}) {{\n{fields}    }}\n"
+            "  }\n}\n"
+        )
+        return self._shell.run(
+            GhApiGraphqlCmd(
+                query, {"owner": self.owner, "name": self.name, "cursor": cursor}
+            ),
             env=token_env(GH_TOKEN_ENV),
         )
 

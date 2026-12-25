@@ -133,6 +133,8 @@ class ReviewThread:
         The thread's comments (first 10), oldest first.
     comments_total : int
         GitHub's comment count for the thread.
+    id : str or None
+        GitHub's node id. Tells the threads of two pages apart; never stored.
     """
 
     path: str
@@ -142,6 +144,7 @@ class ReviewThread:
     anchor: Anchor | None
     comments: tuple[Comment, ...]
     comments_total: int
+    id: str | None = None
 
     @classmethod
     def from_graphql_node(cls, node: dict) -> "ReviewThread":
@@ -171,6 +174,7 @@ class ReviewThread:
         ):
             anchor = anchor_from_diff_hunk(nodes[0].get("diffHunk") or "")
         return cls(
+            id=node.get("id"),
             path=node.get("path") or "",
             original_line=node.get("originalLine"),
             resolved=bool(node.get("isResolved")),

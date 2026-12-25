@@ -1687,7 +1687,7 @@ def _work_in_flight_resource(
 
     Each PR carries its review decision, requested reviewers (users and bots;
     team requests are not crawled), first review time, merge and CI state as
-    of ``forge_data_as_of``, assignees, milestone and diff size; each issue
+    the last crawl or sweep that read the PR found them, assignees, milestone and diff size; each issue
     its assignees and milestone. ``not_tracked`` holds ``ci_state`` when the
     crawl could not read it.
 

@@ -47,7 +47,7 @@ class PullRequest(WhygraphTable, table=True):
         JSON list of the review summaries with a body (from the last 30
         reviews); human, non-minimized reviews only.
     review_threads : str
-        JSON list of the first 20 review threads, written only by the
+        JSON list of up to 100 review threads, written only by the
         thread pass; a thread with no human, non-minimized comment is not
         stored.
     review_threads_total : int or None

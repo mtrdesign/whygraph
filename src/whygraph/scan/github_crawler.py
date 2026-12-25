@@ -530,8 +530,8 @@ class GitHubCrawler(Crawler):
         :meth:`PullRequests.review_threads` with no session open; the
         results are written in groups of :data:`THREAD_BATCH`, each in its
         own short transaction, between the iterator's network requests, and
-        a PR is yielded only after its whole batch returned, so a stop never
-        writes a partial PR. A floor stop or a :class:`GitHubError` ends the
+        a PR is yielded only when all its threads (at most 100) are read, so
+        a stop never writes a partial PR. A floor stop or a :class:`GitHubError` ends the
         pass without failing the crawl (what was yielded is still written);
         skipped PRs (a 502 / 504 alone) stay unsynced for the next crawl.
 

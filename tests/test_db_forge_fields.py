@@ -1,4 +1,4 @@
-"""Tests for the ``add_forge_fields_v4`` migration (plan 85, section 5.4)."""
+"""Tests for the forge field migrations of plan 85 (sections 5.4 and 5.8)."""
 
 from __future__ import annotations
 
@@ -114,3 +114,24 @@ def test_the_upgrade_downgrades(_db: Path) -> None:
     for table, names in ADDED.items():
         assert not names & _columns(_db, table)
     assert _columns(_db, "release") == set()
+
+
+def test_only_the_long_pull_requests_become_due(_db: Path) -> None:
+    _upgrade(REVISION)
+    for number, total, synced in ((1, 21, 1), (2, 20, 1), (3, 45, 0), (4, "NULL", 1)):
+        _run(
+            _db,
+            "INSERT INTO pull_request (number, title, state, created_at, "
+            "updated_at, head_sha, base_ref, html_url, labels, fetched_at, "
+            "review_threads_total, review_threads_synced, review_threads) VALUES "
+            f"({number}, 't', 'open', 't', 't', 'h', 'main', 'u', '[]', 't', "
+            f"{total}, {synced}, '[1]')",
+        )
+
+    _upgrade("a9c3e7f1b5d4")
+
+    assert _run(
+        _db,
+        "SELECT number, review_threads_synced, review_threads FROM pull_request "
+        "ORDER BY number",
+    ) == [(1, 0, "[1]"), (2, 1, "[1]"), (3, 0, "[1]"), (4, 1, "[1]")]

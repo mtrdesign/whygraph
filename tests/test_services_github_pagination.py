@@ -974,3 +974,124 @@ def test_thread_pass_parses_anchor_from_the_first_comment_only() -> None:
     assert t.comments_total == 2
     assert (f.path, f.original_line, f.anchor) == ("b.py", None, None)
     assert (lt.path, lt.anchor) == ("c.py", None)
+
+
+# ---------------------------------------------------------------------------
+# Plan 85, 5.8: more than one page of review threads
+# ---------------------------------------------------------------------------
+
+
+def _long(
+    number: int, ids, *, cursor: str | None = None, remaining: int = 5000, others=()
+) -> dict:
+    """One answer: ``number`` with the threads ``ids``, and complete ``others``."""
+    page = _threads_page(list(others), remaining=remaining)
+    page["repository"][f"pr{number}"] = {
+        "number": number,
+        "reviewThreads": {
+            "totalCount": 999,
+            "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+            "nodes": [_thread(f"f{i}.py", id=f"t{i}") for i in ids],
+        },
+    }
+    return page
+
+
+def _thread_run(responses: list, numbers=(7,), floor: int = 0):
+    shell = _Flaky(responses)
+    prs = PullRequests("o", "r", shell=shell)
+    return shell, prs.review_threads(list(numbers), point_floor=floor)
+
+
+def _paths(threads) -> list[str]:
+    return [t.path for t in threads]
+
+
+def test_a_long_pr_is_paged_to_its_end() -> None:
+    shell, run = _thread_run(
+        [
+            _long(7, range(20), cursor="c1"),
+            _long(7, range(20, 40), cursor="c2"),
+            _long(7, range(40, 45)),
+        ]
+    )
+    [(number, threads)] = list(run)
+    assert number == 7
+    assert _paths(threads) == [f"f{i}.py" for i in range(45)]
+    assert len(shell.cmds) == 3
+    assert "pageInfo { hasNextPage endCursor }" in shell.query(0)
+    assert [shell.args(i)["cursor"] for i in (1, 2)] == ["c1", "c2"]
+    assert "reviewThreads(first: 20, after: $cursor)" in shell.query(1)
+    assert "rateLimit" in shell.query(1)
+
+
+def test_a_pr_is_read_up_to_100_threads() -> None:
+    pages = [_long(7, range(i, i + 20), cursor=f"c{i}") for i in range(0, 200, 20)]
+    shell, run = _thread_run(pages)
+    [(_, threads)] = list(run)
+    assert len(threads) == prs_mod.THREAD_MAX_PER_PR == 100
+    assert len(shell.cmds) == 5
+
+
+def test_a_thread_on_two_pages_is_kept_once() -> None:
+    _, run = _thread_run([_long(7, range(20), cursor="c1"), _long(7, range(18, 25))])
+    [(_, threads)] = list(run)
+    assert _paths(threads) == [f"f{i}.py" for i in range(25)]
+
+
+def test_the_short_prs_of_a_batch_come_before_the_long_one() -> None:
+    _, run = _thread_run(
+        [
+            _long(1, range(20), cursor="c1", others=(2, 3)),
+            ShellError(["gh"], 1, "", "gh: bad credentials"),
+        ],
+        numbers=(1, 2, 3),
+    )
+    assert next(run)[0] == 2
+    assert next(run)[0] == 3
+    with pytest.raises(GitHubError, match="bad credentials"):
+        next(run)
+
+
+def test_a_floor_stop_in_the_middle_of_a_pr_leaves_it_pending() -> None:
+    first = _long(1, range(20), cursor="c1", others=(2, 4, 5))
+    first["repository"]["pr3"] = _long(3, range(20), cursor="d1")["repository"]["pr3"]
+    shell, run = _thread_run(
+        [first, _long(1, range(20, 40), cursor="c2", remaining=9)],
+        numbers=(1, 2, 3, 4, 5, 6),
+        floor=10,
+    )
+    assert [n for n, _ in run] == [2, 4, 5]
+    assert run.stopped is True
+    assert run.pending == (1, 3, 6)
+    assert len(shell.cmds) == 2
+
+
+def test_a_follow_up_page_shrinks_on_a_timeout_and_then_skips_the_pr() -> None:
+    shell, run = _thread_run(
+        [_long(7, range(20), cursor="c1"), _gateway(), _long(7, range(20, 30))]
+    )
+    [(_, threads)] = list(run)
+    assert len(threads) == 30
+    assert "first: 10, after: $cursor" in shell.query(2)
+
+    shell, run = _thread_run(
+        [
+            _long(7, range(20), cursor="c1"),
+            _gateway(),
+            _gateway(504),
+            _gateway(),
+            _threads_page([8]),
+        ],
+        numbers=(7,),
+    )
+    assert list(run) == []
+    assert run.skipped == (7,) and run.stopped is False
+    assert "first: 5, after: $cursor" in shell.query(3)
+
+
+def test_a_pr_deleted_between_two_pages_is_not_found() -> None:
+    _, run = _thread_run(
+        [_long(7, range(20), cursor="c1"), _missing(7, data={"pr7": None})]
+    )
+    assert list(run) == [(7, None)]

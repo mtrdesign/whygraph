@@ -24,10 +24,12 @@ import pytest
 from whygraph import core
 from whygraph.chat import tools as chat_tools
 from whygraph.chat.tools import (
+    CUT_NOTE,
     MAX_RESULT_CHARS,
+    RESULT_CUT_KEY,
     TOOL_SPECS,
-    TRUNCATION_MARKER,
     ToolRegistry,
+    fit_result,
 )
 from whygraph.core.config import ChatConfig, Config
 from whygraph.db import engine as db_engine
@@ -137,10 +139,10 @@ def _result(registry: ToolRegistry, name: str, **arguments) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_twenty_three_tools_with_unique_names_and_object_schemas() -> None:
+def test_twenty_four_tools_with_unique_names_and_object_schemas() -> None:
     names = [spec.name for spec in TOOL_SPECS]
-    assert len(names) == 23
-    assert len(set(names)) == 23
+    assert len(names) == 24
+    assert len(set(names)) == 24
     assert set(names) == {
         "search_symbols",
         "get_symbol",
@@ -152,6 +154,7 @@ def test_twenty_three_tools_with_unique_names_and_object_schemas() -> None:
         "get_commit",
         "get_pr",
         "get_issue",
+        "find_discussions",
         "get_repo_overview",
         "list_recent_activity",
         "get_work_in_flight",
@@ -599,7 +602,7 @@ def test_unexpected_handler_failure_is_caught(
     assert "RuntimeError: kaboom" in result["error"]
 
 
-def test_oversized_result_is_truncated_with_a_marker(
+def test_oversized_result_is_cut_inside_the_json(
     chat_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def _huge() -> dict:
@@ -608,8 +611,242 @@ def test_oversized_result_is_truncated_with_a_marker(
     registry = ToolRegistry(max_rationale_generations=0)
     monkeypatch.setitem(registry._handlers, "get_repo_overview", _huge)
     raw = registry.dispatch("get_repo_overview", {})
-    assert raw.endswith(TRUNCATION_MARKER)
-    assert len(raw) == MAX_RESULT_CHARS + len(TRUNCATION_MARKER)
+    assert len(raw) <= MAX_RESULT_CHARS
+    result = json.loads(raw)  # it still parses
+    cut = result[RESULT_CUT_KEY]
+    assert cut["note"] == CUT_NOTE and cut["path"] == "blob"
+    assert cut["of_chars"] == MAX_RESULT_CHARS * 2
+    assert result["blob"] == "x" * cut["kept_chars"]
+    assert len(raw) > MAX_RESULT_CHARS * 0.8  # the cap is used, not wasted
+
+
+def test_a_registry_without_a_cap_returns_the_whole_result(
+    chat_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = ToolRegistry(max_rationale_generations=0, result_cap=None)
+    monkeypatch.setitem(
+        registry._handlers, "get_repo_overview", lambda: {"blob": "x" * 50_000}
+    )
+    raw = registry.dispatch("get_repo_overview", {})
+    assert json.loads(raw) == {"blob": "x" * 50_000}
+
+
+# ---------------------------------------------------------------------------
+# fit_result (plan 84, part C)
+# ---------------------------------------------------------------------------
+
+
+def _comment(n: int) -> dict:
+    return {"author": f"u{n}", "created_at": "2026-01-01", "body": "x" * 880 + str(n)}
+
+
+def _pr_shape(comments: int) -> dict:
+    """The nesting of ``get_pr``: everything under one key, long lists last."""
+    return {
+        "pull_request": {
+            "number": 7,
+            "title": "T",
+            "body": "b" * 3000,
+            "commit_titles": [{"oid": "a" * 40, "headline": "h"}] * 10,
+            "review_summaries": [_comment(i) for i in range(3)],
+            "review_threads": [
+                {"path": "a.py", "comments": [_comment(i)]} for i in range(4)
+            ],
+            "comments": [_comment(i) for i in range(comments)],
+            "omitted": {"comments": 0},
+        },
+        "closing_issues": [{"number": 1, "title": "i"}],
+    }
+
+
+def test_fit_result_returns_a_fitting_result_unchanged() -> None:
+    assert fit_result({"a": 1, "b": [1, 2]}, 100) == '{"a": 1, "b": [1, 2]}'
+
+
+@pytest.mark.parametrize("cap", [MAX_RESULT_CHARS, 12_000])
+def test_fit_result_keeps_the_content_of_a_nested_pr(cap: int) -> None:
+    value = _pr_shape(60)
+    text = fit_result(value, cap)
+    assert len(text) <= cap and len(text) > cap * 0.8
+    result = json.loads(text)
+    kept = result["pull_request"]["comments"]
+    assert kept == value["pull_request"]["comments"][: len(kept)] and kept
+    cut = result[RESULT_CUT_KEY]
+    assert cut["path"] == "pull_request.comments"
+    assert (cut["kept"], cut["of"]) == (len(kept), 60)
+    assert cut["dropped"] == ["pull_request.omitted", "closing_issues"]
+    assert "closing_issues" not in result
+    assert list(result)[-1] == RESULT_CUT_KEY
+
+
+def test_fit_result_keeps_the_content_of_a_nested_issue() -> None:
+    value = {
+        "issue": {"number": 3, "comments": [_comment(i) for i in range(60)]},
+        "closing_prs": [{"number": 9}],
+    }
+    result = json.loads(fit_result(value, 12_000))
+    assert result["issue"]["comments"]
+    assert result[RESULT_CUT_KEY]["path"] == "issue.comments"
+
+
+def test_fit_result_cuts_the_relations_of_a_symbol() -> None:
+    callers = [{"name": f"c{i}", "file": "p/" + "q" * 240} for i in range(150)]
+    value = {
+        "symbol": {"name": "f"},
+        "relations": {"callers": callers, "callees": [{"name": "z"}]},
+    }
+    result = json.loads(fit_result(value, MAX_RESULT_CHARS))
+    cut = result[RESULT_CUT_KEY]
+    assert cut["path"] == "relations.callers" and cut["of"] == 150
+    assert len(result["relations"]["callers"]) == cut["kept"] > 50
+    assert cut["dropped"] == ["relations.callees"]
+
+
+def test_fit_result_cuts_the_symbols_of_an_outline_file() -> None:
+    symbols = [{"name": f"s{i}", "sig": "g" * 100} for i in range(140)]
+    value = {"area": "x", "files": {"src/a/b.py": {"symbols": symbols}}}
+    result = json.loads(fit_result(value, 12_000))
+    assert result["files"]["src/a/b.py"]["symbols"]
+    assert result[RESULT_CUT_KEY]["path"] == "files.src/a/b.py.symbols"
+
+
+def test_fit_result_goes_into_a_first_item_that_is_too_long() -> None:
+    value = {"results": [{"body": "z" * 50_000}, {"body": "s"}], "omitted": 0}
+    text = fit_result(value, 12_000)
+    result = json.loads(text)
+    cut = result[RESULT_CUT_KEY]
+    assert cut["path"] == "results[0].body" and cut["of_chars"] == 50_000
+    assert len(result["results"]) == 1 and result["results"][0]["body"]
+    assert cut["dropped"] == ["results[1:]", "omitted"]
+
+
+def test_fit_result_keeps_a_tools_own_truncated_flag() -> None:
+    value = {"path": "a.py", "truncated": False, "content": "y" * 50_000}
+    result = json.loads(fit_result(value, MAX_RESULT_CHARS))
+    assert result["truncated"] is False
+    assert result[RESULT_CUT_KEY]["path"] == "content"
+
+
+def test_fit_result_wraps_a_value_that_is_not_an_object() -> None:
+    for value in ([_comment(i) for i in range(40)], "not json " * 5_000):
+        text = fit_result(value, 12_000)
+        assert len(text) <= 12_000
+        result = json.loads(text)
+        cut = result[RESULT_CUT_KEY]
+        assert cut["note"] == CUT_NOTE
+        assert len(result["text"]) == cut["kept_chars"] < cut["of_chars"]
+        assert json.dumps(value).startswith(result["text"])
+
+
+def test_fit_result_names_every_dropped_key_up_to_ten() -> None:
+    value = {"big": "x" * 5_000, **{f"k{i}": i for i in range(14)}}
+    cut = json.loads(fit_result(value, 2_000))[RESULT_CUT_KEY]
+    assert cut["dropped"] == [f"k{i}" for i in range(10)]
+    assert cut["dropped_more"] == 4
+
+
+def test_fit_result_ends_in_an_error_result_only_at_a_tiny_cap() -> None:
+    """No real cap is near these sizes; the last resort still parses."""
+    text = fit_result({"a": "x" * 5_000}, 120)
+    assert len(text) <= 120
+    assert json.loads(text) == {RESULT_CUT_KEY: {"note": CUT_NOTE}}
+    tiny = json.loads(fit_result({"a": "x" * 5_000}, 40))
+    assert tiny["error"] == "result too large" and RESULT_CUT_KEY in tiny
+
+
+def test_fit_result_holds_for_escaped_and_non_ascii_text() -> None:
+    value = {"a": 'q"\\\n' * 4_000, "b": "\u00e9\u4e2d" * 4_000}
+    for cap in (600, 2_000, 12_000):
+        text = fit_result(value, cap)
+        assert len(text) <= cap
+        assert RESULT_CUT_KEY in json.loads(text)
+
+
+# ---------------------------------------------------------------------------
+# find_discussions (plan 84, part A)
+# ---------------------------------------------------------------------------
+
+
+def test_find_discussions_spec() -> None:
+    spec = next(s for s in TOOL_SPECS if s.name == "find_discussions")
+    props = spec.parameters["properties"]
+    assert spec.parameters["required"] == ["query"]
+    assert props["kind"]["enum"] == ["pr", "issue"]
+    assert props["state"]["enum"] == ["open", "closed", "merged"]
+    assert set(props) == {"query", "kind", "state", "since_days", "limit"}
+    assert "find_discussions" not in chat_tools.SERIAL_TOOLS
+    flight = next(s for s in TOOL_SPECS if s.name == "get_work_in_flight")
+    assert len(spec.description) <= len(flight.description)
+    for phrase in ("get_pr or get_issue", "bots", "forge_data_as_of", "'all'"):
+        assert phrase in spec.description
+
+
+def test_find_discussions_dispatches_to_the_search(chat_repo: Path) -> None:
+    from whygraph.db import ensure_initialized, get_session
+    from whygraph.db.discussion_index import pr_docs, replace_docs
+    from whygraph.db.models import PullRequest
+
+    ensure_initialized()
+    comments = json.dumps(
+        [{"author": "ann", "body": "should we keep the okapi shim?", "created_at": "x"}]
+    )
+    with get_session() as session:
+        session.add(
+            PullRequest(
+                number=7,
+                title="the PR",
+                state="closed",
+                created_at="2026-07-02T00:00:00Z",
+                updated_at="2026-07-06T00:00:00Z",
+                merged_at="2026-07-06T00:00:00Z",
+                head_sha="bbb",
+                base_ref="main",
+                author="dev1",
+                html_url="https://example.invalid/pr/7",
+                labels="[]",
+                fetched_at="2026-07-30T00:00:00Z",
+                comments=comments,
+            )
+        )
+        docs = pr_docs(
+            number=7,
+            title="the PR",
+            body=None,
+            author="dev1",
+            created_at="2026-07-02T00:00:00Z",
+            comments=comments,
+            review_summaries="[]",
+            review_threads="[]",
+        )
+        replace_docs(session, "pr", 7, docs)
+
+    registry = ToolRegistry(max_rationale_generations=0)
+    result = _result(registry, "find_discussions", query="okapi shim", state="merged")
+    (row,) = result["results"]
+    assert (row["kind"], row["number"], row["state"]) == ("pr", 7, "merged")
+    assert (row["match"], row["hit"]["part"], row["hit"]["author"]) == (
+        "all",
+        "comment",
+        "ann",
+    )
+    assert "forge_data_as_of" in result and result["search"] == {"mode": "keyword"}
+
+    # The registry does not validate arguments: the handler does.
+    assert "error" in _result(registry, "find_discussions", query="okapi", kind="x")
+    assert "error" in _result(registry, "find_discussions", query="  ")
+    missing = _result(registry, "find_discussions")
+    assert "invalid arguments for find_discussions" in missing["error"]
+
+
+def test_no_chart_ref_for_a_result_over_the_cap(chat_repo: Path) -> None:
+    """A cut result parses, so the browser would chart only the rows it kept."""
+    registry = ToolRegistry(max_rationale_generations=0)
+    small = {"columns": ["a", "n"], "rows": [[f"v{i}", i] for i in range(20)]}
+    assert "chart_ref" in registry._mint_chart_ref(dict(small))
+    big = {"columns": ["a", "n"], "rows": [["v" * 200, i] for i in range(200)]}
+    assert len(json.dumps(big)) > MAX_RESULT_CHARS
+    minted = registry._mint_chart_ref(dict(big))
+    assert "chart_ref" not in minted and "chartable" not in minted
 
 
 def test_non_serializable_result_still_encodes(
@@ -1045,12 +1282,16 @@ def test_chat_evidence_cut_drops_pr_prose_before_the_issues_map(
     monkeypatch.setattr(chat_tools, "whygraph_evidence_for", lambda **_: mcp_result)
 
     result = chat_tools._get_evidence("run_turn")
+    whole = json.dumps(result, default=str)
     encoded = chat_tools._encode(result)
 
     assert list(result)[-2:] == ["issues", "pull_requests"]
-    assert len(encoded) > chat_tools.MAX_RESULT_CHARS  # the cut happens
+    assert len(whole) > chat_tools.MAX_RESULT_CHARS  # the cut happens
+    assert len(encoded) <= chat_tools.MAX_RESULT_CHARS
     assert all(len(i["text"]["comments"]) == 10 for i in result["issues"].values())
-    assert json.dumps(result["issues"], default=str) in encoded
+    cut = json.loads(encoded)
+    assert cut["issues"] == json.loads(json.dumps(result["issues"], default=str))
+    assert cut[RESULT_CUT_KEY]["path"].startswith("pull_requests")
 
 
 # ---------------------------------------------------------------------------
@@ -1153,8 +1394,9 @@ def test_read_file_start_past_end_of_file_errors(chat_repo: Path) -> None:
 
 
 def test_read_file_respects_the_byte_cap(chat_repo: Path) -> None:
-    """A one-line file bigger than the byte cap is cut, and the whole result
-    is then cut again by the registry's own JSON truncation."""
+    """A one-line file bigger than the byte cap is cut, and the result is then
+    cut again by the registry, inside the JSON: the tool's own ``truncated``
+    flag survives beside ``result_cut``."""
     from whygraph.chat import files
 
     (chat_repo / "huge.py").write_text(
@@ -1162,9 +1404,10 @@ def test_read_file_respects_the_byte_cap(chat_repo: Path) -> None:
     )
     registry = ToolRegistry(max_rationale_generations=0)
     raw = registry.dispatch("read_file", {"path": "huge.py"})
-    assert '"truncated": true' in raw
-    assert raw.endswith(TRUNCATION_MARKER)
-    assert len(raw) == MAX_RESULT_CHARS + len(TRUNCATION_MARKER)
+    assert len(raw) <= MAX_RESULT_CHARS
+    result = json.loads(raw)
+    assert result["truncated"] is True
+    assert result[RESULT_CUT_KEY]["path"] == "content"
 
 
 # ---------------------------------------------------------------------------
@@ -1671,8 +1914,8 @@ def test_find_changes_stays_parseable_at_its_own_max_limit(
 
     registry = ToolRegistry(max_rationale_generations=0)
     raw = registry.dispatch("find_changes", {"query": "vanish", "limit": 50})
-    assert not raw.endswith(TRUNCATION_MARKER), "must never truncate mid-JSON"
     result = json.loads(raw)  # the assertion that actually matters
+    assert RESULT_CUT_KEY not in result, "the tool bounds its own rows"
     assert len(raw) < MAX_RESULT_CHARS
     # At least one row survives, and the shortfall is stated rather than implied.
     assert result["count"] >= 1
@@ -1948,9 +2191,9 @@ def test_a_charted_result_stays_parseable_at_the_row_cap() -> None:
             "y": "changes",
         },
     )
-    assert not raw.endswith(TRUNCATION_MARKER)
     assert len(raw) < MAX_RESULT_CHARS
     result = json.loads(raw)  # the assertion that actually matters
+    assert RESULT_CUT_KEY not in result
     assert result["row_count"] == 200
 
 

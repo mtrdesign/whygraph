@@ -12,10 +12,11 @@ import type { ToolActivity } from "../chat/ToolCallCard";
 // per turn in both paths. It is the one piece of the split design that could have
 // been awkward, and isn't.
 //
-// Nothing here throws. A tool result is a string that arrived over the network and
-// may be truncated mid-array by the server's own result cap, so `JSON.parse` is
-// the load-bearing `try` — a chart that fails to parse must render as no chart
-// beside numbers that are still correct, never as a crashed transcript.
+// Nothing here throws. A tool result is a string that arrived over the network,
+// and one stored by an older build may be cut mid-array, so `JSON.parse` is the
+// load-bearing `try` — a chart that fails to parse must render as no chart
+// beside numbers that are still correct, never as a crashed transcript. A result
+// the server cut to fit still parses, but it never carries a `chart_ref`.
 
 export interface ChartStack {
   seriesIndex: number;

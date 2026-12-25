@@ -192,6 +192,12 @@ def test_authorizer_refuses_reads_outside_the_allowlist(
         "commit_fts_docsize",
         "commit_fts_config",
         "commit_embedding",
+        "discussion_doc",
+        "discussion_fts",
+        "discussion_fts_data",
+        "discussion_fts_idx",
+        "discussion_fts_docsize",
+        "discussion_fts_config",
     ],
 )
 def test_the_keyword_index_tables_are_refused(stats_db: Path, table: str) -> None:

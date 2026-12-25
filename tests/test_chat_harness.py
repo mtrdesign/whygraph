@@ -600,7 +600,7 @@ def test_registry_specs_are_offered_to_the_model() -> None:
             max_tool_rounds=1,
         )
     )
-    assert len(client.requests[0].tools) == 23
+    assert len(client.requests[0].tools) == 24
 
 
 # ---------------------------------------------------------------------------
@@ -951,7 +951,7 @@ def test_run_turn_sends_the_mode_block_and_the_same_tools_in_every_mode() -> Non
             )
         )
         request = client.requests[0]
-        assert len(request.tools) == 23
+        assert len(request.tools) == 24
         sent[mode_id] = (request.messages[0].content, request.tools)
     tools = {mode_id: value[1] for mode_id, value in sent.items()}
     assert all(value == tools["engineer"] for value in tools.values())

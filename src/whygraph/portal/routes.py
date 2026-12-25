@@ -513,9 +513,10 @@ def _secrets_view(
     }
 
 
-GITHUB_RUN_TRIGGERS: tuple[str, ...] = ("initial", "manual", "describe")
+GITHUB_RUN_TRIGGERS: tuple[str, ...] = ("initial", "manual", "describe", "forge")
 """Triggers whose scans fetch from GitHub (a hook scan is ``--no-remote``):
-an ``ok`` one is the GitHub token's "last used" (M2f-3 plan section 0.3 #18)."""
+an ``ok`` one is the GitHub token's "last used" (M2f-3 plan section 0.3 #18).
+``forge`` is the local hourly GitHub refresh (plan 84)."""
 
 
 def _org_secret_set(session: Session, org_id: int) -> set[tuple[str, str | None]]:
@@ -1009,11 +1010,14 @@ def _list_data(session: Session, projects: list[Project]) -> _ListData:
             .order_by(col(ScanRun.project_id), col(ScanRun.id).desc())
         ).all()
     }
+    # A GitHub-only run (`forge`) is not "the last scan" (plan 84, decision
+    # R7): neither its status nor a coverage block of an older one is shown.
+    not_forge = col(ScanRun.trigger) != "forge"
     last_status = {
         project_id: status
         for project_id, status in session.exec(
             select(ScanRun.project_id, ScanRun.status)
-            .where(in_ids, col(ScanRun.status).in_(FINISHED_STATUSES))
+            .where(in_ids, not_forge, col(ScanRun.status).in_(FINISHED_STATUSES))
             .distinct(col(ScanRun.project_id))
             .order_by(col(ScanRun.project_id), col(ScanRun.id).desc())
         ).all()
@@ -1023,7 +1027,7 @@ def _list_data(session: Session, projects: list[Project]) -> _ListData:
     last_stats: dict[int, dict] = {}
     for project_id, raw in session.exec(
         select(ScanRun.project_id, ScanRun.summary)
-        .where(in_ids, col(ScanRun.summary).like('%"coverage"%'))
+        .where(in_ids, not_forge, col(ScanRun.summary).like('%"coverage"%'))
         .distinct(col(ScanRun.project_id))
         .order_by(col(ScanRun.project_id), col(ScanRun.id).desc())
     ).all():

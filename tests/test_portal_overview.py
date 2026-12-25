@@ -310,6 +310,32 @@ def test_coverage_points_and_events(quiet: SimpleNamespace) -> None:
     assert _overview(quiet.client)["last_failure"] is None
 
 
+def test_a_github_only_run_is_not_a_failure_or_a_scan(quiet: SimpleNamespace) -> None:
+    """Plan 84, decision R7 (criterion 16)."""
+    pid = quiet.project_id
+    _run(pid, trigger="manual", days_ago=5)
+    # A failed GitHub-only run after an ok scan: no "last failure", no marker.
+    _run(
+        pid, trigger="forge", status="failed", summary={"error": "offline"}, days_ago=4
+    )
+    body = _overview(quiet.client)
+    assert body["last_failure"] is None
+    assert body["events"] == []
+
+    # A failed scan stays the last failure after an ok GitHub-only run.
+    failed = _run(
+        pid, trigger="hook", status="failed", summary={"error": "boom"}, days_ago=3
+    )
+    _run(pid, trigger="forge", days_ago=2)
+    assert _overview(quiet.client)["last_failure"] == {
+        "run_id": failed,
+        "at": _stamp(3),
+        "message": "boom",
+    }
+    _run(pid, trigger="hook", days_ago=1)
+    assert _overview(quiet.client)["last_failure"] is None
+
+
 def test_coverage_points_are_thinned_to_120(quiet: SimpleNamespace) -> None:
     pid = quiet.project_id
     with portal_db.get_session() as session:

@@ -45,6 +45,11 @@ and `read_file` for those without hesitating.
 - `get_pr` / `get_issue` — PR discussion is usually where a design decision
   was actually argued out, and an issue carries the original problem
   statement.
+- `find_discussions` - search pull requests and issues by what was **said**
+  in them: descriptions, comments, reviews and review threads. Use it for
+  "was this discussed", "is there an issue about X" and "who objected to Y".
+  A hit is a candidate: read it with `get_pr` or `get_issue` before you cite
+  it.
 
 ### 3. Change history — what has *happened* (WhyGraph)
 

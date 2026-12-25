@@ -479,18 +479,18 @@ def test_row_11_a_body_over_one_mib_is_413(world: World) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tools_list_has_19_names_and_21_with_file_reading(world: World) -> None:
+def test_tools_list_has_20_names_and_22_with_file_reading(world: World) -> None:
     names = tool_names(send(world))
     assert names == list(ENDPOINT_TOOLS)
-    assert len(names) == 19
+    assert len(names) == 20
     tools = send(world).json()["result"]["tools"]
     assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
     _set_project(world.project_id, agent_endpoint_files=True)
     names = tool_names(send(world))
     assert names == list(ENDPOINT_TOOLS + FILE_TOOLS)
-    assert len(names) == 21
-    # The flag is per project: another project of the portal still has 19.
-    assert len(tool_names(send(world, token=_issue(world.web_id), slug="web"))) == 19
+    assert len(names) == 22
+    # The flag is per project: another project of the portal still has 20.
+    assert len(tool_names(send(world, token=_issue(world.web_id), slug="web"))) == 20
 
 
 def test_a_name_that_is_not_served_is_invalid_params(world: World) -> None:

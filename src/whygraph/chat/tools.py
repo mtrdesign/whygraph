@@ -6,14 +6,15 @@ drift from the rest of WhyGraph, because there is one implementation per
 capability and both surfaces are adapters over it. No MCP protocol
 roundtrip is involved — these are plain in-process calls.
 
-The twenty-three tools span **six sources**, and the system prompt tells the
+The twenty-four tools span **six sources**, and the system prompt tells the
 model which to reach for:
 
 * **CodeGraph** answers *what the code is* — structure, relationships, and
   (via ``get_area_outline``) what a whole directory contains.
 * **WhyGraph** answers *why it is that way* and *what has happened* —
-  rationale, evidence, path history, and content search over the
-  diff-derived commit descriptions — plus *what is open now*
+  rationale, evidence, path history, content search over the
+  diff-derived commit descriptions, and (``find_discussions``) a search
+  over what was said in pull requests and issues — plus *what is open now*
   (``get_work_in_flight``), *who knows the code* (``get_area_owners``),
   *what lies between two releases* (``compare_refs``) and *how each
   milestone is tracking* (``get_milestones``).
@@ -32,9 +33,10 @@ model which to reach for:
 
 Registry rules
 --------------
-* Every result is a **JSON string**, truncated at
-  :data:`MAX_RESULT_CHARS` with an explicit marker, so one fat tool result
-  cannot swamp the context window.
+* Every result is a **JSON string** of at most :data:`MAX_RESULT_CHARS`
+  characters, so one fat tool result cannot swamp the context window. A
+  longer one is cut **inside** the JSON by :func:`fit_result`: it still
+  parses, and its ``result_cut`` key says what was left out.
 * **Tool errors never end the turn.** ``WhyGraphError``, ``CodeGraphError``
   and argument-validation failures come back as ``{"error": "..."}``
   results, which the model can read and route around.
@@ -59,6 +61,9 @@ from whygraph.core.config import AreaConfig
 from whygraph.core.usage import CallOutcome
 from whygraph.mcp.area_history import whygraph_area_history
 from whygraph.mcp.descriptions import DESCRIPTION_AUTHORITY, QUALIFIED_NAME_DESC
+from whygraph.mcp.discussion_search import KINDS as DISCUSSION_KINDS
+from whygraph.mcp.discussion_search import STATES as DISCUSSION_STATES
+from whygraph.mcp.discussion_search import find_discussions_resource
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.evidence import collect_evidence_result, whygraph_evidence_for
 from whygraph.mcp.notes import (
@@ -109,9 +114,22 @@ from . import charts, files, graph_stats_sql, stats_sql
 _log = logging.getLogger(__name__)
 
 MAX_RESULT_CHARS = 30_000
-"""Per-result truncation. Bounds context growth per tool round."""
+"""Per-result cap. Bounds context growth per tool round."""
 
-TRUNCATION_MARKER = "...[truncated]"
+RESULT_CUT_KEY = "result_cut"
+"""The key :func:`fit_result` adds to a result it cut."""
+
+CUT_NOTE = "This result was cut to fit. Narrow the call to see the rest."
+"""The sentence a cut result carries for the model."""
+
+_CUT_MIN_INNER = 200
+"""Least room worth going into a list's first item."""
+
+_CUT_RESERVES = (400, 1200, 3000)
+"""Room kept for the ``result_cut`` block, tried in turn."""
+
+_CHART_REF_ROOM = 200
+"""Characters ``chart_ref`` and ``chartable`` add to a chartable result."""
 
 _NO_CODEGRAPH = "CodeGraph index unavailable — scan from the WhyGraph portal"
 """Mirrors the Explorer's 503 message (``serve/routes.py``), but as tool
@@ -386,6 +404,58 @@ _SPECS: tuple[ToolSpec, ...] = (
                 "number": {"type": "integer", "description": "Issue number."}
             },
             "required": ["number"],
+        },
+    ),
+    ToolSpec(
+        name="find_discussions",
+        description=(
+            "Search pull requests and issues by what was SAID in them: titles, "
+            "descriptions, comments, review summaries and review-thread "
+            "comments. THE tool for 'was this discussed', 'is there an issue "
+            "about X' and 'who objected to Y'. Not for code changes: "
+            "find_changes searches commits. Each result is one item with its "
+            "best-matching part as `hit` (which part, who wrote it, when, a "
+            "snippet, and `path` for a review thread). `match` 'all' means "
+            "every word is somewhere in the item; 'some' means only part of "
+            "them. A hit is a candidate: read it with get_pr or get_issue "
+            "before you cite it. Comments by bots are not searched; a "
+            "bot-written description is. Items that do not fit are counted in "
+            "`omitted`: narrow with `kind`, `state` or `since_days`. State "
+            "`forge_data_as_of` (when GitHub was last crawled)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "The words to look for, as a person would write them in "
+                        'a comment. A "quoted span" is one phrase.'
+                    ),
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": list(DISCUSSION_KINDS),
+                    "description": "Only pull requests (`pr`) or only issues.",
+                },
+                "state": {
+                    "type": "string",
+                    "enum": list(DISCUSSION_STATES),
+                    "description": (
+                        "Only items in this state. A merged pull request is "
+                        "`merged`, so `closed` means closed and not merged."
+                    ),
+                },
+                "since_days": {
+                    "type": "integer",
+                    "description": "Only items updated in the last N days.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max items. Default 8, at most 25.",
+                },
+            },
+            "required": ["query"],
         },
     ),
     ToolSpec(
@@ -1036,7 +1106,7 @@ def _get_area_outline(path: str) -> dict:
 def _prose_last(result: dict) -> dict:
     """``result`` with ``issues`` and then ``pull_requests`` moved to the end.
 
-    :data:`MAX_RESULT_CHARS` cuts the JSON at the end, so PR prose (review
+    :func:`fit_result` cuts a result from the end, so PR prose (review
     discussion included) goes before the issues map does. Chat only: the
     MCP tools keep their order.
     """
@@ -1115,6 +1185,24 @@ def _get_pr(number: int) -> dict:
 def _get_issue(number: int) -> dict:
     """Handler for ``get_issue``."""
     return _issue_resource(int(number))
+
+
+def _find_discussions(
+    query: str,
+    kind: str | None = None,
+    state: str | None = None,
+    since_days: int | None = None,
+    limit: int | None = None,
+) -> dict:
+    """Handler for ``find_discussions``.
+
+    The resource checks ``kind`` and ``state`` itself (the registry does not
+    validate arguments) and handles every database error, so no statement
+    text reaches the registry's log.
+    """
+    return find_discussions_resource(
+        query, kind=kind, state=state, since_days=since_days, limit=limit
+    )
 
 
 def _get_repo_overview() -> dict:
@@ -1351,6 +1439,11 @@ class ToolRegistry:
         arguments are never logged) logs the exception type and the stack
         frames only, because an error text can quote an argument. Default
         ``True``.
+    result_cap : int or None, optional
+        The most characters a result has (:func:`fit_result`). ``None``
+        returns the whole result, for a caller that cuts it itself (the
+        agent endpoint, which hides server paths first and then cuts once).
+        Default :data:`MAX_RESULT_CHARS`.
 
     Attributes
     ----------
@@ -1375,9 +1468,11 @@ class ToolRegistry:
         note_origin: str | None = None,
         charts: bool = True,
         log_error_text: bool = True,
+        result_cap: int | None = MAX_RESULT_CHARS,
     ) -> None:
         self._charts = charts
         self._log_error_text = log_error_text
+        self._result_cap = result_cap
         if max_rationale_generations is None:
             max_rationale_generations = get_config().chat.max_rationale_generations
         self._generation_budget = max_rationale_generations
@@ -1396,6 +1491,7 @@ class ToolRegistry:
             "get_commit": _get_commit,
             "get_pr": _get_pr,
             "get_issue": _get_issue,
+            "find_discussions": _find_discussions,
             "get_repo_overview": _get_repo_overview,
             "list_recent_activity": _list_recent_activity,
             "get_work_in_flight": _get_work_in_flight,
@@ -1430,11 +1526,14 @@ class ToolRegistry:
 
         Notes
         -----
-        **No ref is minted** for a result that errored, was ``truncated``, or has
-        fewer than :data:`charts.MIN_CHART_ROWS` rows. Withholding it beats
-        refusing later: the model never sees an affordance it would be wrong to
-        use, and a chart drawn from a capped result would be a confident lie —
-        the tool cannot know the true total.
+        **No ref is minted** for a result that errored, was ``truncated``, has
+        fewer than :data:`charts.MIN_CHART_ROWS` rows, or is too long for
+        :data:`MAX_RESULT_CHARS`. Withholding it beats refusing later: the
+        model never sees an affordance it would be wrong to use, and a chart
+        drawn from a capped result would be a confident lie — the tool cannot
+        know the true total. The length check matters because the browser
+        draws a chart from the producing call's own stored result: a result
+        that :func:`fit_result` cut would chart only the rows it kept.
 
         The ref is ``secrets.token_hex``, not a counter and not the
         ``tool_call_id``: opaque per MCP's handle guidance, and unguessable, so
@@ -1445,6 +1544,7 @@ class ToolRegistry:
             or "error" in result
             or result.get("truncated")
             or len(result.get("rows") or ()) < charts.MIN_CHART_ROWS
+            or len(json.dumps(result, default=str)) + _CHART_REF_ROOM > MAX_RESULT_CHARS
         ):
             return result
         ref = f"cr_{secrets.token_hex(4)}"
@@ -1675,8 +1775,8 @@ class ToolRegistry:
         Returns
         -------
         str
-            JSON, truncated to :data:`MAX_RESULT_CHARS` with
-            :data:`TRUNCATION_MARKER` appended when it was too long.
+            JSON of at most the registry's ``result_cap`` characters; a
+            longer result is cut by :func:`fit_result` and still parses.
         """
         return self.dispatch_outcome(name, arguments)[0]
 
@@ -1702,7 +1802,8 @@ class ToolRegistry:
         """
         handler = self._handlers.get(name)
         if handler is None:
-            return _encode({"error": f"unknown tool {name!r}"}), "error"
+            text = _encode({"error": f"unknown tool {name!r}"}, self._result_cap)
+            return text, "error"
 
         outcome: CallOutcome = "ok"
         try:
@@ -1734,24 +1835,156 @@ class ToolRegistry:
 
         if outcome == "ok" and isinstance(result, dict) and "error" in result:
             outcome = "error"
-        return _encode(result), outcome
+        return _encode(result, self._result_cap), outcome
 
 
-def _encode(result: object) -> str:
-    """JSON-serialize ``result``, truncating past :data:`MAX_RESULT_CHARS`."""
+def _dump(result: object) -> str:
+    """``result`` as JSON text; a value JSON cannot hold becomes an error result."""
     try:
-        text = json.dumps(result, default=str)
+        return json.dumps(result, default=str)
     except (TypeError, ValueError) as exc:  # pragma: no cover -- default=str covers it
-        text = json.dumps({"error": f"result not serializable: {exc}"})
-    if len(text) > MAX_RESULT_CHARS:
-        return text[:MAX_RESULT_CHARS] + TRUNCATION_MARKER
-    return text
+        return json.dumps({"error": f"result not serializable: {exc}"})
+
+
+def _encode(result: object, cap: int | None = MAX_RESULT_CHARS) -> str:
+    """JSON-serialize ``result``, cut to ``cap`` characters (``None``: not cut)."""
+    return _dump(result) if cap is None else fit_result(result, cap)
+
+
+def _size(value: object) -> int:
+    return len(json.dumps(value))
+
+
+def _shrink(node: object, room: int, path: str, cut: dict) -> object | None:
+    """The longest valid prefix of ``node`` whose JSON is at most ``room`` characters.
+
+    ``None`` when nothing of it fits. ``cut`` collects where the cut fell
+    (``path`` with ``kept`` / ``of``, or ``kept_chars`` / ``of_chars``) and
+    the names of what was dropped after it.
+    """
+    if room < 2:
+        return None
+    if isinstance(node, str):
+        lo, hi = 0, len(node)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if _size(node[:mid]) <= room:
+                lo = mid
+            else:
+                hi = mid - 1
+        cut.update(path=path, kept_chars=lo, of_chars=len(node))
+        return node[:lo]
+    if isinstance(node, list):
+        kept: list = []
+        used = 2
+        for item in node:
+            need = (2 if kept else 0) + _size(item)
+            if used + need <= room:
+                kept.append(item)
+                used += need
+                continue
+            if not kept and room - used >= _CUT_MIN_INNER:
+                inner = _shrink(item, room - used, f"{path}[0]", cut)
+                if inner is not None:
+                    if len(node) > 1:
+                        cut["dropped"].append(f"{path}[1:]")
+                    return [inner]
+            cut.update(path=path, kept=len(kept), of=len(node))
+            return kept
+        return kept
+    if isinstance(node, dict):
+        out: dict = {}
+        used = 2
+        keys = list(node)
+        for index, key in enumerate(keys):
+            child = f"{path}.{key}" if path else str(key)
+            head = (2 if out else 0) + _size(key) + 2
+            if used + head + _size(node[key]) <= room:
+                out[key] = node[key]
+                used += head + _size(node[key])
+                continue
+            inner = _shrink(node[key], room - used - head, child, cut)
+            later = keys[index:] if inner is None else keys[index + 1 :]
+            if inner is not None:
+                out[key] = inner
+            cut["dropped"].extend(f"{path}.{k}" if path else str(k) for k in later)
+            return out
+        return out
+    return None  # a number, true, false or null that does not fit
+
+
+def fit_result(value: object, cap: int) -> str:
+    """Encode ``value`` as JSON of at most ``cap`` characters that still parses.
+
+    Parameters
+    ----------
+    value : object
+        A tool result. A ``str`` is treated as text, not as JSON.
+    cap : int
+        The most characters the returned text has.
+
+    Returns
+    -------
+    str
+        The whole JSON when it fits. Otherwise a cut one: a dict keeps its
+        leading entries, and the first entry that does not fit is cut
+        **inside** (a string to a prefix, a list to its leading items, a
+        dict the same way), so a nested result keeps its content. The cut
+        result ends with a :data:`RESULT_CUT_KEY` entry that holds
+        :data:`CUT_NOTE`, the ``path`` of the cut with ``kept`` / ``of``
+        (``kept_chars`` / ``of_chars`` for a string) and the names of the
+        ``dropped`` entries after it. A value that is not a dict becomes
+        ``{"text": <a prefix of its JSON>, "result_cut": {...}}``.
+
+    Notes
+    -----
+    The cut is from the end because handlers order their keys for it (see
+    :func:`_prose_last`): what matters least sits last. Every length is
+    measured with the ``result_cut`` block in place.
+    """
+    text = _dump(value)
+    if len(text) <= cap:
+        return text
+    value = json.loads(text)  # plain JSON types from here on
+    if not isinstance(value, dict):
+
+        def wrap(kept: int) -> str:
+            block = {"note": CUT_NOTE, "kept_chars": kept, "of_chars": len(text)}
+            return json.dumps({"text": text[:kept], RESULT_CUT_KEY: block})
+
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if len(wrap(mid)) <= cap:
+                lo = mid
+            else:
+                hi = mid - 1
+        return wrap(lo)
+    value.pop(RESULT_CUT_KEY, None)
+    for reserve in _CUT_RESERVES:
+        cut: dict = {"dropped": []}
+        out = _shrink(value, cap - reserve, "", cut) or {}
+        dropped = cut.pop("dropped")
+        block = {"note": CUT_NOTE, **cut}
+        if "path" in block:
+            block["path"] = block["path"][:200]
+        if dropped:
+            block["dropped"] = [name[:80] for name in dropped[:10]]
+            if len(dropped) > 10:
+                block["dropped_more"] = len(dropped) - 10
+        out[RESULT_CUT_KEY] = block
+        text = json.dumps(out)
+        if len(text) <= cap:
+            return text
+    return json.dumps({"error": "result too large", RESULT_CUT_KEY: {"note": CUT_NOTE}})
 
 
 __all__ = [
+    "CUT_NOTE",
     "MAX_RESULT_CHARS",
+    "RESULT_CUT_KEY",
     "SERIAL_TOOLS",
     "TOOL_SPECS",
-    "TRUNCATION_MARKER",
     "ToolRegistry",
+    "fit_result",
 ]

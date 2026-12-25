@@ -113,7 +113,14 @@ def _thin(points: list[dict], limit: int = MAX_POINTS) -> list[dict]:
 
 
 def _event_kind(run: ScanRun, summary: dict[str, Any]) -> str | None:
-    """The chart marker a finished run gets, or ``None`` (quick scans, syncs)."""
+    """The chart marker a finished run gets, or ``None`` (quick scans, syncs).
+
+    A GitHub-only run (``forge``) gets none, also when it failed: it is not a
+    scan of the commits or the code, and a laptop that is offline for a day
+    would mark the coverage chart once an hour.
+    """
+    if run.trigger == "forge":
+        return None
     if (
         summary.get("cancelled_by") == "budget"
         or summary.get("analyze_skipped") == "budget"
@@ -188,15 +195,21 @@ _FAILURE_MESSAGES = {
 
 
 def _last_failure(db: Session, project_id: int) -> dict[str, Any] | None:
-    """The newest failed / interrupted run after the last ok one, or ``None``."""
+    """The newest failed / interrupted run after the last ok one, or ``None``.
+
+    GitHub-only runs (``forge``) are left out on both sides: a failed one is
+    not a failed scan, and an ``ok`` one does not clear a failed scan.
+    """
+    not_forge = col(ScanRun.trigger) != "forge"
     last_ok = db.exec(
         select(func.max(ScanRun.id)).where(
-            ScanRun.project_id == project_id, ScanRun.status == "ok"
+            ScanRun.project_id == project_id, ScanRun.status == "ok", not_forge
         )
     ).one()
     conditions = [
         ScanRun.project_id == project_id,
         col(ScanRun.status).in_(("failed", "interrupted")),
+        not_forge,
     ]
     if last_ok is not None:
         conditions.append(col(ScanRun.id) > last_ok)
@@ -219,12 +232,15 @@ def _last_index_failure(db: Session, project_id: int) -> dict[str, Any] | None:
     """The newest run whose ``summary.codegraph.status`` is ``failed`` after the last ``ok`` one.
 
     Mirrors :func:`_last_failure`, which sees only ``failed`` / ``interrupted``
-    runs and so misses a non-strict scan's CodeGraph failure.
+    runs and so misses a non-strict scan's CodeGraph failure. GitHub-only
+    runs (``forge``) are left out: their summary says the index was skipped,
+    and they would push the real runs out of the rows read here.
     """
     runs = db.exec(
         select(ScanRun)
         .where(
             ScanRun.project_id == project_id,
+            col(ScanRun.trigger) != "forge",
             col(ScanRun.status).in_(_FINISHED),
             col(ScanRun.summary).is_not(None),
             col(ScanRun.summary).contains("codegraph"),

@@ -6,6 +6,10 @@ and coding agents through the MCP tool
 on this page. How the keyword ranking works, and what each caller returns, is described under
 [Searching the history](chat.md#searching-the-history) in the Chat guide.
 
+The search modes are about **commits**. Chat's `find_discussions` tool searches what was said in pull
+requests and issues, and it is keyword search in every mode: discussions are never embedded, and no
+provider is called. See [Searching the discussions](chat.md#searching-the-discussions).
+
 ## Search modes { #search-modes }
 
 A project searches its history in one of two modes. An admin chooses the mode in **Settings > Search**.
@@ -72,7 +76,7 @@ in the background, in batches of at most 64 commits, and you can go on working.
 The index then keeps itself current. An update starts:
 
 - after each scan of the project that ended `ok`: a rescan, a git hook scan, a push. Never after
-  the first scan, a `forge` run (GitHub data only, in production), or a full scan that a budget
+  the first scan, a GitHub activity run (GitHub data only), or a full scan that a budget
   reduced to structure only;
 - when a semantic search finds a commit without a vector;
 - when you press **Update index**.

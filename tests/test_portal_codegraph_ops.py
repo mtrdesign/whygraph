@@ -307,6 +307,7 @@ def test_overview_index_reports_the_recorded_state(
 def test_overview_codegraph_block_index_and_last_index_failure(
     env: SimpleNamespace,  # noqa: F811
     fake_cg: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = make_repo(env.shared, "demo")
     seed_codegraph(root)
@@ -320,13 +321,15 @@ def test_overview_codegraph_block_index_and_last_index_failure(
         assert block["last_index_failure"] is None
         assert block["since_start"]["calls"] == 1
 
-        def run(status: str, codegraph: dict | None, minute: int) -> int:
+        def run(
+            status: str, codegraph: dict | None, minute: int, trigger: str = "manual"
+        ) -> int:
             stamp = f"2026-01-01T00:{minute:02d}:00+00:00"
             with portal_db.get_session() as session:
                 row = ScanRun(
                     project_id=1,
                     kind="scan",
-                    trigger="manual",
+                    trigger=trigger,
                     analyze=False,
                     status=status,
                     queued_at=stamp,
@@ -344,6 +347,15 @@ def test_overview_codegraph_block_index_and_last_index_failure(
             "last_index_failure"
         ]
         assert failure["run_id"] == failed and failure["message"] == "later boom"
+        # GitHub-only runs skip the index: they must not push the real runs
+        # out of the window the Overview reads (plan 84, decision R7).
+        from whygraph.portal import overview_routes
+
+        monkeypatch.setattr(overview_routes, "CODEGRAPH_RUNS_SCANNED", 2)
+        for minute in range(10, 13):
+            run("ok", {"status": "skipped"}, minute, trigger="forge")
+        still = client.get("/api/projects/demo/overview").json()["codegraph"]
+        assert still["last_index_failure"]["run_id"] == failed
         run("ok", {"status": "ok", "files": 3}, 3)
         after = client.get("/api/projects/demo/overview").json()["codegraph"]
         assert after["last_index_failure"] is None

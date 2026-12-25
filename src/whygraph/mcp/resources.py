@@ -1297,8 +1297,8 @@ def _freshness_warning(forge_as_of: str | None, now: datetime) -> str | None:
     days = age.days
     unit = "day" if days == 1 else "days"
     return (
-        f"GitHub data is {days} {unit} old; hook scans do not refresh PRs - "
-        "run a full scan"
+        f"GitHub data is {days} {unit} old - run a rescan, or check the "
+        "project's GitHub access"
     )
 
 

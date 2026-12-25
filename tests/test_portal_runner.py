@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -32,7 +33,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
-from sqlmodel import select
+from sqlmodel import delete, select
 
 from conftest import builtin_org_id
 from test_portal_app import (  # noqa: F401 -- `env` is a fixture
@@ -59,6 +60,7 @@ from whygraph.db.models import (
     CoreBulkPair,
     CoreCommit,
     CoreState,
+    ForgeCrawlState,
 )
 from whygraph.services.git import Repository
 from whygraph.portal import db as portal_db
@@ -95,6 +97,7 @@ from whygraph.portal.runner import (
     LOG_TAIL_BYTES,
     MAX_EVENT_LINE,
     TRIGGER_PRECEDENCE,
+    ProjectBusy,
     RunnerUnavailable,
     ScanForbidden,
     ScanRunner,
@@ -1649,6 +1652,166 @@ def test_run_files_outside_the_runs_dir_are_never_deleted(
     assert outside.read_text() == "keep"
 
 
+# ---------------------------------------------------------------------------
+# Pruning old GitHub-only runs (local mode, plan 84 section 5.10)
+# ---------------------------------------------------------------------------
+
+PRUNE_NOW = datetime(2026, 6, 30, 12, 0, tzinfo=timezone.utc)
+
+
+def _old_run(
+    data: Path,
+    project_id: int,
+    *,
+    trigger: str = "forge",
+    status: str = "ok",
+    days_ago: float | None = 30,
+    files: bool = True,
+) -> int:
+    """A ``scan_runs`` row that ended ``days_ago`` before :data:`PRUNE_NOW`, with its files."""
+    finished = (
+        None
+        if days_ago is None
+        else (PRUNE_NOW - timedelta(days=days_ago)).isoformat(timespec="seconds")
+    )
+    with portal_db.get_session() as session:
+        row = ScanRun(
+            project_id=project_id,
+            trigger=trigger,
+            status=status,
+            finished_at=finished,
+        )
+        session.add(row)
+        session.flush()
+        run_id = int(row.id)
+        row.events_path = f"runs/{run_id}.jsonl"
+        row.log_path = f"runs/{run_id}.log"
+        session.add(row)
+    if files:
+        (data / "runs").mkdir(parents=True, exist_ok=True)
+        for ext in (".jsonl", ".log"):
+            (data / "runs" / f"{run_id}{ext}").write_text("x")
+    return run_id
+
+
+def _run_ids() -> set[int]:
+    with portal_db.get_session() as session:
+        return {int(i) for i in session.exec(select(ScanRun.id)).all()}
+
+
+def _run_file_ids(data: Path) -> set[int]:
+    return {int(p.stem) for p in (data / "runs").glob("*.jsonl")} | {
+        int(p.stem) for p in (data / "runs").glob("*.log")
+    }
+
+
+@pytest.fixture
+def two_projects(portal: TestClient, env: SimpleNamespace) -> tuple[int, int]:
+    """Two scanned local projects, their own runs cleared."""
+    local_project(portal, env, "demo")
+    local_project(portal, env, "other")
+    wait_idle(portal, "demo")
+    wait_idle(portal, "other")
+    ids = (_project_ref("demo").id, _project_ref("other").id)
+    with portal_db.get_session() as session:
+        session.exec(delete(ScanRun))
+    for path in (env.data / "runs").glob("*"):
+        path.unlink()
+    return ids
+
+
+def test_prune_forge_runs_removes_old_runs_with_their_files(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    demo, other = two_projects
+    old = [_old_run(env.data, demo, days_ago=d) for d in (40, 30, 15)]
+    old_failed = _old_run(env.data, demo, status="failed", days_ago=20)
+    young = _old_run(env.data, demo, days_ago=13)
+    newest_failed = _old_run(env.data, demo, status="failed", days_ago=1)
+    other_old = _old_run(env.data, other, days_ago=40)
+    other_last = _old_run(env.data, other, days_ago=35)
+
+    deleted = runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW)
+
+    assert deleted == 5
+    kept = {young, newest_failed, other_last}
+    assert _run_ids() == kept
+    assert _run_file_ids(env.data) == kept
+    assert not {*old, old_failed, other_old} & _run_ids()
+    # A second pass finds nothing.
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == 0
+
+
+def test_prune_forge_runs_keeps_the_newest_run_and_the_newest_ok_run(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    """After a long pause the Scan history's filter and the token's last use still have a run."""
+    demo, _ = two_projects
+    gone = _old_run(env.data, demo, days_ago=90)
+    newest_ok = _old_run(env.data, demo, days_ago=60)
+    gone_failed = _old_run(env.data, demo, status="failed", days_ago=50)
+    newest = _old_run(env.data, demo, status="failed", days_ago=40)
+
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == 2
+    assert _run_ids() == {newest_ok, newest}
+    assert not {gone, gone_failed} & _run_file_ids(env.data)
+
+
+def test_prune_forge_runs_leaves_other_runs(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    demo, _ = two_projects
+    keep = [
+        _old_run(env.data, demo, trigger=trigger, days_ago=400)
+        for trigger in ("manual", "hook", "initial", "describe", "poll")
+    ]
+    keep.append(_old_run(env.data, demo, status="queued", days_ago=None))
+    keep.append(_old_run(env.data, demo, status="running", days_ago=None))
+    # A finished row without an end time is left: its age is not known.
+    keep.append(_old_run(env.data, demo, status="interrupted", days_ago=None))
+    gone = [
+        _old_run(env.data, demo, status=status, days_ago=30)
+        for status in ("ok", "failed", "interrupted", "cancelled")
+    ]
+    keep.append(_old_run(env.data, demo, days_ago=2))  # the newest, and ok
+
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == len(gone)
+    assert _run_ids() == set(keep)
+    assert _run_file_ids(env.data) == set(keep)
+
+
+def test_prune_forge_runs_takes_the_days_it_is_given(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    demo, _ = two_projects
+    gone = _old_run(env.data, demo, days_ago=3)
+    kept = _old_run(env.data, demo, days_ago=1)
+    assert runner_mod.FORGE_RUN_RETENTION_DAYS == 14
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == 0
+    assert runner_mod.prune_forge_runs(env.data, days=2, now=PRUNE_NOW) == 1
+    assert _run_ids() == {kept} and gone not in _run_file_ids(env.data)
+
+
+def test_prune_forge_runs_survives_missing_and_unsafe_files(
+    two_projects: tuple[int, int], env: SimpleNamespace
+) -> None:
+    demo, _ = two_projects
+    outside = env.tmp / "precious.log"
+    outside.write_text("keep")
+    no_files = _old_run(env.data, demo, days_ago=40, files=False)
+    unsafe = _old_run(env.data, demo, days_ago=30)
+    with portal_db.get_session() as session:
+        row = session.get(ScanRun, unsafe)
+        row.log_path = "runs/../../precious.log"
+        session.add(row)
+    newest = _old_run(env.data, demo, days_ago=1)
+
+    assert runner_mod.prune_forge_runs(env.data, now=PRUNE_NOW) == 2
+    assert _run_ids() == {newest}
+    assert no_files not in _run_ids()
+    assert outside.read_text() == "keep"
+
+
 class FakeClock:
     """An ``async sleep`` the test advances by hand."""
 
@@ -2781,6 +2944,389 @@ def _cancel(  # noqa: ANN202
             by=by,
         )
     )
+
+
+def _forge_request(client: TestClient, slug: str) -> int:
+    """A GitHub-only run, queued as the local refresh and the webhook queue it."""
+    runner = client.app.state.portal.runner
+    return client.portal.call(
+        partial(
+            runner._request,
+            _project_ref(slug).id,
+            kind="scan",
+            trigger="forge",
+            analyze=False,
+            requested_by=None,
+            scan_requested=True,
+            may_spend=False,
+        )
+    )
+
+
+def _scan_marks(slug: str) -> tuple[str | None, str | None]:
+    with portal_db.get_session() as session:
+        project = session.exec(select(Project).where(Project.slug == slug)).one()
+        return project.last_scan_at, project.last_scanned_head
+
+
+def test_an_ok_forge_run_is_not_the_last_scan(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    """Plan 84, decision R7: it fetched GitHub data; it scanned no commit."""
+    root = local_project(portal, env, "demo")
+    first = first_scan(portal, "demo")
+    assert "coverage" in first["summary"]
+    scanned_at, scanned_head = _scan_marks("demo")
+    assert scanned_at and scanned_head
+    commit(root, "x = 2\n")  # HEAD moves: the forge run must not record it
+
+    run = wait_run(portal, "demo", _forge_request(portal, "demo"))
+
+    assert (run["status"], run["trigger"], run["kind"]) == ("ok", "forge", "scan")
+    assert runner_flags(scanner.calls()[-1]) == ["--github-only"]
+    assert "coverage" not in run["summary"]  # no hourly point on the chart
+    assert _scan_marks("demo") == (scanned_at, scanned_head)
+    listed = portal.get("/api/projects/demo").json()
+    assert listed["last_scan_at"] == scanned_at
+
+
+# ---------------------------------------------------------------------------
+# The hourly GitHub refresh (local mode, plan 84)
+# ---------------------------------------------------------------------------
+
+GITHUB_ORIGIN = "https://github.com/acme/demo.git"
+GITHUB_TOKEN_VALUE = "ghp_project0123456789"
+
+
+def _crawled(root: Path, slug: str, **minutes_ago: float) -> None:
+    """Replace the project's crawl dates: ``pull_request=90`` is 90 minutes ago."""
+    now = datetime.now(timezone.utc)
+    with use_project(manual_ctx(root, slug)), project_session() as session:
+        session.exec(delete(ForgeCrawlState))
+        for kind, minutes in minutes_ago.items():
+            stamp = (now - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+            session.add(ForgeCrawlState(kind=kind, repo="acme/demo", crawled_at=stamp))
+
+
+def _refreshable(
+    portal: TestClient,
+    env: SimpleNamespace,
+    *,
+    origin: str | None = GITHUB_ORIGIN,
+    forge: str = "auto",
+    token: str | None = GITHUB_TOKEN_VALUE,
+) -> Path:
+    """A scanned local project ``demo`` that the refresh can fetch for."""
+    root = local_project(portal, env, "demo")
+    if origin:
+        _github_origin(root, origin)
+    _set_forge(portal, forge, token)
+    first_scan(portal, "demo")
+    return root
+
+
+def _refresh(portal: TestClient) -> None:
+    portal.portal.call(portal.app.state.portal.runner.refresh_forge)
+
+
+def _triggers(portal: TestClient, slug: str = "demo") -> list[str]:
+    """Every run's trigger, oldest first."""
+    return [r["trigger"] for r in sorted(runs(portal, slug), key=lambda r: r["id"])]
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_the_refresh_queues_one_forge_run_for_a_due_project(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace, exit_code: int
+) -> None:
+    """Criterion 13: one run, then none inside the hour, whatever its result."""
+    _refreshable(portal, env)  # no crawl date: never crawled, so due
+    scanner.configure(exit=exit_code)
+
+    _refresh(portal)
+
+    assert _triggers(portal) == ["initial", "forge"]
+    run = wait_idle(portal, "demo")[0]
+    assert (run["trigger"], run["kind"]) == ("forge", "scan")
+    assert run["status"] == ("ok" if exit_code == 0 else "failed")
+    call = scanner.calls()[-1]
+    assert runner_flags(call) == ["--github-only"]
+    assert call["env"].get("GH_TOKEN") == GITHUB_TOKEN_VALUE
+
+    # The fake child wrote no crawl date, so the data is still "old": only
+    # the last attempt keeps the next passes from queueing 96 runs a day.
+    _refresh(portal)
+    _refresh(portal)
+    assert _triggers(portal) == ["initial", "forge"]
+
+    # An hour after that start it is tried again.
+    runner = portal.app.state.portal.runner
+    (pid,) = runner._forge_started
+    runner._forge_started[pid] -= runner_mod.LOCAL_FORGE_INTERVAL_SEC + 1
+    _refresh(portal)
+    assert _triggers(portal) == ["initial", "forge", "forge"]
+    wait_idle(portal, "demo")
+
+
+@pytest.mark.parametrize(
+    ("ages", "due"),
+    [
+        ({"pull_request": 90, "issue": 90}, True),
+        ({"pull_request": 5, "issue": 90}, True),  # the older one decides
+        ({"pull_request": 5, "issue": 5}, False),
+        ({"pull_request": 59}, False),
+        ({"pull_request": 61}, True),
+    ],
+)
+def test_the_refresh_goes_by_the_age_of_the_crawl(
+    portal: TestClient,
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    ages: dict[str, float],
+    due: bool,
+) -> None:
+    root = _refreshable(portal, env)
+    _crawled(root, "demo", **ages)
+    _refresh(portal)
+    assert ("forge" in _triggers(portal)) is due
+    wait_idle(portal, "demo")
+
+
+@pytest.mark.parametrize(
+    ("origin", "forge", "token"),
+    [
+        (GITHUB_ORIGIN, "auto", None),  # no token
+        (GITHUB_ORIGIN, "off", GITHUB_TOKEN_VALUE),  # GitHub access off
+        ("https://gitlab.com/acme/demo.git", "auto", GITHUB_TOKEN_VALUE),
+        (None, "auto", GITHUB_TOKEN_VALUE),  # no remote at all
+    ],
+)
+def test_the_refresh_skips_a_project_that_cannot_fetch(
+    portal: TestClient,
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    origin: str | None,
+    forge: str,
+    token: str | None,
+) -> None:
+    _refreshable(portal, env, origin=origin, forge=forge, token=token)
+    _refresh(portal)
+    assert _triggers(portal) == ["initial"]
+
+
+def test_the_refresh_reads_the_remote_the_project_names(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    """The child's own rule: ``[scan].remote``, not always ``origin``."""
+    root = _refreshable(portal, env, origin="https://gitlab.com/acme/demo.git")
+    _git(root, "remote", "add", "upstream", GITHUB_ORIGIN)
+    _refresh(portal)
+    assert _triggers(portal) == ["initial"]
+
+    response = portal.put(
+        "/api/projects/demo/config",
+        json={"config": {"scan": {"forge": "auto", "remote": "upstream"}}},
+    )
+    assert response.status_code == 200, response.text
+    _refresh(portal)
+    assert _triggers(portal) == ["initial", "forge"]
+    wait_idle(portal, "demo")
+
+
+def test_the_refresh_skips_a_project_that_was_never_scanned(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    _refreshable(portal, env)
+    with portal_db.get_session() as session:
+        project = session.exec(select(Project).where(Project.slug == "demo")).one()
+        project.last_scanned_head = None
+        session.add(project)
+    _refresh(portal)
+    assert _triggers(portal) == ["initial"]
+
+
+def test_the_refresh_skips_a_project_whose_folder_is_gone(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    root = _refreshable(portal, env)
+    root.rename(root.with_name("moved"))
+    _refresh(portal)
+    assert _triggers(portal) == ["initial"]
+
+
+def test_the_refresh_skips_a_project_that_is_being_removed(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    _refreshable(portal, env)
+    runner = portal.app.state.portal.runner
+    pid = _project_ref("demo").id
+    with runner._claims:
+        runner._removing.add(pid)
+    try:
+        _refresh(portal)
+    finally:
+        with runner._claims:
+            runner._removing.discard(pid)
+    assert _triggers(portal) == ["initial"]
+
+
+def test_the_refresh_skips_a_project_with_a_run_in_the_queue(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    """A request merged into a waiting hook run would fetch nothing."""
+    _refreshable(portal, env)
+    scanner.hold.touch()
+    held = scan(portal, "demo", trigger="hook")
+    wait_for(lambda: run_by_id(portal, "demo", held)["status"] == "running")
+    _refresh(portal)
+    assert _triggers(portal) == ["initial", "hook"]
+    scanner.hold.unlink()
+    wait_run(portal, "demo", held)
+
+    # Not recorded as an attempt: the next pass queues it.
+    _refresh(portal)
+    assert _triggers(portal) == ["initial", "hook", "forge"]
+    wait_idle(portal, "demo")
+
+
+def test_a_refresh_lost_to_a_hook_run_is_queued_again(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    """The forge request waits for a slot, a commit hook merges into it, nothing is fetched."""
+    _refreshable(portal, env)
+    runner = portal.app.state.portal.runner
+    runner.max_concurrent = 0  # every request waits
+    _refresh(portal)
+    (pending,) = [r for r in runs(portal, "demo") if r["status"] == "queued"]
+    assert pending["trigger"] == "forge"
+    assert scan(portal, "demo", trigger="hook") == pending["id"]  # merged
+    runner.max_concurrent = 2
+    portal.portal.call(runner._dispatch)
+    merged = wait_run(portal, "demo", pending["id"])
+    assert merged["trigger"] == "hook"
+    assert "--github-only" not in runner_flags(scanner.calls()[-1])
+    assert runner._forge_started == {}  # no forge run started
+
+    _refresh(portal)
+    assert _triggers(portal) == ["initial", "hook", "forge"]
+    wait_idle(portal, "demo")
+
+
+def test_one_failing_project_does_not_stop_the_refresh(
+    portal: TestClient,
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _refreshable(portal, env)
+    other = local_project(portal, env, "other")
+    _github_origin(other, "https://github.com/acme/other.git")
+    put = portal.put(
+        "/api/projects/other/config",
+        json={
+            "config": {"scan": {"forge": "auto"}},
+            "secrets": {"github_token": "ghp_other0123456789"},
+        },
+    )
+    assert put.status_code == 200, put.text
+    first_scan(portal, "other")
+    runner = portal.app.state.portal.runner
+    broken = _project_ref("demo").id
+    real = runner._forge_due
+
+    def due(project_id: int) -> bool:
+        if project_id == broken:
+            raise RuntimeError("secret text of the failure")
+        return real(project_id)
+
+    monkeypatch.setattr(runner, "_forge_due", due)
+    with caplog.at_level("WARNING", logger=runner_mod.__name__):
+        _refresh(portal)
+    assert _triggers(portal) == ["initial"]
+    assert _triggers(portal, "other") == ["initial", "forge"]
+    assert (
+        f"project {broken}: the GitHub refresh check failed (RuntimeError)"
+        in caplog.text
+    )
+    assert "secret text" not in caplog.text
+    wait_idle(portal, "other")
+
+
+def test_the_refresh_skips_a_project_that_refuses_the_request(
+    portal: TestClient,
+    env: SimpleNamespace,
+    scanner: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A removal that started between the checks and the request."""
+    _refreshable(portal, env)
+    runner = portal.app.state.portal.runner
+    asked: list[int] = []
+
+    async def refuse(project_id: int, **kwargs: Any) -> int:
+        asked.append(project_id)
+        raise ProjectBusy("being removed")
+
+    monkeypatch.setattr(runner, "_request", refuse)
+    _refresh(portal)  # no error
+    assert asked == [_project_ref("demo").id]
+    assert _triggers(portal) == ["initial"]
+
+
+def test_the_refresh_does_nothing_outside_local_mode(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    _refreshable(portal, env)
+    state = portal.app.state.portal
+    state.mode = "production"
+    try:
+        _refresh(portal)
+    finally:
+        state.mode = "local"
+    assert _triggers(portal) == ["initial"]
+
+
+def test_the_refresh_never_creates_a_missing_database(
+    portal: TestClient, env: SimpleNamespace, scanner: SimpleNamespace
+) -> None:
+    _refreshable(portal, env)
+    db_path = history_db("demo")
+    assert db_path.is_file()
+    db_path.unlink()
+    _refresh(portal)
+    assert not db_path.exists()
+    assert _triggers(portal) == ["initial"]
+
+
+def test_the_poll_loop_refreshes_at_its_start_and_after_each_catch_up(
+    env: SimpleNamespace, scanner: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeClock()
+    runner = ScanRunner(sleep=clock.sleep)
+    passes: list[str] = []
+
+    async def refresh() -> None:
+        passes.append("refresh")
+        if len(passes) == 1:
+            raise RuntimeError("the poller must survive this")
+
+    monkeypatch.setattr(runner, "refresh_forge", refresh)
+    with client_for(runner) as client:
+        client.post("/api/portal/setup", json={"display_name": "Tess"})
+        wait_for(lambda: clock.requested == [900])
+        assert passes == ["refresh"]  # once before the first sleep
+
+        async def broken_catch_up() -> None:
+            raise RuntimeError("catch-up failed")
+
+        monkeypatch.setattr(runner, "catch_up", broken_catch_up)
+        clock.advance()
+        wait_for(lambda: len(clock.requested) == 2)
+        assert passes == ["refresh", "refresh"]  # a failed catch-up skips nothing
+
+
+def test_an_ok_forge_run_is_the_github_tokens_last_use() -> None:
+    assert "forge" in routes_mod.GITHUB_RUN_TRIGGERS
 
 
 def test_a_request_that_would_spend_needs_may_spend(

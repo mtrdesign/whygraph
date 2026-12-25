@@ -480,8 +480,10 @@ def _scan(
         if codegraph_crawler is not None:
             codegraph_crawler.join()
         _remove_old_ui_inventory(repository.root)
-        if checks_commit_fts(skip_analyze=skip_analyze, find_core=find_core):
+        full_check = checks_commit_fts(skip_analyze=skip_analyze, find_core=find_core)
+        if full_check:
             repair_commit_fts()
+        repair_discussion_index(full=full_check or _docs_need_full_check(phase1))
 
         crawlers = list(ran)
         if codegraph_crawler is not None:
@@ -602,6 +604,9 @@ def _scan_github_only() -> int:
             c.start()
         for c in crawlers:
             c.join()
+        # After the crawlers have joined, whatever their result: a crawl that
+        # failed can have left PR rows without their search rows.
+        repair_discussion_index(full=_docs_need_full_check(crawlers))
 
         elapsed = time.monotonic() - t0
         progress.flush()
@@ -671,6 +676,57 @@ def repair_commit_fts() -> None:
         _log.warning("the commit_fts index was out of step; rebuilt it")
     except Exception as exc:  # noqa: BLE001 - the scan result must not change
         _log.warning("could not check the commit_fts index (%s)", exc)
+
+
+def _docs_need_full_check(crawlers: list[Crawler]) -> bool:
+    """Whether a GitHub crawl of this run failed, or could not write its docs."""
+    return any(
+        c.error is not None or getattr(c, "docs_failed", False)
+        for c in crawlers
+        if isinstance(c, GitHubCrawler)
+    )
+
+
+def repair_discussion_index(*, full: bool) -> None:
+    """Check the discussion docs and their index; rebuild them when out of step.
+
+    Runs at the end of every scan path that can write pull requests or
+    issues, the ``--github-only`` run included. Skipped silently when
+    ``discussion_doc`` does not exist. Never raises: the scan result must
+    not change. It logs class names only, because a database error's text
+    holds the statement and its parameters.
+
+    Parameters
+    ----------
+    full : bool
+        Also run the FTS integrity check, which reads every doc under the
+        write lock. ``False`` for a quick run whose GitHub crawl ended
+        well: then only the cheap check runs (the index exists, and every
+        PR and issue has docs).
+    """
+    try:
+        from sqlalchemy import text
+
+        from whygraph.db import get_engine
+        from whygraph.db.discussion_index import (
+            discussion_index_ok,
+            rebuild_discussion_docs,
+        )
+
+        with get_engine().begin() as conn:
+            found = conn.execute(
+                text(
+                    "SELECT 1 FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'discussion_doc'"
+                )
+            ).first()
+            if found is None or discussion_index_ok(conn, full=full):
+                return
+        with get_engine().begin() as conn:
+            rebuild_discussion_docs(conn)
+        _log.warning("the discussion index was out of step; rebuilt it")
+    except Exception as exc:  # noqa: BLE001 - the scan result must not change
+        _log.warning("could not check the discussion index (%s)", type(exc).__name__)
 
 
 def _remove_old_ui_inventory(root: Path) -> None:

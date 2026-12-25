@@ -1225,3 +1225,170 @@ def test_a_failed_visibility_query_changes_nothing(
     assert snapshot() == before
     assert client.pull_requests.by_numbers_calls == []
     assert client.pull_requests.thread_calls == []
+
+
+# ---------------------------------------------------------------------------
+# The search rows in discussion_doc (plan 84, section 5.2)
+# ---------------------------------------------------------------------------
+
+
+def docs(kind: str, number: int) -> list[tuple]:
+    """``(part, idx, author, path, title, text)`` of one item, in stored order."""
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT part, idx, author, path, title, text FROM discussion_doc "
+            "WHERE kind = ? AND number = ? ORDER BY id",
+            (kind, number),
+        )
+        return [tuple(r) for r in rows.all()]
+
+
+def doc_ids(kind: str, number: int) -> list[int]:
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT id FROM discussion_doc WHERE kind = ? AND number = ? ORDER BY id",
+            (kind, number),
+        )
+        return [r[0] for r in rows.all()]
+
+
+def matches(word: str) -> list[tuple[str, int, str]]:
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT d.kind, d.number, d.part FROM discussion_fts "
+            "JOIN discussion_doc d ON d.id = discussion_fts.rowid "
+            "WHERE discussion_fts MATCH ? ORDER BY d.kind, d.number, d.id",
+            (f'"{word}"',),
+        )
+        return [tuple(r) for r in rows.all()]
+
+
+def test_a_new_pr_and_a_new_issue_get_their_docs(whygraph_db_initialized: Path) -> None:
+    client = FakeClient(
+        prs=[
+            pr_dc(
+                9,
+                T1,
+                title="Add the cache",
+                body="why we cache",
+                comments=(cm("ann", "first comment"), cm("bot", "noise", bot=True)),
+                review_summaries=(Review("rev", "APPROVED", T1, body="looks right"),),
+            ),
+            pr_dc(5, T0, body=""),
+        ],
+        issues=[issue_dc(3, T0, comments=(cm("bob", "same here"),))],
+    )
+
+    c = crawl(client)
+
+    assert c.error is None and c.docs_failed is False
+    assert docs("pr", 9) == [
+        ("title", 0, "dev", None, "Add the cache", ""),
+        ("body", 0, "dev", None, "", "why we cache"),
+        ("comment", 0, "ann", None, "", "first comment"),
+        ("review", 0, "rev", None, "", "looks right"),
+    ]
+    assert docs("pr", 5) == [("title", 0, "dev", None, "PR 5", "")]
+    assert docs("issue", 3) == [
+        ("title", 0, "dev", None, "Issue 3", ""),
+        ("body", 0, "dev", None, "", "body"),
+        ("comment", 0, "bob", None, "", "same here"),
+    ]
+    assert matches("noise") == []  # a bot's comment is not stored, so not indexed
+
+
+def test_the_thread_pass_adds_thread_docs_and_an_update_keeps_them(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(9, T1, review_threads_total=1)])
+    client.pull_requests.threads[9] = (
+        thread(
+            cm("linter", "automated remark", bot=True),
+            cm("ann", "because of the retry budget"),
+            path="src/retry.py",
+        ),
+    )
+    crawl(client)
+    assert docs("pr", 9)[-1] == (
+        "thread",
+        0,
+        "ann",
+        "src/retry.py",
+        "",
+        "because of the retry budget",
+    )
+    assert matches("budget") == [("pr", 9, "thread")]
+    assert matches("automated") == []  # the bot opener is stored, never indexed
+
+    # The PR is edited and the thread pass fails: the kept threads stay indexed.
+    client.pull_requests.prs = [pr_dc(9, T2, title="renamed", review_threads_total=1)]
+    client.pull_requests.thread_pass_kw = {"fail_after": 0}
+    c = crawl(client)
+    assert c.error is None
+    assert docs("pr", 9)[0] == ("title", 0, "dev", None, "renamed", "")
+    assert matches("budget") == [("pr", 9, "thread")]
+    assert matches("renamed") == [("pr", 9, "title")]
+
+
+def test_an_updated_item_is_found_by_its_new_words_only(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(
+        prs=[pr_dc(9, T1, comments=(cm("ann", "the zebra plan"),))],
+        issues=[issue_dc(3, T0, body="about walrus")],
+    )
+    crawl(client)
+    assert matches("zebra") == [("pr", 9, "comment")]
+    assert matches("walrus") == [("issue", 3, "body")]
+
+    client.pull_requests.prs = [pr_dc(9, T2, comments=(cm("ann", "the giraffe plan"),))]
+    client.issues.issues = [issue_dc(3, T2, body="about narwhal")]
+    crawl(client)
+
+    assert matches("giraffe") == [("pr", 9, "comment")] and matches("zebra") == []
+    assert matches("narwhal") == [("issue", 3, "body")] and matches("walrus") == []
+
+
+def test_a_reread_without_a_text_change_writes_no_doc_row(
+    whygraph_db_initialized: Path,
+) -> None:
+    """An incremental crawl rewrites every listed PR; its docs are left alone."""
+    client = FakeClient(prs=[pr_dc(9, T1, comments=(cm("ann", "stable text"),))])
+    crawl(client)
+    before = doc_ids("pr", 9)
+
+    client.pull_requests.prs = [
+        pr_dc(9, T2, labels=("bug",), comments=(cm("ann", "stable text"),))
+    ]
+    crawl(client)
+
+    assert pr_row(9).updated_at == T2  # the row was rewritten
+    assert doc_ids("pr", 9) == before  # same rowids: no delete, no insert
+
+
+def test_a_dropped_index_does_not_fail_the_crawl(
+    whygraph_db_initialized: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The docs are derived data: the PR and issue rows are still stored."""
+    conn = sqlite3.connect(whygraph_db_initialized)
+    conn.execute("DROP TABLE discussion_fts")  # the triggers now fail every write
+    conn.commit()
+    conn.close()
+    client = FakeClient(
+        prs=[pr_dc(n, T1, body="secretword in a body") for n in (9, 5, 1)],
+        issues=[issue_dc(3, T0)],
+    )
+
+    with caplog.at_level("WARNING"):
+        c = crawl(client)
+
+    assert c.error is None
+    assert c.docs_failed is True
+    snap = snapshot()
+    assert [p[0] for p in snap["prs"]] == [1, 5, 9]
+    assert [i[0] for i in snap["issues"]] == [3]
+    assert states()["pull_request"].repo == "acme/widgets"
+    assert "could not write the discussion index (OperationalError)" in caplog.text
+    assert caplog.text.count("could not write the discussion index") == 1
+    # Neither the statement nor a parameter: they hold the discussion's text.
+    assert "secretword" not in caplog.text and "INSERT" not in caplog.text

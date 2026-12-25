@@ -72,6 +72,20 @@ def _add_runs(slug: str, *summaries: str | None, status: str = "ok") -> None:
             )
 
 
+def _add_run(
+    slug: str, *, trigger: str, status: str, summary: str | None = None
+) -> None:
+    with portal_db.get_session() as session:
+        session.add(
+            ScanRun(
+                project_id=_project_id(slug),
+                trigger=trigger,
+                status=status,
+                summary=summary,
+            )
+        )
+
+
 def _coverage(commits: int, pct: float, cards: int, at: str) -> str:
     return json.dumps(
         {
@@ -301,6 +315,36 @@ def test_last_scan_stats_github_passes_only_no_token(value: Any, expected: Any) 
     summary = {"coverage": {"commits": 1}, "github": value}
     assert _last_scan_stats(json.dumps(summary))["github"] == expected
     assert _last_scan_stats(json.dumps({"coverage": {"commits": 1}}))["github"] is None
+
+
+def test_a_github_only_run_is_not_the_last_scan(
+    ready: TestClient, env: SimpleNamespace
+) -> None:
+    """Plan 84, decision R7: neither its status nor its summary is shown."""
+    initialized_repo(ready, env, "demo")
+    real = _coverage(20, 50.0, 7, "2026-10-02T00:00:00+00:00")
+    _add_run("demo", trigger="manual", status="ok", summary=real)
+    # An old forge row still carries a coverage block; a newer one failed.
+    _add_run(
+        "demo",
+        trigger="forge",
+        status="ok",
+        summary=_coverage(99, 99.0, 99, "2026-10-03T00:00:00+00:00"),
+    )
+    _add_run("demo", trigger="forge", status="failed")
+
+    (listed,) = ready.get("/api/projects").json()["projects"]
+    assert listed["last_scan_status"] == "ok"
+    assert listed["last_scan_stats"]["commits"] == 20
+    details = ready.get("/api/projects/demo").json()
+    assert details["last_scan_status"] == "ok"
+    assert details["last_scan_stats"]["commits"] == 20
+
+    # A failed scan stays the last scan after an ok GitHub-only run.
+    _add_run("demo", trigger="hook", status="failed")
+    _add_run("demo", trigger="forge", status="ok")
+    (listed,) = ready.get("/api/projects").json()["projects"]
+    assert listed["last_scan_status"] == "failed"
 
 
 def test_last_scan_stats_from_the_newest_snapshot(

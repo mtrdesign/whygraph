@@ -87,6 +87,15 @@ def test_mode_block_renders_every_placeholder_and_tool(mode_id: str) -> None:
     assert mode_block(mode) == block
 
 
+@pytest.mark.parametrize("mode_id", MODE_IDS)
+def test_every_mode_reaches_for_the_discussion_search(mode_id: str) -> None:
+    """Plan 84, decision R5: both modes name it, directly after ``find_changes``."""
+    mode = MODES[mode_id]
+    at = mode.prefer.index("find_changes")
+    assert mode.prefer[at + 1] == "find_discussions"
+    assert "`find_discussions`" in mode_block(mode)
+
+
 def test_the_engineer_block_stays_short() -> None:
     """The base prompt is already the Engineer voice; the block only names it."""
     assert len(mode_block(MODES["engineer"])) < 400
@@ -103,6 +112,9 @@ def test_the_lead_block_carries_its_rules() -> None:
     assert "forge_data_as_of" in block
     assert "freshness_warning" in block
     assert "not_tracked" in block and '"not tracked"' in block
+    # Only what get_work_in_flight really lists (plan 84, part B).
+    assert "review requests to a team" in block
+    assert "review state" not in block and "PR files" not in block
     assert "Never rank people" in block
     assert "run_project_stats" in block and "grouped by author" in block
     assert "productive" in block

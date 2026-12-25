@@ -31,6 +31,7 @@ SQLMODEL_TABLES = {
     "core_file",
     "core_rename",
     "core_state",
+    "discussion_doc",
     "forge_crawl_state",
     "imported_actor",
     "imported_chat",
@@ -116,6 +117,11 @@ def test_alembic_upgrade_on_empty_db(_isolate_config_and_engine: Path) -> None:
         "commit_fts_data",
         "commit_fts_docsize",
         "commit_fts_idx",
+        "discussion_fts",
+        "discussion_fts_config",
+        "discussion_fts_data",
+        "discussion_fts_docsize",
+        "discussion_fts_idx",
     }
 
 
@@ -913,8 +919,7 @@ def test_rationale_ring0_shas_column_keeps_old_rows(
     db_path = _isolate_config_and_engine
     script = ScriptDirectory.from_config(alembic_config())
     assert len(script.get_heads()) == 1
-    (head,) = script.get_heads()
-    assert script.get_revision(head).down_revision == "d8b4f17a2c63"
+    assert script.get_revision("b7e2a94c1d58").down_revision == "d8b4f17a2c63"
 
     command.upgrade(alembic_config(), "d8b4f17a2c63")
     assert "ring0_shas" not in _column_names(db_path, "rationale_cache")

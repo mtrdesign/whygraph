@@ -41,7 +41,9 @@ scan time.
     `forge` defaults to `"off"`, so a fresh scan stays git-only and needs no token. Opt into the
     remote crawl by setting `github` or `auto`. With no token set, a scan of a `github.com` remote
     skips pull requests and issues and still succeeds; a token that GitHub rejects fails the scan.
-    Hook scans never fetch from GitHub, and a Quick rescan fetches only when a token is set.
+    Hook scans never fetch from GitHub, and a Quick rescan fetches only when a token is set. With a
+    token, a local portal also uses it about once an hour to
+    [refresh the pull requests and issues](../guide/scanning.md#github-data).
 
     Without a GitHub client, **PR-origin recovery** (which needs the network to fetch a squash-merged
     PR's original head) is skipped too.

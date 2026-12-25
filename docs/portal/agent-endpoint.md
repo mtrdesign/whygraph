@@ -1,8 +1,8 @@
 # Agent endpoint
 
 The **agent endpoint** lets an outside agent or harness read one project's history and code structure
-through MCP, with a URL and a token. It serves 19 of the
-[Chat assistant](../guide/chat.md)'s 23 read-only tools (21 with file reading), and it runs on a
+through MCP, with a URL and a token. It serves 20 of the
+[Chat assistant](../guide/chat.md)'s 24 read-only tools (22 with file reading), and it runs on a
 [production](../deploy/production.md) portal only.
 
 It is **not** the MCP endpoint that Claude Code and Cursor use on a local portal. That one is
@@ -124,7 +124,7 @@ project `shop`. Replace both and the token.
 
     This client does **not** pass the server's `instructions` to the model. Append them, or the
     [prompt snippet](#prompt-snippet), to your system prompt. Pass only the tools you need:
-    19 tools plus your own is a long list for some models.
+    20 tools plus your own is a long list for some models.
 
 === "Plain HTTP"
 
@@ -149,7 +149,7 @@ You can read the project's code history through the WhyGraph tools. Use them for
 
 ## Tools
 
-The endpoint serves **19 tools**, or **21** with file reading. All are read-only. None is `propose_note`
+The endpoint serves **20 tools**, or **22** with file reading. All are read-only. None is `propose_note`
 or `render_chart`.
 
 ### History
@@ -160,6 +160,7 @@ or `render_chart`.
 | `get_commit` | One commit by SHA: message, stats, author and its linked pull requests. |
 | `get_pr` | One pull request by number: title, body, labels, review comments and the issues it closes. |
 | `get_issue` | One issue by number: title, body, labels, discussion and the pull requests that closed it. |
+| `find_discussions` | Searches what was said in pull requests and issues (titles, descriptions, comments, reviews) by keyword. The place to start for "was this discussed?". |
 | `get_area_history` | The commits that ever touched a file path, with its rename predecessors. |
 | `get_evidence` | The commits, pull requests and issues behind a symbol's lines (line ranges, no source). |
 | `get_rationale` | A symbol's rationale card, only when one already exists. |
@@ -195,7 +196,7 @@ Only with **Allow file reading**:
 | Item | Value |
 |---|---|
 | Result | One text block of JSON text |
-| Size | A result over 12,000 characters is cut and ends in `...[truncated]`. A cut result does not parse as JSON: ask a narrower question |
+| Size | A result has at most 12,000 characters. A longer one is cut inside its JSON, so it still parses: its `result_cut` entry names where the cut fell (`path`, with `kept` and `of`) and what was left out after it (`dropped`). Ask a narrower question to get the rest |
 | Rate | 120 HTTP requests a minute for each token. A handshake counts, so one answer of a tool loop is three or four requests plus one for each call |
 | In flight | 4 calls at once for each token |
 | Time | 10 seconds for each call |

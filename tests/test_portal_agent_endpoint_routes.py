@@ -394,7 +394,7 @@ def test_create_enable_call_revoke_end_to_end(world: World) -> None:
     token = created.json()["token"]
     uid = created.json()["uid"]
     assert w.client.patch(base, json={"enabled": True}).status_code == 200
-    assert len(tool_names(send(w, LIST, token=token))) == 19
+    assert len(tool_names(send(w, LIST, token=token))) == 20
     w.client.cookies.clear()
     signed_in(w.client, w.user_id)
     assert w.client.delete(f"{base}/tokens/{uid}").status_code == 204

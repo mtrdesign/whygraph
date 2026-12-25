@@ -43,11 +43,12 @@ NOT_SERVED = ("read_file", "list_dir", "render_chart", "propose_note")
 # ---------------------------------------------------------------------------
 
 
-def test_specs_have_the_nineteen_names_and_the_file_tools_add_two() -> None:
+def test_specs_have_the_twenty_names_and_the_file_tools_add_two() -> None:
     plain = [s.name for s in endpoint_specs(files=False)]
     with_files = [s.name for s in endpoint_specs(files=True)]
-    assert plain == list(ENDPOINT_TOOLS) and len(plain) == 19
-    assert with_files == list(ENDPOINT_TOOLS + FILE_TOOLS) and len(with_files) == 21
+    assert plain == list(ENDPOINT_TOOLS) and len(plain) == 20
+    assert with_files == list(ENDPOINT_TOOLS + FILE_TOOLS) and len(with_files) == 22
+    assert "find_discussions" in plain
     for names in (plain, with_files):
         assert "propose_note" not in names and "render_chart" not in names
 
@@ -73,6 +74,7 @@ def test_parameters_are_the_chat_parameters() -> None:
 def test_the_instructions_fit_the_cap() -> None:
     assert len(ENDPOINT_INSTRUCTIONS) <= 1300
     assert "[truncated]" not in ENDPOINT_INSTRUCTIONS
+    assert "find_discussions" in ENDPOINT_INSTRUCTIONS
     assert RESULT_CUT_KEY in ENDPOINT_INSTRUCTIONS
 
 
@@ -406,6 +408,15 @@ def test_an_error_text_never_carries_a_server_path(tmp_path: Path) -> None:
         text, _ = run_endpoint_tool("search_symbols", {"query": "x"}, files=True)
         assert "<repo>/.codegraph/codegraph.db" in text
     db_engine._reset_engine()
+
+
+def test_find_discussions_is_validated_by_its_schema() -> None:
+    """The endpoint validates before the handler: a bad enum never runs."""
+    text, outcome = run_endpoint_tool(
+        "find_discussions", {"query": "cache", "kind": "commit"}, files=False
+    )
+    assert outcome == "error"
+    assert "invalid arguments for find_discussions" in json.loads(text)["error"]
 
 
 def test_an_invalid_arguments_answer_is_cut_too() -> None:

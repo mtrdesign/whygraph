@@ -131,6 +131,7 @@ class FakeThreadPass:
 class FakePRs:
     def __init__(self, prs: list[PullRequestDC]) -> None:
         self.prs = prs  # newest-first
+        self.refused: set[str] = set()
         self.len_calls = 0
         self.iter_calls = 0
         self.since_marks: list[str] = []
@@ -656,7 +657,7 @@ def test_forge_fields_round_trip(whygraph_db_initialized: Path) -> None:
         assert (issue.milestone, issue.state_reason) == (4, "COMPLETED")
         assert json.loads(issue.assignees) == ["ann"]
         assert json.loads(issue.comments) == [
-            {"author": "cy", "body": "repro steps", "created_at": T1}
+            {"author": "cy", "body": "repro steps", "created_at": T1, "trusted": False}
         ]
         assert issue.comments_total == 3
 
@@ -835,7 +836,7 @@ def test_v1_state_forces_full_walk_and_rewrite(whygraph_db_initialized: Path) ->
         assert [x["author"] for x in json.loads(pr_row(n).comments)] == ["ann"]
     with get_session() as session:
         assert json.loads(session.get(Issue, 3).comments)[0]["author"] == "cy"
-    assert {s.fields_version for s in states().values()} == {3}
+    assert {s.fields_version for s in states().values()} == {4}
 
     client.pull_requests.len_calls = 0
     crawl(client)  # v2: incremental again
@@ -901,7 +902,7 @@ def test_ingest_rules_conversation_comments_and_summaries(
     with get_session() as session:
         issue = session.get(Issue, 8)
         assert json.loads(issue.comments) == [
-            {"author": "ann", "body": "same here", "created_at": T1}
+            {"author": "ann", "body": "same here", "created_at": T1, "trusted": False}
         ]
         assert issue.comments_total == 3
 
@@ -1049,7 +1050,7 @@ def test_thread_pass_newest_first_resumes_after_a_stop(
     assert client.pull_requests.thread_calls == [([7, 6, 5, 4, 3, 2, 1], 1000)]
     assert c.summary.endswith(" · threads: 3 PRs synced · 4 PRs pending (rate limit)")
     assert {n for n in stamps if pr_row(n).review_threads_synced} == {7, 6, 5}
-    assert states()["pull_request"].fields_version == 3  # the main crawl is saved
+    assert states()["pull_request"].fields_version == 4  # the main crawl is saved
 
     # next crawl: nothing re-listed, the pass resumes with the pending PRs only
     client.pull_requests.listing_override = []
@@ -1141,7 +1142,7 @@ def trust_client(private: bool, association: str | None, **pr_kw) -> FakeClient:
                 **pr_kw,
             )
         ],
-        issues=[issue_dc(8, comments=(c,), comments_total=1)],
+        issues=[issue_dc(8, comments=(c,), comments_total=1, association=association)],
         private=private,
     )
 
@@ -1219,14 +1220,36 @@ def test_a_bot_pr_is_never_trusted(
     assert pr_row(4).author_trusted == 0
 
 
-def test_issue_rows_get_no_trusted_key(whygraph_db_initialized: Path) -> None:
-    client = trust_client(True, "MEMBER")
-
-    crawl(client)
-
+def issue_row(number: int) -> Issue:
     with get_session() as session:
-        comments = json.loads(session.get(Issue, 8).comments)
-    assert comments == [{"author": "ann", "body": "a human reply", "created_at": T1}]
+        return Issue(**session.get(Issue, number).model_dump())
+
+
+@pytest.mark.parametrize(
+    ("private", "association", "trusted"),
+    [(True, "NONE", True), (False, "NONE", False), (False, "MEMBER", True)],
+)
+def test_issue_rows_follow_the_same_trust_rule(
+    whygraph_db_initialized: Path, private: bool, association: str, trusted: bool
+) -> None:
+    crawl(trust_client(private, association))
+
+    row = issue_row(8)
+    assert row.author_trusted == int(trusted)
+    assert json.loads(row.comments) == [
+        {
+            "author": "ann",
+            "body": "a human reply",
+            "created_at": T1,
+            "trusted": trusted,
+        }
+    ]
+
+
+def test_a_bot_issue_is_never_trusted(whygraph_db_initialized: Path) -> None:
+    crawl(FakeClient(issues=[issue_dc(8, author="ci", author_bot=True)], private=True))
+
+    assert issue_row(8).author_trusted == 0
 
 
 def test_fields_version_2_forces_the_full_walk_and_rewrites_old_rows(
@@ -1251,7 +1274,7 @@ def test_fields_version_2_forces_the_full_walk_and_rewrites_old_rows(
     row = pr_row(3)
     assert row.author_trusted == 1
     assert trusted_flags(row) == [[True], [True]]
-    assert {s.fields_version for s in states().values()} == {3}
+    assert {s.fields_version for s in states().values()} == {4}
 
 
 def test_a_failed_visibility_query_changes_nothing(
@@ -1270,6 +1293,128 @@ def test_a_failed_visibility_query_changes_nothing(
     assert snapshot() == before
     assert client.pull_requests.by_numbers_calls == []
     assert client.pull_requests.thread_calls == []
+
+
+# ---------------------------------------------------------------------------
+# Plan 85: forge fields version 4
+# ---------------------------------------------------------------------------
+
+
+def conversation(total: int, *, bots: tuple[int, ...] = ()) -> dict:
+    """``comments`` / ``newest_comments`` / ``comments_total`` as GitHub answers."""
+    every = [
+        Comment("ann", f"c{i}", T1, bot=i in bots, id=f"id{i}") for i in range(total)
+    ]
+    return {
+        "comments": tuple(every[:100]),
+        "newest_comments": tuple(every[-80:]),
+        "comments_total": total,
+    }
+
+
+def stored_numbers(row) -> list[int]:
+    return [int(c["body"][1:]) for c in json.loads(row.comments)]
+
+
+@pytest.mark.parametrize(
+    ("total", "expected"),
+    [
+        (100, list(range(100))),
+        (101, [*range(20), *range(21, 101)]),
+        (150, [*range(20), *range(70, 150)]),
+    ],
+)
+def test_a_long_conversation_keeps_the_first_20_and_the_newest_80(
+    whygraph_db_initialized: Path, total: int, expected: list[int]
+) -> None:
+    kw = conversation(total)
+    crawl(FakeClient(prs=[pr_dc(1, **kw)], issues=[issue_dc(2, **kw)]))
+
+    assert stored_numbers(pr_row(1)) == expected
+    assert stored_numbers(issue_row(2)) == expected
+    # What a rationale card reads is the same as before.
+    assert stored_numbers(pr_row(1))[:20] == list(range(20))
+    assert set(json.loads(pr_row(1).comments)[0]) == {
+        "author",
+        "body",
+        "created_at",
+        "trusted",
+    }
+
+
+def test_the_first_20_are_human_comments_without_duplicates(
+    whygraph_db_initialized: Path,
+) -> None:
+    """Bots push the head into the range the newest page also holds."""
+    bots = tuple(range(0, 60))
+    crawl(FakeClient(prs=[pr_dc(1, **conversation(130, bots=bots))]))
+
+    # The head is 60..79; the newest page starts at 50.
+    assert stored_numbers(pr_row(1)) == list(range(60, 130))
+
+
+@pytest.mark.parametrize(
+    ("answer", "stored"),
+    [
+        ("MERGEABLE", "mergeable"),
+        ("CONFLICTING", "conflicting"),
+        ("UNKNOWN", None),
+        (None, None),
+    ],
+)
+def test_the_merge_state_of_an_open_pr(
+    whygraph_db_initialized: Path, answer: str | None, stored: str | None
+) -> None:
+    crawl(FakeClient(prs=[pr_dc(1, mergeable=answer)]))
+    assert pr_row(1).mergeable == stored
+
+
+def test_an_unknown_merge_state_keeps_the_value_of_the_same_head(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(1, mergeable="CONFLICTING", head_sha="a")])
+    crawl(client)
+
+    client.pull_requests.prs = [pr_dc(1, T1, mergeable="UNKNOWN", head_sha="a")]
+    crawl(client)
+    assert pr_row(1).mergeable == "conflicting"
+
+    client.pull_requests.prs = [pr_dc(1, T2, mergeable="UNKNOWN", head_sha="b")]
+    crawl(client)
+    assert pr_row(1).mergeable is None
+
+
+def test_a_closed_pr_has_no_merge_state(whygraph_db_initialized: Path) -> None:
+    client = FakeClient(prs=[pr_dc(1, mergeable="MERGEABLE", head_sha="a")])
+    crawl(client)
+    for answer in ("MERGEABLE", "UNKNOWN"):
+        client.pull_requests.prs = [
+            pr_dc(1, T1, state="closed", mergeable=answer, head_sha="a")
+        ]
+        crawl(client)
+        assert pr_row(1).mergeable is None
+
+
+def test_the_ci_state_and_its_refusal_are_stored(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(1, ci_state="FAILURE"), pr_dc(2)])
+    crawl(client)
+    assert (pr_row(1).ci_state, pr_row(2).ci_state) == ("failure", None)
+    assert states()["pull_request"].refused == "[]"
+    assert states()["issue"].refused is None
+
+    client.pull_requests.refused = {"statusCheckRollup"}
+    client.pull_requests.prs = [pr_dc(1, T1), pr_dc(2)]
+    crawl(client)
+    assert pr_row(1).ci_state is None
+    assert states()["pull_request"].refused == '["statusCheckRollup"]'
+
+    # A crawl that read no pull request learned nothing: the list stays.
+    client.pull_requests.refused = set()
+    client.pull_requests.listing_override = []
+    crawl(client)
+    assert states()["pull_request"].refused == '["statusCheckRollup"]'
 
 
 # ---------------------------------------------------------------------------

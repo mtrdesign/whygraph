@@ -1152,6 +1152,7 @@ class _ForgeClient:
     class _PRs:
         def __init__(self, prs: list) -> None:
             self._prs = prs
+            self.refused: set[str] = set()
 
         def __len__(self) -> int:
             return len(self._prs)

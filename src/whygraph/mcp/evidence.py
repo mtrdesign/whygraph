@@ -132,7 +132,8 @@ The rest is cut (marked with ``...``) and counted in that entry's
 PR_COMMENTS_MAX = 50
 """Entries of one discussion list an agent-facing PR or issue keeps.
 
-The scan stores GitHub's first 100 conversation comments; the
+The scan stores up to 100 conversation comments (the first 20 and the newest
+80 of a longer conversation); the
 ``whygraph://pr/{n}`` resource keeps the first 50. The same number bounds
 a PR's review summaries and its review-thread comments (in total), and an
 issue's comments, in :func:`_pr_dict` / :func:`_issue_dict` and the

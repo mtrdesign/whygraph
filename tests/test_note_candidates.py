@@ -57,7 +57,7 @@ from whygraph.analyze.note_candidates import (
 from whygraph.analyze.rationale_generator import _clean_thread_comment
 from whygraph.core.config import Config
 from whygraph.db.forge_links import rebuild_pr_commits
-from whygraph.db.models import Commit, CommitFileChange, ProjectNote, PullRequest
+from whygraph.db.models import Commit, CommitFileChange, Issue, ProjectNote, PullRequest
 from whygraph.mcp.evidence import _linked_prs
 from whygraph.services.git import Repository
 
@@ -351,6 +351,31 @@ def test_comment_trust(fx: Fx) -> None:
     assert sorted(c.pr for c in got) == [10, 13]
     assert {c.fingerprints[0] for c in got} == {"comment:10:t1", "review:13:t1"}
     assert all(c.kind == "comment" and c.ref == f"#{c.pr}" for c in got)
+
+
+def test_a_trusted_issue_comment_changes_nothing(fx: Fx) -> None:
+    """Issue text is not read, although issues carry the trust flags."""
+    fx.pr(1, body="Fixes #8", comments=[note(LONG_RULE)])
+    before = [render_candidate(c, TAG) for c in fx.collect().items]
+    assert before
+    fx.session.add(
+        Issue(
+            number=8,
+            title="An issue",
+            body=MEMBER_RULE,
+            state="closed",
+            created_at="2026-11-01T00:00:00+00:00",
+            updated_at="2026-11-02T00:00:00+00:00",
+            author="bob",
+            html_url="https://example.com/issues/8",
+            labels="[]",
+            fetched_at="2026-11-03T00:00:00+00:00",
+            comments=json.dumps([note(MEMBER_RULE)]),
+            author_trusted=1,
+        )
+    )
+    fx.session.commit()
+    assert [render_candidate(c, TAG) for c in fx.collect().items] == before
 
 
 def test_comment_by_the_pr_author_is_no_candidate(fx: Fx) -> None:

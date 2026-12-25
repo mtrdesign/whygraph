@@ -19,14 +19,18 @@ from .token import GH_TOKEN_ENV, token_env
 _ISSUE_FIELDS = """\
         number title body state url
         createdAt updatedAt closedAt
-        author { login }
+        author { __typename login }
+        authorAssociation
         labels(first: 20) { nodes { name } }
         milestone { number }
         assignees(first: 10) { nodes { login } }
         stateReason
         comments(first: 100) {
           totalCount
-          nodes { author { __typename login } body createdAt isMinimized }
+          nodes { id author { __typename login } authorAssociation body createdAt isMinimized }
+        }
+        newestComments: comments(last: 80) {
+          nodes { id author { __typename login } authorAssociation body createdAt isMinimized }
         }
 """
 

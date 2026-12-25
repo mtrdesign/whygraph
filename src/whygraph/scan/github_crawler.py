@@ -85,7 +85,7 @@ _T = TypeVar("_T")
 
 WRITE_CHUNK = 500
 
-FORGE_FIELDS_VERSION = 3
+FORGE_FIELDS_VERSION = 4
 """Version of the fields the crawl stores (``forge_crawl_state.fields_version``).
 
 A kind stored below it is walked in full and every row rewritten once,
@@ -98,7 +98,17 @@ backfilled by one scan. Bump it whenever a crawl must re-read old rows.
 minimized comments no longer stored (R19).
 3: ``trusted`` on stored PR comments, review summaries and thread comments of
 humans, and ``pull_request.author_trusted`` (plan 72).
+4: the newest comments beside the first ones, ``mergeable`` and ``ci_state`` of
+a PR, ``trusted`` on issue comments and ``issue.author_trusted`` (plan 85).
 """
+
+COMMENTS_PAGE = 100
+"""Comments of the first page. An item with no more is stored whole."""
+
+COMMENTS_HEAD = 20
+"""Human comments kept from the start of a longer conversation, before the
+newest 80. Not lower than ``[rationale].pr_discussion_max_comments``' default:
+a rationale card reads that many from the start."""
 
 THREAD_PASS_POINT_FLOOR = 1000
 """Rate-limit points the thread pass leaves unspent (20 % of an hourly budget).
@@ -120,6 +130,7 @@ class _State(NamedTuple):
     repo: str
     watermark: str | None
     fields_version: int = 0
+    refused: str | None = None
 
 
 def _chunks(items: list[_T], size: int) -> Iterator[list[_T]]:
@@ -260,6 +271,7 @@ class GitHubCrawler(Crawler):
                     repo=s.repo,
                     watermark=s.watermark,
                     fields_version=s.fields_version,
+                    refused=s.refused,
                 )
                 for s in session.exec(select(ForgeCrawlState)).all()
             }
@@ -318,6 +330,7 @@ class GitHubCrawler(Crawler):
                     stored=stored_issues,
                     fetched_at=fetched_at,
                     force=force_issue,
+                    private=private,
                     docs=self._docs,
                     repo=forge_repo,
                 )
@@ -325,7 +338,16 @@ class GitHubCrawler(Crawler):
         with get_session() as session:
             _replace_milestones(session, milestones, fetched_at=fetched_at)
         with get_session() as session:
-            _save_state(session, "pull_request", repo, pr_marks, pr_state, fetched_at)
+            _save_state(
+                session,
+                "pull_request",
+                repo,
+                pr_marks,
+                pr_state,
+                fetched_at,
+                # A crawl that read no PR learned nothing about refusals.
+                refused=sorted(self._client.pull_requests.refused) if prs else None,
+            )
             _save_state(session, "issue", repo, issue_marks, issue_state, fetched_at)
             _save_state(
                 session,
@@ -490,6 +512,8 @@ def _upsert_prs(
             existing = session.get(PullRequestRow, pr.number)
             if existing is not None:
                 row.review_threads = existing.review_threads
+                if _merge_state_unknown(pr) and existing.head_sha == row.head_sha:
+                    row.mergeable = existing.mergeable
             session.merge(_set_thread_sync(row))
             docs.pr(session, row)
             session.exec(
@@ -592,6 +616,7 @@ def _upsert_issues(
     *,
     stored: dict[int, str],
     fetched_at: str,
+    private: bool,
     force: bool = False,
     docs: _DocIndex | None = None,
     repo: tuple[str, str] | None = None,
@@ -606,13 +631,13 @@ def _upsert_issues(
     new = updated = 0
     for issue in issues:
         if issue.number not in stored:
-            row = _issue_to_row(issue, fetched_at=fetched_at)
+            row = _issue_to_row(issue, fetched_at=fetched_at, private=private)
             session.add(row)
             docs.issue(session, row)
             _write_issue_mentions(session, row, repo)
             new += 1
         elif force or stored[issue.number] != issue.updated_at:
-            row = _issue_to_row(issue, fetched_at=fetched_at)
+            row = _issue_to_row(issue, fetched_at=fetched_at, private=private)
             session.merge(row)
             docs.issue(session, row)
             _write_issue_mentions(session, row, repo)
@@ -650,12 +675,18 @@ def _save_state(
     marks: list[str],
     previous: _State | None,
     now: str,
+    refused: list[str] | None = None,
 ) -> None:
-    """Store the new watermark: the newest of ``marks`` and the previous mark."""
+    """Store the new watermark: the newest of ``marks`` and the previous mark.
+
+    ``refused`` (the optional fields GitHub refused) replaces the stored
+    list; ``None`` keeps it, for the same repository.
+    """
     candidates = list(marks)
     if previous is not None and previous.repo == repo and previous.watermark:
         candidates.append(previous.watermark)
     watermark = max(candidates, key=parse_github_ts) if candidates else None
+    kept_refused = previous.refused if previous and previous.repo == repo else None
     session.merge(
         ForgeCrawlState(
             kind=kind,
@@ -663,6 +694,7 @@ def _save_state(
             watermark=watermark,
             crawled_at=now,
             fields_version=FORGE_FIELDS_VERSION,
+            refused=kept_refused if refused is None else json.dumps(refused),
         )
     )
 
@@ -698,7 +730,7 @@ def _pr_to_row(dc: PullRequestDC, *, fetched_at: str, private: bool) -> PullRequ
                 for c in dc.commits
             ]
         ),
-        comments=json.dumps(_stored_comments(dc.comments, private)),
+        comments=json.dumps(_stored_comments(_kept_comments(dc), private)),
         milestone=dc.milestone,
         assignees=json.dumps(list(dc.assignees)),
         review_decision=dc.review_decision,
@@ -720,10 +752,21 @@ def _pr_to_row(dc: PullRequestDC, *, fetched_at: str, private: bool) -> PullRequ
         author_trusted=1
         if not dc.author_bot and _is_trusted(dc.association, private)
         else 0,
+        mergeable=(
+            dc.mergeable.lower()
+            if dc.mergeable and dc.state == "open" and not _merge_state_unknown(dc)
+            else None
+        ),
+        ci_state=dc.ci_state.lower() if dc.ci_state else None,
     )
 
 
-def _issue_to_row(dc: IssueDC, *, fetched_at: str) -> IssueRow:
+def _merge_state_unknown(dc: PullRequestDC) -> bool:
+    """Whether GitHub has not computed an open PR's merge state yet."""
+    return dc.state == "open" and dc.mergeable == "UNKNOWN"
+
+
+def _issue_to_row(dc: IssueDC, *, fetched_at: str, private: bool) -> IssueRow:
     return IssueRow(
         number=dc.number,
         title=dc.title,
@@ -739,8 +782,11 @@ def _issue_to_row(dc: IssueDC, *, fetched_at: str) -> IssueRow:
         milestone=dc.milestone,
         assignees=json.dumps(list(dc.assignees)),
         state_reason=dc.state_reason,
-        comments=json.dumps(_stored_comments(dc.comments)),
+        comments=json.dumps(_stored_comments(_kept_comments(dc), private)),
         comments_total=dc.comments_total,
+        author_trusted=1
+        if not dc.author_bot and _is_trusted(dc.association, private)
+        else 0,
     )
 
 
@@ -754,17 +800,32 @@ def _is_trusted(association: str | None, private: bool) -> bool:
     return private or association in TRUSTED_ASSOCIATIONS
 
 
-def _stored_comments(
-    comments: tuple[CommentDC, ...], private: bool | None = None
-) -> list[dict]:
+def _kept_comments(dc: PullRequestDC | IssueDC) -> tuple[CommentDC, ...]:
+    """The conversation comments to store, oldest first.
+
+    All of them while the first page holds the whole conversation. Else the
+    first :data:`COMMENTS_HEAD` human ones and then the newest page, without
+    those already taken: what lies between is not stored.
+    """
+    if dc.comments_total <= COMMENTS_PAGE:
+        return dc.comments
+    head = [c for c in dc.comments if _is_human(c)][:COMMENTS_HEAD]
+    taken = {c.id for c in head}
+    return (*head, *(c for c in dc.newest_comments if c.id not in taken))
+
+
+def _stored_comments(comments: tuple[CommentDC, ...], private: bool) -> list[dict]:
     """Conversation comments (PR or issue) as stored: human, non-minimized only.
 
-    Stored without ``bot`` / ``minimized`` keys (R19). A PR's comments pass
-    ``private`` and carry ``trusted``; an issue's do not.
+    Stored without ``bot`` / ``minimized`` keys (R19), with ``trusted``.
     """
     return [
-        {"author": c.author, "body": c.body, "created_at": c.created_at}
-        | ({} if private is None else {"trusted": _is_trusted(c.association, private)})
+        {
+            "author": c.author,
+            "body": c.body,
+            "created_at": c.created_at,
+            "trusted": _is_trusted(c.association, private),
+        }
         for c in comments
         if _is_human(c)
     ]

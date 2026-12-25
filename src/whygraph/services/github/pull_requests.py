@@ -15,6 +15,7 @@ and the ``totalCount`` count query.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Collection, Iterator, Sequence
 
@@ -35,7 +36,11 @@ from .token import GH_TOKEN_ENV, token_env
 
 _log = logging.getLogger(__name__)
 
-_PR_FIELDS = """\
+_CI_FIELD = "        statusCheckRollup { state }\n"
+"""The CI state of the PR's head commit; not every token may read it."""
+
+_PR_FIELDS = (
+    """\
         number title body state isDraft url
         createdAt updatedAt closedAt mergedAt
         mergeCommit { oid }
@@ -59,7 +64,10 @@ _PR_FIELDS = """\
         closingIssuesReferences(first: 50) { nodes { number } }
         comments(first: 100) {
           totalCount
-          nodes { author { __typename login } authorAssociation body createdAt isMinimized }
+          nodes { id author { __typename login } authorAssociation body createdAt isMinimized }
+        }
+        newestComments: comments(last: 80) {
+          nodes { id author { __typename login } authorAssociation body createdAt isMinimized }
         }
         milestone { number }
         assignees(first: 10) { nodes { login } }
@@ -79,14 +87,17 @@ _PR_FIELDS = """\
         reviewThreads { totalCount }
         files(first: 100) { nodes { path } }
         additions deletions changedFiles
+        mergeable
 """
+    + _CI_FIELD
+)
 
 
 PR_PAGE_SIZES = (50, 25, 10, 5)
 """Page sizes of the PR list query, tried in turn on a 502 / 504."""
 
 
-def _list_query(size: int = PR_PAGE_SIZES[0]) -> str:
+def _list_query(size: int = PR_PAGE_SIZES[0], fields: str = _PR_FIELDS) -> str:
     """Return the full PR listing query for a page of ``size`` PRs."""
     return (
         f"""
@@ -101,7 +112,7 @@ query($owner: String!, $name: String!, $cursor: String) {{
       pageInfo {{ hasNextPage endCursor }}
       nodes {{
 """
-        + _PR_FIELDS
+        + fields
         + """      }
     }
   }
@@ -126,13 +137,19 @@ query($owner: String!, $name: String!, $cursor: String) {
 }
 """
 
-_TOLERATE = forbidden_under("reviewRequests")
-"""A team review request an installation token cannot read is not a failure."""
+CI_STATE_REFUSAL = "statusCheckRollup"
+"""The name :attr:`PullRequests.refused` holds when CI state may not be read."""
+
+_OPTIONAL_FIELDS = ("reviewRequests", CI_STATE_REFUSAL)
+
+_TOLERATE = forbidden_under(*_OPTIONAL_FIELDS)
+"""What an installation token may lack the permission for is not a failure: a
+team review request, and the CI state."""
 
 DETAILS_BATCH = 20
 """PRs per details request.
 
-20 x (250 commits + 100 comments + 100 files + 50 refs + 20 labels + up
+20 x (250 commits + 180 comments + 100 files + 50 refs + 20 labels + up
 to 55 reviews and review requests) stays far under GitHub's 500k-node
 limit; a 502 / 504 halves it (see :data:`MIN_DETAILS_BATCH`).
 """
@@ -383,6 +400,10 @@ class PullRequests(Collection[PullRequest]):
         Repository owner.
     name : str
         Repository name.
+    refused : set[str]
+        The optional fields GitHub refused to this token so far
+        (``"reviewRequests"``, :data:`CI_STATE_REFUSAL`). After the first
+        refusal of the CI state no further request asks for it.
 
     Raises
     ------
@@ -402,6 +423,41 @@ class PullRequests(Collection[PullRequest]):
         self.name = name
         self._shell = shell or Shell()
         self._len_cache: int | None = None
+        self.refused: set[str] = set()
+
+    def _fields(self) -> str:
+        """The PR fields to ask for: without the CI state once it was refused."""
+        if CI_STATE_REFUSAL in self.refused:
+            return _PR_FIELDS.replace(_CI_FIELD, "")
+        return _PR_FIELDS
+
+    def _tolerate(self, payload: dict) -> bool:
+        """:data:`_TOLERATE`, and remember which fields were refused."""
+        if not _TOLERATE(payload):
+            return False
+        for error in payload["errors"]:
+            self.refused.update(f for f in _OPTIONAL_FIELDS if f in error["path"])
+        return True
+
+    def _drop_ci_state(self, exc: ShellError) -> bool:
+        """Whether to send a failed request again without the CI state.
+
+        The safety net for a refusal of another shape than the one
+        :data:`_TOLERATE` knows: an optional field never fails a crawl.
+        ``True`` at most once.
+        """
+        if CI_STATE_REFUSAL in self.refused:
+            return False
+        try:
+            errors = json.dumps(json.loads(exc.stdout).get("errors"))
+        except (AttributeError, TypeError, ValueError):
+            errors = ""
+        # Only the errors: the answer's data names the field in every node.
+        if CI_STATE_REFUSAL not in errors and CI_STATE_REFUSAL not in exc.stderr:
+            return False
+        _log.warning("GitHub did not answer with the CI state; asking without it")
+        self.refused.add(CI_STATE_REFUSAL)
+        return True
 
     def __repr__(self) -> str:
         return f"PullRequests(owner={self.owner!r}, name={self.name!r})"
@@ -429,9 +485,10 @@ class PullRequests(Collection[PullRequest]):
             query="",
             path=("repository", "pullRequests"),
             variables={"owner": self.owner, "name": self.name},
-            query_for_size=_list_query,
-            tolerate=_TOLERATE,
+            query_for_size=lambda size: _list_query(size, self._fields()),
+            tolerate=self._tolerate,
             page_sizes=PR_PAGE_SIZES,
+            retry=self._drop_ci_state,
         ):
             yield PullRequest.from_graphql_node(node)
 
@@ -497,11 +554,13 @@ class PullRequests(Collection[PullRequest]):
             try:
                 data = self._details(batch)
             except ShellError as exc:
-                data = tolerated_data(exc, _TOLERATE)
+                data = tolerated_data(exc, self._tolerate)
                 if data is not None:
                     pass
                 elif is_gateway_timeout(exc) and size > MIN_DETAILS_BATCH:
                     size = max(size // 2, MIN_DETAILS_BATCH)
+                    continue
+                elif self._drop_ci_state(exc):
                     continue
                 else:
                     detail = exc.stderr.strip() or exc.stdout.strip()
@@ -515,9 +574,9 @@ class PullRequests(Collection[PullRequest]):
 
     def _details(self, batch: Sequence[int]) -> dict:
         """Run one aliased details request for ``batch``."""
+        fields = self._fields()
         aliases = "".join(
-            f"    pr{n}: pullRequest(number: {n}) {{\n{_PR_FIELDS}    }}\n"
-            for n in batch
+            f"    pr{n}: pullRequest(number: {n}) {{\n{fields}    }}\n" for n in batch
         )
         query = (
             "query($owner: String!, $name: String!) {\n"

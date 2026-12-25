@@ -40,7 +40,8 @@ class PullRequest(WhygraphTable, table=True):
     additions, deletions, changed_files : int or None
         Diff totals as GitHub reports them.
     comments : str
-        JSON list of the conversation comments (first 100); from forge
+        JSON list of the conversation comments, oldest first: all of them
+        up to 100, else the first 20 and those of the newest 80; from forge
         fields version 2 on, human, non-minimized comments only.
     review_summaries : str
         JSON list of the review summaries with a body (from the last 30
@@ -61,6 +62,14 @@ class PullRequest(WhygraphTable, table=True):
         1 when the writer of the description is trusted (a human; on a public
         repository an owner, member or collaborator), 0 when not; ``None`` on
         a row stored before forge fields version 3.
+    mergeable : str or None
+        ``mergeable`` or ``conflicting`` for an open PR; ``None`` when GitHub
+        has not computed it for this head commit, and for a closed PR.
+    ci_state : str or None
+        The combined state of the head commit's checks and statuses when the
+        row was fetched (``success``, ``failure``, ``pending``, ``error``,
+        ``expected``); ``None`` when there were none, or when the token may
+        not read them (``forge_crawl_state.refused`` tells which).
     """
 
     number: int = Field(primary_key=True, nullable=True)
@@ -116,3 +125,5 @@ class PullRequest(WhygraphTable, table=True):
     )
     comments_total: int | None = Field(default=None)
     author_trusted: int | None = Field(default=None)
+    mergeable: str | None = Field(default=None, sa_type=Text)
+    ci_state: str | None = Field(default=None, sa_type=Text)

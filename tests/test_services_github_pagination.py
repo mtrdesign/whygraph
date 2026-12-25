@@ -327,6 +327,106 @@ def test_by_numbers_tolerates_forbidden_review_requests() -> None:
     ]
 
 
+_CI = ["repository", "pullRequests", "nodes", 0, "statusCheckRollup"]
+
+
+def test_one_answer_can_carry_both_refusals() -> None:
+    prs = PullRequests("o", "r", shell=_Flaky([_forbidden(_RR, _CI)]))
+    assert [pr.number for pr in prs] == [1, 2]
+    assert prs.refused == {"reviewRequests", "statusCheckRollup"}
+
+
+def test_the_ci_state_is_not_asked_for_again_after_a_refusal() -> None:
+    first = _page("pullRequests", [_node(1)], more=True)
+    errors = [{"type": "FORBIDDEN", "path": _CI, "message": "x"}]
+    refused = ShellError(["gh"], 1, json.dumps({"data": first, "errors": errors}), "")
+    shell = _Flaky(
+        [
+            refused,
+            _page("pullRequests", [_node(2)]),
+            {"repository": {"pr3": _node(3)}},
+        ]
+    )
+    prs = PullRequests("o", "r", shell=shell)
+    assert [pr.number for pr in prs] == [1, 2]
+    assert [pr.number for pr in prs.by_numbers([3])] == [3]
+    asked = ["statusCheckRollup" in shell.query(i) for i in range(3)]
+    assert asked == [True, False, False]
+    assert "mergeable" in shell.query(2)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_an_unexpected_answer_about_the_ci_state_does_not_fail_the_crawl(
+    known: bool,
+) -> None:
+    """Another error shape than the known refusal: asked again, once, without it."""
+    odd = {"type": "FORBIDDEN" if known else None, "message": "statusCheckRollup: no"}
+    failed = ShellError(["gh"], 1, json.dumps({"data": None, "errors": [odd]}), "")
+    shell = _Flaky([failed, _page("pullRequests", [_node(1)])])
+    prs = PullRequests("o", "r", shell=shell)
+    assert [pr.number for pr in prs] == [1]
+    assert prs.refused == {"statusCheckRollup"}
+    assert "statusCheckRollup" not in shell.query(1)
+
+    shell = _Flaky([failed, {"repository": {"pr1": _node(1)}}])
+    prs = PullRequests("o", "r", shell=shell)
+    assert [pr.number for pr in prs.by_numbers([1])] == [1]
+
+    shell = _Flaky([failed, failed])
+    with pytest.raises(GitHubError):
+        [*iter(PullRequests("o", "r", shell=shell))]
+
+
+def test_another_error_beside_ci_data_is_not_blamed_on_the_ci_state() -> None:
+    node = {**_node(1), "statusCheckRollup": {"state": "SUCCESS"}}
+    out = json.dumps(
+        {
+            "data": _page("pullRequests", [node]),
+            "errors": [{"type": "INTERNAL", "path": ["repository"], "message": "x"}],
+        }
+    )
+    shell = _Flaky([ShellError(["gh"], 1, out, "gh: x")])
+    prs = PullRequests("o", "r", shell=shell)
+    with pytest.raises(GitHubError):
+        [*iter(prs)]
+    assert prs.refused == set() and len(shell.cmds) == 1
+
+
+def test_the_version_4_fields_are_asked_for_and_parsed() -> None:
+    for query in (prs_mod._list_query(50), issues_mod._list_query(100)):
+        assert "comments(first: 100)" in query
+        assert "newestComments: comments(last: 80)" in query
+    comment = {
+        "id": "x1",
+        "author": {"__typename": "User", "login": "ann"},
+        "authorAssociation": "MEMBER",
+        "body": "b",
+        "createdAt": MARK,
+    }
+    node = {
+        **_node(7),
+        "newestComments": {"nodes": [comment, None]},
+        "mergeable": "CONFLICTING",
+        "statusCheckRollup": {"state": "PENDING"},
+    }
+    pr = PullRequest.from_graphql_node(node)
+    assert (pr.mergeable, pr.ci_state) == ("CONFLICTING", "PENDING")
+    assert [(c.id, c.association) for c in pr.newest_comments] == [("x1", "MEMBER")]
+    bare = PullRequest.from_graphql_node({**_node(8), "statusCheckRollup": None})
+    assert (bare.mergeable, bare.ci_state, bare.newest_comments) == (None, None, ())
+
+    issue = Issue.from_graphql_node(
+        {
+            **_node(9),
+            "author": {"__typename": "Bot", "login": "ci"},
+            "authorAssociation": "NONE",
+            "newestComments": {"nodes": [comment]},
+        }
+    )
+    assert (issue.author_bot, issue.association) == (True, "NONE")
+    assert [c.id for c in issue.newest_comments] == ["x1"]
+
+
 def test_issues_never_tolerate_forbidden() -> None:
     shell = _Flaky([_forbidden(_RR)])
     with pytest.raises(GitHubError):
@@ -520,7 +620,7 @@ def test_pr_fields_ask_for_the_new_selections_and_keep_reviews_first_5() -> None
     assert "reviewSummaries: reviews(last: 30" in f
     assert "reviewThreads { totalCount }" in f
     assert (
-        "nodes { author { __typename login } authorAssociation body createdAt "
+        "nodes { id author { __typename login } authorAssociation body createdAt "
         "isMinimized }" in f
     )
     assert (

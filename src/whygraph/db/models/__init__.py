@@ -65,6 +65,7 @@ from whygraph.db.models.project_note import ProjectNote
 from whygraph.db.models.project_purpose_run import ProjectPurposeRun
 from whygraph.db.models.pull_request import PullRequest
 from whygraph.db.models.rationale_cache import RationaleCache
+from whygraph.db.models.release import Release
 from whygraph.db.models.tag import Tag
 
 __all__ = [
@@ -98,5 +99,6 @@ __all__ = [
     "ProjectPurposeRun",
     "PullRequest",
     "RationaleCache",
+    "Release",
     "Tag",
 ]

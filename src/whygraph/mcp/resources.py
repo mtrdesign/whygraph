@@ -1463,11 +1463,11 @@ _WIP_MAX_LIMIT = 50
 """Upper clamp on the per-category ``limit`` of ``get_work_in_flight``."""
 
 _WIP_COMMENT_PAGE = 100
-"""The crawl fetches ``comments(first: 100)``, oldest first: a PR with more
-than this many comments on GitHub (its stored ``comments_total``) may have
-newer comments the crawl never saw, so its last activity falls back to
-``updated_at``. On a row without a total (not re-crawled since plan 62), a
-full page of stored comments is the same signal."""
+"""Comments up to which the crawl stores the whole conversation. A PR with
+more on GitHub (its stored ``comments_total``) keeps only some of them, and a
+row from before forge fields version 4 lacks its newest ones, so its last
+activity falls back to ``updated_at``. On a row without a total (not re-crawled
+since plan 62), a full page of stored comments is the same signal."""
 
 _WIP_NOT_TRACKED = (
     "team_review_requests",

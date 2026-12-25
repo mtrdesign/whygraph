@@ -603,6 +603,20 @@ def test_mentions_cap_order_and_missing_numbers(
     assert [m["sha"][0] for m in mentioned_by[18:]] == ["3", "2"]
 
 
+def test_no_reader_returns_an_issue_trust_flag(whygraph_db_initialized: Path) -> None:
+    from whygraph.mcp.evidence import _issue_dict
+
+    issue = _db_issue(number=97)
+    issue.author_trusted = 1
+    issue.comments = json.dumps(
+        [{"author": "a", "body": "b", "created_at": "t", "trusted": True}]
+    )
+    assert "trusted" not in json.dumps(_issue_dict(issue))
+    with get_session() as session:
+        session.add(issue)
+    assert "trusted" not in json.dumps(_issue_resource(97))
+
+
 def test_issue_resource_not_found(whygraph_db_initialized: Path) -> None:
     assert _issue_resource(404) == {"error": "not_found", "number": 404}
 

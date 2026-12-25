@@ -50,6 +50,7 @@ SQLMODEL_TABLES = {
     "project_purpose_run",
     "pull_request",
     "rationale_cache",
+    "release",
     "tag",
 }
 

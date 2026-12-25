@@ -1515,7 +1515,9 @@ _WIP_NOT_TRACKED = (
 """Fields a lead would ask about that the crawl does not store.
 
 Team review requests are left out of the crawl on purpose: an installation
-token cannot read teams, so only user and bot requests are stored."""
+token cannot read teams, so only user and bot requests are stored. CI state
+joins the list when GitHub did not let the crawl read it
+(:func:`_ci_state_known`)."""
 
 _SQL_IN_CHUNK = 500
 """Batch size for ``IN (...)`` lists, well under SQLite's variable limit."""
@@ -1526,6 +1528,18 @@ def _clamp(value: int | None, default: int, high: int) -> int:
     if value is None:
         return default
     return max(1, min(int(value), high))
+
+
+def _ci_state_known(session: Session) -> bool:
+    """Whether a missing ``ci_state`` means "no checks", not "could not be read".
+
+    The last crawl that read a pull request records the fields GitHub refused
+    to its token; before any crawl of forge fields version 4 there is no list.
+    """
+    state = session.get(ForgeCrawlState, "pull_request")
+    if state is None or state.refused is None:
+        return False
+    return "statusCheckRollup" not in _json_list(state.refused)
 
 
 def _pr_last_activity(pr: PullRequest) -> str:
@@ -1672,8 +1686,10 @@ def _work_in_flight_resource(
     qualify). Issues are attributed by labels only.
 
     Each PR carries its review decision, requested reviewers (users and bots;
-    team requests are not crawled), first review time, assignees, milestone
-    and diff size; each issue its assignees and milestone.
+    team requests are not crawled), first review time, merge and CI state as
+    of ``forge_data_as_of``, assignees, milestone and diff size; each issue
+    its assignees and milestone. ``not_tracked`` holds ``ci_state`` when the
+    crawl could not read it.
 
     A PR's ``last_activity_at`` is its newest human comment (bot and hidden
     comments are not stored), else ``updated_at``; a PR with more than 100
@@ -1691,6 +1707,9 @@ def _work_in_flight_resource(
     try:
         with get_session() as session:
             forge_as_of = _forge_data_as_of(session)
+            not_tracked = list(_WIP_NOT_TRACKED)
+            if not _ci_state_known(session):
+                not_tracked.append("ci_state")
             prs = session.exec(
                 select(PullRequest).where(col(PullRequest.state) == "open")
             ).all()
@@ -1752,6 +1771,8 @@ def _work_in_flight_resource(
                         "review_decision": pr.review_decision,
                         "review_requests": _str_list(pr.review_requests),
                         "first_review_at": pr.first_review_at,
+                        "mergeable": pr.mergeable,
+                        "ci_state": pr.ci_state,
                         "assignees": _str_list(pr.assignees),
                         "milestone": _milestone_ref(pr.milestone, milestone_titles),
                         "additions": pr.additions,
@@ -1820,7 +1841,7 @@ def _work_in_flight_resource(
             "summary": summary,
             "pull_requests": pr_rows[:limit],
             "issues": issue_rows[:limit],
-            "not_tracked": list(_WIP_NOT_TRACKED),
+            "not_tracked": not_tracked,
             "omitted": omitted,
         }
     )

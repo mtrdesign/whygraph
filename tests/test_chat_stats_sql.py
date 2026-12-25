@@ -569,3 +569,8 @@ def test_schema_doc_describes_flag_zero_as_both_populations() -> None:
     assert "already on the main walk" not in rule_one.lower()
     # The discriminator is documented in the commit schema block.
     assert "first_seen_ref" in doc
+
+
+def test_the_schema_names_the_merge_and_ci_columns() -> None:
+    assert "mergeable TEXT NULL" in stats_sql._SCHEMA_DOC
+    assert "ci_state TEXT NULL" in stats_sql._SCHEMA_DOC

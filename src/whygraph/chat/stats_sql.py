@@ -226,6 +226,9 @@ pull_request
     review by someone other than the author. Pickup time:
     julianday(first_review_at) - julianday(created_at) -- days
   additions, deletions, changed_files INTEGER NULL
+  mergeable TEXT NULL -- 'mergeable'|'conflicting', open PRs only; NULL unknown
+  ci_state TEXT NULL -- 'success'|'failure'|'pending'|'error'|'expected'; NULL
+    when there are no checks or GitHub did not let the crawl read them
 
 issue
   number INTEGER PK · title, body, state, author TEXT

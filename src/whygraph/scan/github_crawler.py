@@ -10,6 +10,9 @@ a state row too, but its watermark is never used to filter).
 Releases are one request for the newest ones; rows are only added or updated,
 never deleted, and a failed read leaves them (and their state row, kind
 ``"release"``) as they were without failing the crawl.
+At most hourly, a crawl also re-reads the open PRs its listing did not return
+(the sweep, kind ``"open_sweep"``): a resolved review thread, a finished check
+or a new merge conflict does not move ``updatedAt``.
 
 Each kind keeps a ``forge_crawl_state`` row (the repository and the
 newest ``updatedAt`` seen). With a matching row the crawl is
@@ -48,7 +51,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, TypeVar
 
 from rich.progress import Progress
@@ -125,6 +128,12 @@ pass stops below it and the next crawl resumes.
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 """``authorAssociation`` values trusted in a public repository (plan 72, 5.3)."""
 
+OPEN_SWEEP_INTERVAL_SEC = 60 * 60
+"""Least time between two sweeps of the open PRs, by the crawls' own times."""
+
+OPEN_SWEEP_MAX = 300
+"""Open PRs one sweep re-reads, the longest unread first."""
+
 RELEASE_BODY_STORE_CHARS = 20_000
 """Characters kept of a release's notes."""
 
@@ -157,6 +166,14 @@ def _is_stale(state: _State | None) -> bool:
 
 def _incremental(state: _State | None, repo: str) -> bool:
     return not _is_full(state, repo) and state.watermark is not None
+
+
+def _sweep_due(state: ForgeCrawlState | None, repo: str, now: str) -> bool:
+    """Whether the last sweep of ``repo`` is an interval older than ``now``."""
+    if state is None or state.repo != repo:
+        return True
+    age = datetime.fromisoformat(now) - datetime.fromisoformat(state.crawled_at)
+    return age >= timedelta(seconds=OPEN_SWEEP_INTERVAL_SEC)
 
 
 class _DocIndex:
@@ -397,7 +414,112 @@ class GitHubCrawler(Crawler):
             )
         if releases is None:
             self.summary += " · releases: failed"
+        self.summary += self._open_sweep(
+            repo,
+            private,
+            read={p.number for p in prs},
+            full=not _incremental(pr_state, repo),
+            fetched_at=fetched_at,
+        )
         self.summary += self._thread_pass(private)
+
+    def _open_sweep(
+        self,
+        repo: str,
+        private: bool,
+        *,
+        read: set[int],
+        full: bool,
+        fetched_at: str,
+    ) -> str:
+        """Re-read the stored open PRs this crawl did not read; return a summary suffix.
+
+        Runs at most every :data:`OPEN_SWEEP_INTERVAL_SEC`, after the main
+        crawl's rows and state are saved. At most :data:`OPEN_SWEEP_MAX` PRs,
+        the longest unread first, so a project with more rotates through them.
+        The network is drained with no session open. A failure never fails
+        the crawl: what was read is still written, and the sweep's
+        ``forge_crawl_state`` row keeps its old time, so the next crawl tries
+        again.
+
+        Parameters
+        ----------
+        repo : str
+            ``owner/name``, case-folded.
+        private : bool
+            The repository's visibility, read once at the start of the crawl.
+        read : set[int]
+            The PRs this crawl has just read.
+        full : bool
+            Whether this crawl walked every PR; then there is nothing to
+            sweep, and only the time is stored.
+        fetched_at : str
+            This crawl's time, which decides whether the sweep is due.
+
+        Returns
+        -------
+        str
+            ``""`` when the sweep was not due or had nothing to read, else
+            ``" · sweep: N open PRs"``, plus ``" · M not swept (cap)"`` or
+            ``" · sweep stopped: <error>"``.
+        """
+        prs: list[PullRequestDC] = []
+        left = 0
+        error: Exception | None = None
+        try:
+            with get_session() as session:
+                state = session.get(ForgeCrawlState, "open_sweep")
+                if not full and not _sweep_due(state, repo, fetched_at):
+                    return ""
+                stored = (
+                    []
+                    if full
+                    else session.exec(
+                        select(PullRequestRow.number, PullRequestRow.updated_at)
+                        .where(PullRequestRow.state == "open")
+                        .order_by(PullRequestRow.fetched_at, PullRequestRow.number)
+                    ).all()
+                )
+            due = {n: updated for n, updated in stored if n not in read}
+            numbers = list(due)[:OPEN_SWEEP_MAX]
+            left = len(due) - len(numbers)
+            try:
+                for pr in self._client.pull_requests.by_numbers(
+                    numbers, skip_missing=True
+                ):
+                    prs.append(pr)
+            except Exception as exc:  # noqa: BLE001 - keep what was read so far
+                error = exc
+            for chunk in _chunks(prs, WRITE_CHUNK):
+                with get_session() as session:
+                    _upsert_prs(
+                        session,
+                        chunk,
+                        stored=due,
+                        fetched_at=fetched_at,
+                        force=True,
+                        private=private,
+                        docs=self._docs,
+                        repo=(self._client.owner, self._client.name),
+                    )
+            with get_session() as session:
+                if prs:
+                    pr_state = session.get(ForgeCrawlState, "pull_request")
+                    if pr_state is not None:
+                        pr_state.refused = json.dumps(
+                            sorted(self._client.pull_requests.refused)
+                        )
+                if error is None:
+                    _save_state(session, "open_sweep", repo, [], None, fetched_at)
+        except Exception as exc:  # noqa: BLE001 - the sweep never fails the crawl
+            error = error or exc
+        if error is not None:
+            _log.warning("the sweep of the open pull requests stopped: %s", error)
+            return f" · sweep: {len(prs)} open PRs · sweep stopped: {error}"
+        if not prs:
+            return ""
+        suffix = f" · sweep: {len(prs)} open PRs"
+        return suffix + (f" · {left} not swept (cap)" if left else "")
 
     def _thread_pass(self, private: bool) -> str:
         """Fetch and store review threads of unsynced PRs; return a summary suffix.

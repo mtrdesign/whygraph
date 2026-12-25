@@ -2455,6 +2455,35 @@ def _wip(**kwargs) -> dict:
     )
 
 
+@pytest.mark.parametrize(
+    ("refused", "tracked"),
+    [
+        ("[]", True),
+        ('["reviewRequests"]', True),
+        ('["reviewRequests", "statusCheckRollup"]', False),
+        (None, False),
+    ],
+)
+def test_work_in_flight_carries_merge_and_ci_state(
+    in_flight: Path, refused: str | None, tracked: bool
+) -> None:
+    from whygraph.db.models import ForgeCrawlState, PullRequest
+
+    with get_session() as session:
+        session.get(ForgeCrawlState, "pull_request").refused = refused
+        pr = session.get(PullRequest, 412)
+        pr.mergeable, pr.ci_state = "conflicting", "failure" if tracked else None
+
+    result = _wip()
+
+    rows = {r["number"]: r for r in result["pull_requests"]}
+    assert rows[412]["mergeable"] == "conflicting"
+    assert rows[412]["ci_state"] == ("failure" if tracked else None)
+    others = [r for number, r in rows.items() if number != 412]
+    assert others and all(r["mergeable"] is None for r in others)
+    assert ("ci_state" not in result["not_tracked"]) is tracked
+
+
 def test_work_in_flight_lists_open_items_with_idle_time(in_flight: Path) -> None:
     result = _wip()
 
@@ -2466,6 +2495,8 @@ def test_work_in_flight_lists_open_items_with_idle_time(in_flight: Path) -> None
         "team_review_requests",
         "deployments",
         "incidents",
+        # No crawl of forge fields version 4 has read a pull request yet.
+        "ci_state",
     ]
     assert result["summary"] == {
         "open_prs": 3,

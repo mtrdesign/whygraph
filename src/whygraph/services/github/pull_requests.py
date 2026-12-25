@@ -191,27 +191,34 @@ PRs: 1 point, about 711 KB, 2.5 s per batch).
 """
 
 
-def _not_found(payload: dict) -> bool:
-    """Tolerate a batch whose only errors are unresolvable ``prN`` aliases.
+def _is_missing_alias(error: object) -> bool:
+    """Whether one GraphQL error says that a ``prN`` alias cannot be resolved.
 
     A deleted PR makes ``gh`` exit non-zero with ``data`` holding a null
     alias and a ``NOT_FOUND`` error whose ``path`` is exactly
-    ``["repository", "prN"]``. Any other error, or a mix, is not tolerated.
+    ``["repository", "prN"]``.
+    """
+    return (
+        isinstance(error, dict)
+        and error.get("type") == "NOT_FOUND"
+        and isinstance(error.get("path"), list)
+        and len(error["path"]) == 2
+        and error["path"][0] == "repository"
+        and str(error["path"][1]).startswith("pr")
+    )
+
+
+def _not_found(payload: dict) -> bool:
+    """Tolerate a batch whose only errors are unresolvable ``prN`` aliases.
+
+    Any other error, or a mix, is not tolerated.
     """
     errors = payload.get("errors")
     return (
         isinstance(payload.get("data"), dict)
         and isinstance(errors, list)
         and bool(errors)
-        and all(
-            isinstance(e, dict)
-            and e.get("type") == "NOT_FOUND"
-            and isinstance(e.get("path"), list)
-            and len(e["path"]) == 2
-            and e["path"][0] == "repository"
-            and str(e["path"][1]).startswith("pr")
-            for e in errors
-        )
+        and all(_is_missing_alias(e) for e in errors)
     )
 
 
@@ -439,6 +446,16 @@ class PullRequests(Collection[PullRequest]):
             self.refused.update(f for f in _OPTIONAL_FIELDS if f in error["path"])
         return True
 
+    def _tolerate_missing(self, payload: dict) -> bool:
+        """:meth:`_tolerate`, with unresolvable ``prN`` aliases allowed beside it."""
+        errors = payload.get("errors")
+        if not isinstance(errors, list) or not isinstance(payload.get("data"), dict):
+            return False
+        others = [e for e in errors if not _is_missing_alias(e)]
+        if not others:
+            return bool(errors)
+        return self._tolerate({**payload, "errors": others})
+
     def _drop_ci_state(self, exc: ShellError) -> bool:
         """Whether to send a failed request again without the CI state.
 
@@ -525,7 +542,9 @@ class PullRequests(Collection[PullRequest]):
                 return
             yield int(node["number"]), node["updatedAt"]
 
-    def by_numbers(self, numbers: Sequence[int]) -> Iterator[PullRequest]:
+    def by_numbers(
+        self, numbers: Sequence[int], *, skip_missing: bool = False
+    ) -> Iterator[PullRequest]:
         """Yield the full details of the given PRs, in the order asked.
 
         Sends :data:`DETAILS_BATCH` PRs per request as aliased
@@ -535,6 +554,9 @@ class PullRequests(Collection[PullRequest]):
         ----------
         numbers : Sequence[int]
             PR numbers to fetch.
+        skip_missing : bool
+            Skip a number GitHub cannot resolve (a deleted PR) instead of
+            failing. Default ``False``.
 
         Yields
         ------
@@ -545,8 +567,10 @@ class PullRequests(Collection[PullRequest]):
         ------
         GitHubError
             If ``gh`` fails (including a number GitHub cannot resolve,
-            which makes ``gh`` exit non-zero) or the response is malformed.
+            which makes ``gh`` exit non-zero, unless ``skip_missing``) or
+            the response is malformed.
         """
+        tolerate = self._tolerate_missing if skip_missing else self._tolerate
         pending = [int(n) for n in numbers]
         size = DETAILS_BATCH
         while pending:
@@ -554,7 +578,7 @@ class PullRequests(Collection[PullRequest]):
             try:
                 data = self._details(batch)
             except ShellError as exc:
-                data = tolerated_data(exc, self._tolerate)
+                data = tolerated_data(exc, tolerate)
                 if data is not None:
                     pass
                 elif is_gateway_timeout(exc) and size > MIN_DETAILS_BATCH:

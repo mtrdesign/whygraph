@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -138,6 +140,8 @@ class FakePRs:
         self.iter_calls = 0
         self.since_marks: list[str] = []
         self.by_numbers_calls: list[list[int]] = []
+        self.sweep_calls: list[list[int]] = []
+        self.sweep_fails_after: int | None = None
         self.listing_override: list[tuple[int, str]] | None = None
         self.on_by_numbers = None
         self.threads: dict[int, tuple[ReviewThread, ...] | None] = {}
@@ -158,11 +162,23 @@ class FakePRs:
             return iter(self.listing_override)
         return iter([(p.number, p.updated_at) for p in self.prs])
 
-    def by_numbers(self, numbers):
+    def by_numbers(self, numbers, *, skip_missing=False):
+        if skip_missing:
+            return self._sweep(list(numbers))
         self.by_numbers_calls.append(list(numbers))
         if self.on_by_numbers is not None:
             return self.on_by_numbers(self, list(numbers))
         return iter([p for p in self.prs if p.number in numbers])
+
+    def _sweep(self, numbers):
+        if numbers:  # an empty list sends no request
+            self.sweep_calls.append(numbers)
+        by_number = {p.number: p for p in self.prs}
+        for i, n in enumerate(numbers):
+            if self.sweep_fails_after is not None and i >= self.sweep_fails_after:
+                raise GitHubError("sweep failed")
+            if n in by_number:
+                yield by_number[n]
 
     def review_threads(self, numbers, *, point_floor):
         self.thread_calls.append((list(numbers), point_floor))
@@ -1482,6 +1498,189 @@ def test_the_ci_state_and_its_refusal_are_stored(
     # A crawl that read no pull request learned nothing: the list stays.
     client.pull_requests.refused = set()
     client.pull_requests.listing_override = []
+    crawl(client)
+    assert states()["pull_request"].refused == '["statusCheckRollup"]'
+
+
+# ---------------------------------------------------------------------------
+# Plan 85: the sweep of the open pull requests
+# ---------------------------------------------------------------------------
+
+
+def age_sweep(minutes: int, repo: str | None = None) -> None:
+    """Move the last sweep ``minutes`` into the past."""
+    past = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    with get_session() as session:
+        state = session.get(ForgeCrawlState, "open_sweep")
+        state.crawled_at = past.isoformat()
+        state.repo = repo or state.repo
+        session.add(state)
+
+
+def sweep_client(*prs: PullRequestDC) -> FakeClient:
+    """A crawled client whose next listing returns no pull request."""
+    client = FakeClient(prs=list(prs))
+    crawl(client)
+    assert client.pull_requests.sweep_calls == []
+    client.pull_requests.listing_override = []
+    return client
+
+
+def test_a_sweep_sees_what_does_not_move_updated_at(
+    whygraph_db_initialized: Path,
+) -> None:
+    open_thread = thread(cm("bob", "please change"))
+    client = FakeClient(
+        prs=[
+            pr_dc(1, review_threads_total=1, ci_state="PENDING"),
+            pr_dc(2, state="closed"),
+        ]
+    )
+    client.pull_requests.threads = {1: (open_thread,)}
+    crawl(client)
+    assert json.loads(pr_row(1).review_threads)[0]["resolved"] is False
+
+    client.pull_requests.listing_override = []
+    client.pull_requests.prs = [
+        pr_dc(1, review_threads_total=1, ci_state="FAILURE", mergeable="CONFLICTING")
+    ]
+    client.pull_requests.threads = {1: (replace(open_thread, resolved=True),)}
+    # Not due inside the hour: neither the sweep nor the threads.
+    c = crawl(client)
+    assert client.pull_requests.sweep_calls == []
+    assert "sweep" not in c.summary
+
+    age_sweep(61)
+    c = crawl(client)
+
+    assert c.error is None
+    assert client.pull_requests.sweep_calls == [[1]]
+    assert " · sweep: 1 open PRs" in c.summary
+    row = pr_row(1)
+    assert (row.ci_state, row.mergeable) == ("failure", "conflicting")
+    assert json.loads(row.review_threads)[0]["resolved"] is True
+
+    # Stamped: the next crawl is not due again.
+    crawl(client)
+    assert client.pull_requests.sweep_calls == [[1]]
+
+
+def test_a_full_walk_stamps_the_sweep_without_running_it(
+    whygraph_db_initialized: Path,
+) -> None:
+    crawl(FakeClient(prs=[pr_dc(1)]))
+    stamps = states()
+    assert stamps["open_sweep"].crawled_at == stamps["pull_request"].crawled_at
+    assert stamps["open_sweep"].repo == "acme/widgets"
+
+
+def test_the_sweep_leaves_out_what_the_crawl_has_read(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = sweep_client(pr_dc(3), pr_dc(2), pr_dc(1))
+    client.pull_requests.listing_override = [(2, T0)]
+    age_sweep(61)
+    crawl(client)
+    assert client.pull_requests.by_numbers_calls == [[2]]
+    assert client.pull_requests.sweep_calls == [[1, 3]]
+
+
+def test_a_capped_sweep_rotates(
+    whygraph_db_initialized: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github_crawler, "OPEN_SWEEP_MAX", 2)
+    client = sweep_client(pr_dc(3), pr_dc(2), pr_dc(1))
+    age_sweep(61)
+    c = crawl(client)
+    assert " · sweep: 2 open PRs · 1 not swept (cap)" in c.summary
+    age_sweep(61)
+    crawl(client)
+    assert client.pull_requests.sweep_calls == [[1, 2], [3, 1]]
+
+
+def test_a_failed_sweep_keeps_what_it_read_and_is_tried_again(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = sweep_client(pr_dc(2), pr_dc(1))
+    client.pull_requests.prs = [
+        pr_dc(2, ci_state="SUCCESS"),
+        pr_dc(1, ci_state="SUCCESS"),
+    ]
+    age_sweep(61)
+    before = states()["open_sweep"].crawled_at
+    client.pull_requests.sweep_fails_after = 1
+
+    c = crawl(client)
+
+    assert c.error is None
+    assert "sweep: 1 open PRs · sweep stopped: sweep failed" in c.summary
+    assert (pr_row(1).ci_state, pr_row(2).ci_state) == ("success", None)
+    assert states()["open_sweep"].crawled_at == before
+
+    client.pull_requests.sweep_fails_after = None
+    crawl(client)
+    assert pr_row(2).ci_state == "success"
+    assert states()["open_sweep"].crawled_at > before
+
+
+def test_a_failed_write_of_the_sweep_does_not_fail_the_crawl(
+    whygraph_db_initialized: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = sweep_client(pr_dc(1))
+    age_sweep(61)
+    before = states()["open_sweep"].crawled_at
+
+    def broken(*args, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(github_crawler, "_upsert_prs", broken)
+    c = crawl(client)
+
+    assert c.error is None
+    assert "sweep stopped: database is locked" in c.summary
+    assert states()["open_sweep"].crawled_at == before
+
+
+def test_a_deleted_pr_and_an_empty_sweep_are_complete(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = sweep_client(pr_dc(1))
+    client.pull_requests.prs = []
+    age_sweep(61)
+    before = states()["open_sweep"].crawled_at
+
+    c = crawl(client)
+
+    assert client.pull_requests.sweep_calls == [[1]]
+    assert "sweep" not in c.summary
+    assert states()["open_sweep"].crawled_at > before
+    assert pr_row(1).state == "open"
+
+
+def test_the_sweep_holds_no_session_across_the_network(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = sweep_client(pr_dc(1))
+    age_sweep(61)
+    plain = client.pull_requests._sweep
+
+    def writes_beside(numbers):
+        # Another writer gets through at once while the network is read.
+        conn = sqlite3.connect(whygraph_db_initialized, timeout=0)
+        conn.execute("BEGIN IMMEDIATE")
+        conn.rollback()
+        conn.close()
+        yield from plain(numbers)
+
+    client.pull_requests._sweep = writes_beside
+    assert " · sweep: 1 open PRs" in crawl(client).summary
+
+
+def test_the_sweep_records_a_refusal(whygraph_db_initialized: Path) -> None:
+    client = sweep_client(pr_dc(1))
+    assert states()["pull_request"].refused == "[]"
+    age_sweep(61)
+    client.pull_requests.refused = {"statusCheckRollup"}
     crawl(client)
     assert states()["pull_request"].refused == '["statusCheckRollup"]'
 

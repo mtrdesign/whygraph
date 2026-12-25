@@ -427,6 +427,47 @@ def test_the_version_4_fields_are_asked_for_and_parsed() -> None:
     assert [c.id for c in issue.newest_comments] == ["x1"]
 
 
+def _missing(*numbers: int, data: dict, extra: tuple[dict, ...] = ()) -> ShellError:
+    errors = [
+        {"type": "NOT_FOUND", "path": ["repository", f"pr{n}"], "message": "x"}
+        for n in numbers
+    ]
+    out = json.dumps({"data": {"repository": data}, "errors": [*errors, *extra]})
+    return ShellError(["gh"], 1, out, "gh: Could not resolve")
+
+
+def test_by_numbers_skips_a_missing_number_only_when_asked() -> None:
+    data = {"pr1": _node(1), "pr2": None, "pr3": _node(3)}
+
+    def prs(*extra: dict) -> PullRequests:
+        shell = _Flaky([_missing(2, data=data, extra=extra)])
+        return PullRequests("o", "r", shell=shell)
+
+    with pytest.raises(GitHubError):
+        [*prs().by_numbers([1, 2, 3])]
+    got = [p.number for p in prs().by_numbers([1, 2, 3], skip_missing=True)]
+    assert got == [1, 3]
+
+    refused = {
+        "type": "FORBIDDEN",
+        "path": ["repository", "pr1", "statusCheckRollup"],
+        "message": "x",
+    }
+    mixed = prs(refused)
+    assert [p.number for p in mixed.by_numbers([1, 2, 3], skip_missing=True)] == [1, 3]
+    assert mixed.refused == {"statusCheckRollup"}
+
+    other = {"type": "INTERNAL", "path": ["repository"], "message": "x"}
+    with pytest.raises(GitHubError):
+        [*prs(other).by_numbers([1, 2, 3], skip_missing=True)]
+
+
+def test_by_numbers_with_only_missing_numbers_yields_nothing() -> None:
+    shell = _Flaky([_missing(1, 2, data={"pr1": None, "pr2": None})])
+    prs = PullRequests("o", "r", shell=shell)
+    assert [*prs.by_numbers([1, 2], skip_missing=True)] == []
+
+
 def test_issues_never_tolerate_forbidden() -> None:
     shell = _Flaky([_forbidden(_RR)])
     with pytest.raises(GitHubError):

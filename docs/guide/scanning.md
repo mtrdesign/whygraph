@@ -60,6 +60,9 @@ actually run this time, so a Quick rescan counts 3 to 5 phases ("Phase 1 of 4", 
    created or updated since the previous crawl (with a 10-minute overlap) and updates the changed
    ones in place.
 
+    It also records the commits of each pull request, and the numbers that pull requests, issues and
+    commit messages [name](chat.md#reading-one-item).
+
     The crawl stores a pull request's description, its first 100 conversation comments (oldest
     first), the last 30 review summaries and its review threads, and an issue's description and
     first 100 comments, plus GitHub's totals. Review threads come from a separate **thread pass**

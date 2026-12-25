@@ -331,6 +331,25 @@ a day old. See [how GitHub data stays current](scanning.md#github-data).
 If the index of the discussions cannot be read, the search still answers with a substring search,
 newest first; the end of the next scan repairs the index.
 
+### Reading one pull request or issue { #reading-one-item }
+
+`get_pr` and `get_issue` read one item. Each answer also has two lists of links by text:
+
+- `mentions` - the pull requests and issues that the item's own text names;
+- `mentioned_by` - the pull requests, issues and commits whose text names the item. A pull request's
+  own commits are left out.
+
+A mention means only "names it". It never means "closes it": the closing links are listed apart.
+A number counts when it is written as `#123` or as a link to an issue or pull request of the same
+repository on GitHub. Code blocks and code spans are not read. Each list holds at most 20 entries, and
+only items that the project has stored.
+
+A long conversation is cut in the middle, not at the end. The assistant gets the first five comments
+and the newest ones that the project has stored, within a size budget, and the answer counts the rest.
+
+The project also builds these links, and the list of each pull request's commits, from the data it
+already has. This happens at the first use after the upgrade, without a new crawl or scan.
+
 ### Search modes { #search-modes }
 
 A project searches its history in one of two modes. An admin chooses the mode in **Settings > Search**.
@@ -422,6 +441,9 @@ Area matching follows the paths you configured; directory renames are not follow
 The two `*_stats` tools let the assistant write its own SQL, which is why they are fenced hard. Every
 query runs through a SQLite authorizer that permits **read-only aggregates** and nothing else, over an
 explicit table allowlist. Results cap at **200 rows** with a **5-second** deadline.
+
+The allowlist includes two tables of links. `pr_commit` joins commits to pull requests. `forge_mention`
+counts the numbers that pull requests, issues and commit messages name - a mention, not a closing link.
 
 The allowlist deliberately excludes `chat_*` (the assistant's own transcripts) and `rationale_cache` -
 the assistant cannot query its own conversations, and coverage is reported through the proper tools

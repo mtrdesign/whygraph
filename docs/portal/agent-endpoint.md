@@ -195,7 +195,7 @@ Only with **Allow file reading**:
 | Item | Value |
 |---|---|
 | Result | One text block of JSON text |
-| Size | A result over 12,000 characters is cut and ends in `...[truncated]`. A cut result does not parse as JSON: ask a narrower question |
+| Size | A result has at most 12,000 characters. A longer one is cut inside its JSON, so it still parses: its `result_cut` entry names where the cut fell (`path`, with `kept` and `of`) and what was left out after it (`dropped`). Ask a narrower question to get the rest |
 | Rate | 120 HTTP requests a minute for each token. A handshake counts, so one answer of a tool loop is three or four requests plus one for each call |
 | In flight | 4 calls at once for each token |
 | Time | 10 seconds for each call |

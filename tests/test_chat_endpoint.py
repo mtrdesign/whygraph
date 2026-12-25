@@ -27,7 +27,7 @@ from whygraph.chat.endpoint import (
     endpoint_specs,
     run_endpoint_tool,
 )
-from whygraph.chat.tools import TOOL_SPECS, TRUNCATION_MARKER, ToolRegistry
+from whygraph.chat.tools import RESULT_CUT_KEY, TOOL_SPECS, ToolRegistry
 from whygraph.core.config import Config
 from whygraph.core.context import ProjectContext, use_project
 from whygraph.db import engine as db_engine
@@ -72,6 +72,8 @@ def test_parameters_are_the_chat_parameters() -> None:
 
 def test_the_instructions_fit_the_cap() -> None:
     assert len(ENDPOINT_INSTRUCTIONS) <= 1300
+    assert "[truncated]" not in ENDPOINT_INSTRUCTIONS
+    assert RESULT_CUT_KEY in ENDPOINT_INSTRUCTIONS
 
 
 def test_each_override_fragment_is_present_in_the_chat_text() -> None:
@@ -342,8 +344,44 @@ def test_a_long_result_is_cut_at_the_endpoint_cap(
     monkeypatch.setattr(chat_tools, "_get_commit", lambda sha: {"text": "x" * 20_000})
     text, outcome = run_endpoint_tool("get_commit", {"sha": "abc"}, files=False)
     assert outcome == "ok"
-    assert len(text) == MAX_ENDPOINT_RESULT_CHARS + len(TRUNCATION_MARKER)
-    assert text.endswith(TRUNCATION_MARKER)
+    assert len(text) <= MAX_ENDPOINT_RESULT_CHARS
+    result = json.loads(text)
+    assert result[RESULT_CUT_KEY]["of_chars"] == 20_000
+    assert result["text"] == "x" * result[RESULT_CUT_KEY]["kept_chars"]
+
+
+def test_the_endpoint_cuts_once_so_the_counts_are_the_true_totals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A result over Chat's cap too: one cut, not 30,000 and then 12,000."""
+    rows = [{"n": i, "text": "y" * 100} for i in range(400)]
+    assert len(json.dumps({"rows": rows})) > chat_tools.MAX_RESULT_CHARS
+    monkeypatch.setattr(chat_tools, "_get_commit", lambda sha: {"rows": rows})
+    text, _ = run_endpoint_tool("get_commit", {"sha": "abc"}, files=False)
+    assert len(text) <= MAX_ENDPOINT_RESULT_CHARS
+    result = json.loads(text)
+    cut = result[RESULT_CUT_KEY]
+    assert (cut["path"], cut["of"]) == ("rows", 400)
+    assert result["rows"] == rows[: cut["kept"]]
+
+
+def test_server_paths_are_hidden_in_a_cut_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replacement runs on the whole result, before the one cut."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    config = Config.from_dict({"whygraph_db": str(tmp_path / "wg.db")}, root)
+    ctx = endpoint_context(ProjectContext(slug="demo", root=root, config=config))
+    lines = [f"{root}/src/file_{i}.py" for i in range(2_000)]
+    monkeypatch.setattr(chat_tools, "_get_commit", lambda sha: {"lines": lines})
+    with use_project(ctx):
+        text, _ = run_endpoint_tool("get_commit", {"sha": "abc"}, files=False)
+    assert len(text) <= MAX_ENDPOINT_RESULT_CHARS
+    assert str(tmp_path) not in text
+    result = json.loads(text)
+    assert result["lines"][0] == "<repo>/src/file_0.py"
+    assert result[RESULT_CUT_KEY]["of"] == 2_000
 
 
 def test_an_error_text_never_carries_a_server_path(tmp_path: Path) -> None:
@@ -374,5 +412,5 @@ def test_an_invalid_arguments_answer_is_cut_too() -> None:
     text, outcome = run_endpoint_tool("get_pr", {"number": "9" * 50_000}, files=False)
     assert outcome == "error"
     assert text.startswith('{"error": "invalid arguments for get_pr:')
-    assert text.endswith(TRUNCATION_MARKER)
-    assert len(text) == MAX_ENDPOINT_RESULT_CHARS + len(TRUNCATION_MARKER)
+    assert len(text) <= MAX_ENDPOINT_RESULT_CHARS
+    assert json.loads(text)[RESULT_CUT_KEY]["path"] == "error"

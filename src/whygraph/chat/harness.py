@@ -650,7 +650,7 @@ def is_error_result(result: str) -> bool:
     try:
         value = json.loads(result)
     except ValueError:
-        return False  # a truncated result does not decode; not flagged
+        return False  # not JSON (a result stored before plan 84's cut); not flagged
     return isinstance(value, dict) and "error" in value
 
 

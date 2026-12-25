@@ -513,9 +513,10 @@ def _secrets_view(
     }
 
 
-GITHUB_RUN_TRIGGERS: tuple[str, ...] = ("initial", "manual", "describe")
+GITHUB_RUN_TRIGGERS: tuple[str, ...] = ("initial", "manual", "describe", "forge")
 """Triggers whose scans fetch from GitHub (a hook scan is ``--no-remote``):
-an ``ok`` one is the GitHub token's "last used" (M2f-3 plan section 0.3 #18)."""
+an ``ok`` one is the GitHub token's "last used" (M2f-3 plan section 0.3 #18).
+``forge`` is the local hourly GitHub refresh (plan 84)."""
 
 
 def _org_secret_set(session: Session, org_id: int) -> set[tuple[str, str | None]]:

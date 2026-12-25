@@ -22,10 +22,12 @@ process:
   project's slot, then runs the scan in the same slot when HEAD differs
   from ``last_scanned_head`` (or when a merged request asked for a scan
   anyway) - so a checkout never moves the tree under a running crawl.
-* **Forge-only runs** (plan 38, C3). A ``trigger=forge`` sync (a webhook
-  about pull requests, issues, milestones or a tag) always scans, with
+* **Forge-only runs** (plan 38, C3). A ``trigger=forge`` run (in
+  production a sync after a webhook about pull requests, issues, milestones
+  or a tag; in local mode the hourly refresh below) always scans, with
   ``--github-only``: the forge crawl and the tag mirror, never the commits
-  or the code index - so it never writes ``last_scanned_head``, and a
+  or the code index - so it never writes ``last_scanned_head`` or
+  ``last_scan_at`` (it is not "the last scan", plan 84), and a
   later push sync or reconcile still scans git and CodeGraph. ``forge`` is
   the lowest trigger, so a forge request merged with any other runs the
   other's fuller scan. A project's next forge-only run starts no sooner
@@ -111,6 +113,13 @@ process:
 * **Catch-up.** At start and every :data:`POLL_INTERVAL_SEC` (local mode
   only), a local project whose HEAD differs from
   ``projects.last_scanned_head`` gets a ``trigger=hook`` scan.
+* **GitHub refresh** (local mode only, plan 84). After each catch-up, and
+  once at the start of the poll loop, :meth:`ScanRunner.refresh_forge`
+  queues a ``trigger=forge`` run for each local project with a GitHub
+  token whose pull requests and issues were last crawled more than
+  :data:`LOCAL_FORGE_INTERVAL_SEC` ago. A hook scan never calls GitHub, so
+  without this the data would age until a person pressed Rescan. Old
+  ``forge`` runs are removed by :func:`prune_forge_runs`.
 * **Reconcile** (production only, M2d-2 plan section 4.7). Its own loop in
   the runner's task group, started by :meth:`ScanRunner.start` but never
   awaited there: at start and every :attr:`ScanRunner.reconcile_interval`
@@ -194,6 +203,7 @@ import anyio
 import anyio.to_thread
 from fastapi.responses import StreamingResponse
 from sqlalchemy import update
+from sqlalchemy.exc import OperationalError
 from sqlmodel import col, select
 
 from whygraph.core.config import Config, ConfigError
@@ -202,6 +212,7 @@ from whygraph.core.safe_paths import UnsafePathError, check_inside
 from whygraph.core.usage import UsageRecord, budget_message
 from whygraph.db import get_session as project_session
 from whygraph.mcp.rationale_cache import purge_paths
+from whygraph.mcp.resources import _forge_data_as_of, _parse_ts
 from whygraph.services.codegraph import (
     discard_unfinished_index,
     index_predates_guard,
@@ -223,6 +234,7 @@ from whygraph.services.git.credentials import (
     pass_through_env,
     redact_tokens,
 )
+from whygraph.services.github import GitHubClient
 
 from .audit import audit
 from .clones import (
@@ -288,6 +300,9 @@ ACCESS_CHECK_SEC = 5.0
 
 FORGE_DEBOUNCE_SEC = 5 * 60
 """Seconds between the starts of a project's forge-only (``forge``) runs."""
+
+LOCAL_FORGE_INTERVAL_SEC = 60 * 60
+"""Age of a local project's GitHub data past which a forge run is queued."""
 
 TRIGGER_PRECEDENCE: tuple[str, ...] = (
     "forge",
@@ -1563,6 +1578,7 @@ class ScanRunner:
         self.token_retry: float = TOKEN_RETRY_SEC
         self.org_delete_wait: float = ORG_DELETE_WAIT_SEC
         self.forge_debounce: float = FORGE_DEBOUNCE_SEC
+        self.forge_interval: float = LOCAL_FORGE_INTERVAL_SEC
         self._sleep = sleep or anyio.sleep
         self._state: PortalState | None = None
         self._tg: Any = None
@@ -2446,6 +2462,10 @@ class ScanRunner:
         return self._mode() == "local"
 
     async def _poll_loop(self) -> None:
+        # Once before the first sleep, so a portal that was down for a day
+        # does not wait 15 more minutes; the start's own catch-up has run.
+        if not await self._refresh_forge_pass():
+            return
         while True:
             await self._sleep(self.poll_interval)
             try:
@@ -2454,6 +2474,127 @@ class ScanRunner:
                 return
             except Exception:  # noqa: BLE001 -- the poller must survive
                 _log.exception("scan runner: catch-up failed")
+            # In its own try: a failed catch-up must not skip the refresh.
+            if not await self._refresh_forge_pass():
+                return
+
+    async def _refresh_forge_pass(self) -> bool:
+        """One :meth:`refresh_forge`; ``False`` when the runner stopped."""
+        try:
+            await self.refresh_forge()
+        except RunnerUnavailable:
+            return False
+        except Exception:  # noqa: BLE001 -- the poller must survive
+            _log.exception("scan runner: the GitHub refresh failed")
+        return True
+
+    async def refresh_forge(self) -> None:
+        """Queue a GitHub-only run for each local project whose GitHub data is old.
+
+        A hook scan never calls GitHub, so in local mode pull requests and
+        issues would age until a person pressed Rescan. For each
+        initialized, already scanned local project this queues one
+        ``trigger=forge`` run (``--github-only``) when all of this holds:
+
+        * no removal holds it and no run is queued or running (a request
+          merged into a pending hook run would fetch nothing);
+        * its last forge run started more than :attr:`forge_interval`
+          seconds ago, whatever that run's result - so a project whose
+          fetch fails is tried once an hour, not at every pass. The record
+          is in memory: after a restart each due project is tried once;
+        * it has a GitHub token, ``[scan].forge`` is not ``off`` and the
+          remote ``[scan].remote`` names is on GitHub (the child's own
+          rule);
+        * its stored crawl date (the older of the pull request and the
+          issue one) is older than the interval, or there is none.
+
+        A linked project has no database and is left out. One project's
+        failure is logged with its id and the error's class, and does not
+        stop the pass. Local mode only.
+
+        Raises
+        ------
+        RunnerUnavailable
+            The runner stopped during the pass.
+        """
+        if not self._local_mode():
+            return
+        projects = await anyio.to_thread.run_sync(_initialized_projects)
+        for p in projects:
+            if self._tg is None or self._stopping:
+                raise RunnerUnavailable("the scan runner is not running")
+            project_id = p["id"]
+            if (
+                p["source"] != "local"
+                or not p["root_ok"]
+                or not p["last_scanned_head"]
+                or self._is_removing(project_id)
+            ):
+                continue
+            last = self._forge_started.get(project_id)
+            if last is not None and time.monotonic() - last < self.forge_interval:
+                continue
+            try:
+                if await anyio.to_thread.run_sync(self.is_busy, project_id):
+                    continue
+                if not await anyio.to_thread.run_sync(self._forge_due, project_id):
+                    continue
+                await self._request(
+                    project_id,
+                    kind="scan",
+                    trigger="forge",
+                    analyze=False,
+                    requested_by=None,
+                    scan_requested=True,
+                    may_spend=False,  # a GitHub-only run never describes
+                )
+            except ProjectBusy:
+                continue  # being removed
+            except RunnerUnavailable:
+                raise
+            except Exception as exc:  # noqa: BLE001 -- one project never stops the pass
+                _log.warning(
+                    "scan runner: project %s: the GitHub refresh check failed (%s)",
+                    project_id,
+                    type(exc).__name__,
+                )
+
+    def _forge_due(self, project_id: int) -> bool:
+        """Whether a local project can fetch GitHub data and its data is old (worker thread).
+
+        The access rule is the scan child's: a token, ``[scan].forge`` not
+        ``off``, and a GitHub remote under ``[scan].remote``. The project's
+        database is opened only behind the guards of
+        :func:`_purge_rewritten_links`, so nothing is opened through a
+        symlink and a missing file is never created. A database without the
+        ``forge_crawl_state`` table (not migrated yet) is not due.
+        """
+        state = self._state
+        if state is None:
+            return False
+        ctx = state.contexts.get(project_id)
+        config = ctx.config
+        if ctx.remote is not None or config.whygraph_db is None:
+            return False
+        if config.scan_forge == "off" or not config.scan_token:
+            return False
+        repository = Repository(ctx.root, origin_remote=config.scan_remote)
+        if GitHubClient.for_repository(repository) is None:
+            return False
+        db_path = Path(config.whygraph_db)
+        check_project_paths(ctx.root)
+        check_project_db(data_dir(), db_path)
+        if not db_path.is_file():
+            return False
+        try:
+            with use_project(ctx), project_session() as session:
+                crawled = _parse_ts(_forge_data_as_of(session))
+        except OperationalError:
+            return False
+        if crawled is None:
+            return True  # never crawled
+        age = datetime.now(timezone.utc) - crawled
+        return age.total_seconds() >= self.forge_interval
 
     # ---- team instructions (local mode, plan 74) ---------------------------
 
@@ -4499,6 +4640,7 @@ __all__ = [
     "COST_SUMMARY_KEYS",
     "EXPLICIT_TRIGGERS",
     "FORGE_DEBOUNCE_SEC",
+    "LOCAL_FORGE_INTERVAL_SEC",
     "LOG_TAIL_BYTES",
     "MAX_CONCURRENT",
     "MAX_EVENT_LINE",

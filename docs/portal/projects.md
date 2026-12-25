@@ -281,7 +281,10 @@ Below the header the Overview shows these cards, each only when it applies:
 - **Commits waiting for a description**: how many commits have no description, with the estimated cost and the buttons to describe them.
 - **Project purpose**: the optional note that says what the project is for, drafted from its README and manifests (see [Project purpose](../guide/notes.md#project-purpose)).
 - **Notes**, **Team instructions**, **Agent activity** and **Usage this month**: described below.
-- **Recent scans**: the latest runs, each linking to its log on the Scans page.
+- **Recent scans**: the latest runs, each linking to its log on the Scans page. A **GitHub activity**
+  run (a fetch of pull requests and issues only, see
+  [GitHub data](../guide/scanning.md#github-data)) is listed there too. In local mode such a run older
+  than 14 days is removed with its log; the newest one and the newest successful one stay.
 
 ### Health
 
@@ -312,6 +315,11 @@ The health panel lists what needs attention, most important first, each with wha
 | **Agent files are out of date**: the installed version against the current one (an info item) | **Update** (project admins) |
 | **Not scanned yet**: the first scan reads the git history and builds the code index and calls no LLM | **Scan now** |
 | **A scan is running** | **Follow the scan** |
+
+"The last scan" is the last run that scanned the commits and the code. A **GitHub activity** run is not
+one: it does not move "last scanned", the counts or the coverage chart, a failed one does not show
+**Scan failed**, and a successful one does not clear a scan that failed. Its own result is on the Scans
+page.
 
 The CodeGraph rows are local-mode only, sit between "last scan failed" and "behind", and never change
 the status pill. A suspended organization shows the **Suspended** pill and no item, because the banner says it. With nothing to report it says **Healthy**. An import ranks above "folder missing", because an

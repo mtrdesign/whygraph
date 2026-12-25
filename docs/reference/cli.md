@@ -121,7 +121,7 @@ scan. At most two projects scan at once.
 | `initial` | Any request while the project has no successful scan yet | No (structure only) |
 | `hook` | A git hook after a commit, merge, rebase or checkout, and the catch-up check | No, and offline (a Quick rescan) |
 | `push`, `reconcile` | Production mode: a push to the default branch (the GitHub App's webhook), and the hourly check of the default branch on GitHub | No |
-| `forge` | Production mode: GitHub activity on pull requests, issues, milestones or tags. It refreshes only those and the tags, never the commits or the code index | No |
+| `forge` | Production mode: GitHub activity on pull requests, issues, milestones or tags (a webhook). Local mode: the portal itself, about once an hour for a project with a GitHub token ([GitHub data](../guide/scanning.md#github-data)). It refreshes only the GitHub data and the tags, never the commits or the code index | No |
 | `sync` | Production mode: **Rescan** on a project's page in the [admin panel](../deploy/administration.md) |
 | `manual` | **Rescan** | Yes (unless turned off for that run) |
 | `describe` | **Describe core** or **Describe all** (the project's describe buttons). Core is the commits behind the most-referenced files; all is every commit. Describe core with **Also describe large commits file by file** unticked leaves those file changes out. Merged requests run as the widest one: a queued core run that a Describe all or a Full rescan joins runs as all | Yes |
@@ -132,14 +132,17 @@ to spend. One call is outside this table: a project in
 [semantic search mode](../guide/search.md#search-modes) embeds its new commits after every run that
 scanned and ended `ok`, except an `initial` or a `forge` run and a run that a budget reduced to
 structure only. In local mode, when the portal starts and every 15 minutes, it also rescans a local
-project whose checkout moved past the last scanned commit while the portal was not running.
+project whose checkout moved past the last scanned commit while the portal was not running, and
+queues a `forge` run for a local project whose GitHub data is more than 60 minutes old.
 
 In production mode every run of a project first **syncs** its server copy: it fetches the default
 branch with a repository-scoped installation token and checks it out, then scans. A `push` or
 `reconcile` run scans only when the branch moved past the last scanned commit; **Rescan**, `initial` and `describe`
 always scan. A `forge` run always refreshes the GitHub data, at most once every 5 minutes per project
 (later activity waits and joins one queued run), and never counts as a scan of the branch, so the
-next `push` or `reconcile` run still scans the commits it fetched. The scan gets the token through a `0600` file named by `WHYGRAPH_GITHUB_TOKEN_FILE`,
+next `push` or `reconcile` run still scans the commits it fetched. In both modes a `forge` run is not
+"the last scan": it does not move *Scanned N ago*, and a failed one does not change the project's
+health state. The scan gets the token through a `0600` file named by `WHYGRAPH_GITHUB_TOKEN_FILE`,
 rewritten before it expires, never through its environment. `hook` scans exist only in local mode.
 
 Only an [allowlist of the portal's environment](../portal/security.md#keys-and-tokens) reaches a scan;

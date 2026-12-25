@@ -118,14 +118,14 @@ a change costs a little more.
 ## Modes
 
 The **Mode** select beside the model pickers sets how the assistant approaches a question. A mode is a
-preset, not a restriction: every mode can use all twenty-three tools, and a mode only changes which ones the
+preset, not a restriction: every mode can use all twenty-four tools, and a mode only changes which ones the
 assistant reaches for first and how it words the answer. Each mode also has its own starter questions
 for an empty chat.
 
 | Mode | For | Reaches for first |
 |---|---|---|
-| **Engineer** | Code-first answers: symbols, files and lines, and why the code is the way it is. | `get_area_outline`, `get_symbol`, `find_changes`, `get_rationale`, `find_notes` |
-| **Lead** | The state of the work: what shipped, what is in flight or stuck, and who knows each area. See [Areas, open work and owners](#areas-open-work-and-owners). | `list_recent_activity`, `get_work_in_flight`, `find_changes`, `get_area_owners`, `run_project_stats`, `render_chart`, `get_rationale`, `find_notes`; it keeps `get_symbol` and `read_file` for an explicit request |
+| **Engineer** | Code-first answers: symbols, files and lines, and why the code is the way it is. | `get_area_outline`, `get_symbol`, `find_changes`, `find_discussions`, `get_rationale`, `find_notes` |
+| **Lead** | The state of the work: what shipped, what is in flight or stuck, and who knows each area. See [Areas, open work and owners](#areas-open-work-and-owners). | `list_recent_activity`, `get_work_in_flight`, `find_changes`, `find_discussions`, `get_area_owners`, `run_project_stats`, `render_chart`, `get_rationale`, `find_notes`; it keeps `get_symbol` and `read_file` for an explicit request |
 
 You can switch a chat's mode at any time; it applies from the next reply, and each reply records the
 mode it was written in. Changing it starts a fresh prompt cache for that reply, as changing the effort
@@ -219,11 +219,11 @@ message as soon as the stopped reply has ended. A chat runs one reply at a time.
 
 ## What it can look at
 
-Twenty-three tools across six sources. You never call these directly; they are listed so you know what
+Twenty-four tools across six sources. You never call these directly; they are listed so you know what
 the assistant can and cannot reach.
 
-A production portal's [agent endpoint](../portal/agent-endpoint.md) serves 19 of these tools to outside
-agents (21 when file reading is on for the project).
+A production portal's [agent endpoint](../portal/agent-endpoint.md) serves 20 of these tools to outside
+agents (22 when file reading is on for the project).
 
 <div class="grid cards" markdown>
 
@@ -238,8 +238,8 @@ agents (21 when file reading is on for the project).
     ---
 
     `get_rationale`, `get_evidence`, `get_area_history`, `find_changes`, `get_commit`, `get_pr`,
-    `get_issue`, `get_repo_overview`, `list_recent_activity`, `get_work_in_flight`, `get_area_owners`,
-    `compare_refs`, `get_milestones`
+    `get_issue`, `find_discussions`, `get_repo_overview`, `list_recent_activity`, `get_work_in_flight`,
+    `get_area_owners`, `compare_refs`, `get_milestones`
 
 -   __Statistics__ (aggregate SQL)
 
@@ -300,6 +300,36 @@ and newest first; the next scan that you start repairs the index.
 Coding agents use the same search through the MCP tool
 [`whygraph_search_history`](../reference/mcp.md#whygraph_search_history), with a smaller result: eight
 rows by default, cut descriptions, and the start of each commit message.
+
+### Searching the discussions { #searching-the-discussions }
+
+`find_changes` reads what a commit says. `find_discussions` reads what **people** said: it is how the
+assistant answers "was this discussed?" or "is there an issue about this?". It searches the text that
+the GitHub part of a scan already stores for each pull request and issue:
+
+- the title and the description;
+- the conversation comments;
+- the review summaries and the review comments on a line of code.
+
+Comments by bots and comments hidden on GitHub are not searched.
+
+A result is one row for each pull request or issue, not one for each comment, so a pull request with
+60 matching comments takes one place. The row names the item (number, title, state, author, labels),
+shows the part that matches best as a short excerpt with its author and date, and counts how many of
+the item's parts match. Items that hold every word of the query come first; an item that holds only
+some of them says `match: some`, and the assistant reads it with `get_pr` or `get_issue` before it
+cites it. The assistant can narrow a search to pull requests or issues, to a state (open, closed,
+merged) and to a time window. A result holds 8 items by default and at most 25.
+
+This search is **keyword** search in every [search mode](search.md#search-modes): a project in
+semantic mode searches discussions by their words too. Nothing is sent to a provider.
+
+The search reads the database and never calls GitHub, so it knows what the last GitHub fetch knew.
+Each result says when that was (`forge_data_as_of`), and carries a warning when the data is more than
+a day old. See [how GitHub data stays current](scanning.md#github-data).
+
+If the index of the discussions cannot be read, the search still answers with a substring search,
+newest first; the end of the next scan repairs the index.
 
 ### Search modes { #search-modes }
 
@@ -396,7 +426,8 @@ explicit table allowlist. Results cap at **200 rows** with a **5-second** deadli
 The allowlist deliberately excludes `chat_*` (the assistant's own transcripts) and `rationale_cache` -
 the assistant cannot query its own conversations, and coverage is reported through the proper tools
 rather than by reading the cache table. The tables of the [history search](search.md#search-modes), the
-keyword index and the commit vectors, are not on it either.
+keyword index and the commit vectors, are not on it either, and neither are the tables of the
+[discussion search](#searching-the-discussions).
 
 ### Reading files
 
@@ -441,8 +472,9 @@ Four behaviours worth knowing:
   files, commits, pull requests), they run in parallel and the cards fill in in the model's order.
   Rationale cards, evidence, area history and statistics still run one at a time.
 - **A failing tool never ends a turn.** Errors come back to the model as results, so it can correct
-  course and try something else. Individual results are truncated at 30,000 characters with an
-  explicit marker.
+  course and try something else. A result longer than 30,000 characters is cut **inside its JSON**, so
+  it still parses: the leading entries stay whole, and a `result_cut` key says where the cut is and how
+  much was kept (for example 12 of 40 rows), so the assistant can ask a narrower question.
 - **Rationale generated inside chat uses your `[rationale]` provider**, not the chat session's. That
   keeps the cache key identical to what the Explorer and the MCP tools produce, so a card generated
   from a conversation is the same card your editor gets.

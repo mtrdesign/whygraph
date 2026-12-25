@@ -779,7 +779,8 @@ A [production](../deploy/production.md) portal can serve a third, separate endpo
 `https://<org>.<base host>/mcp/<slug>/agent`, for outside agents and harnesses. It is off until a
 project admin turns it on, it takes a project token (`Authorization: Bearer wga_...`) instead of a
 login, and it is read-only and never spends. It serves the Chat assistant's tools, not the
-`whygraph_*` ones: `find_changes`, `get_commit`, `get_pr`, `get_issue`, `get_area_history`,
+`whygraph_*` ones: `find_changes`, `get_commit`, `get_pr`, `get_issue`, `find_discussions`,
+`get_area_history`,
 `get_evidence`, `get_rationale`, `find_notes`, `get_repo_overview`, `list_recent_activity`,
 `get_work_in_flight`, `get_area_owners`, `compare_refs`, `get_milestones`, `run_project_stats`,
 `search_symbols`, `get_symbol`, `get_area_outline` and `run_graph_stats`, plus `read_file` and

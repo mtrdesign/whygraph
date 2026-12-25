@@ -5,9 +5,10 @@ picks up new commits and backfills what's missing.
 
 **In the portal you don't run it by hand.** The [portal](../portal/index.md) runs every scan itself, as
 a scan child process in the project's folder: the first scan during
-[project setup](../portal/projects.md#configure), then **Rescan**, the git hooks, and a periodic
-catch-up (in [production mode](../deploy/production.md#keeping-projects-current), GitHub's push
-webhooks and an hourly check instead). Progress and the log of each run are on the project's
+[project setup](../portal/projects.md#configure), then **Rescan**, the git hooks, a periodic
+catch-up and, with a GitHub token, an [hourly refresh of the GitHub data](#github-data) (in
+[production mode](../deploy/production.md#keeping-projects-current), GitHub's webhooks and an hourly
+check instead). Progress and the log of each run are on the project's
 **Scans** page. How runs are triggered, queued and coalesced is in the
 [CLI reference](../reference/cli.md#scans-in-the-portal).
 
@@ -15,7 +16,7 @@ webhooks and an hourly check instead). Progress and the log of each run are on t
 
 A project's **Scans** page lists every run, newest first, and a run opens on its own page. A run is
 titled by what it was and when - *Full rescan - 9 Oct 2026, 14:02*, *Quick rescan*, *First scan*,
-*Import*, *Describe*, *Describe core*, *Describe core (commits only)*, *Commit hook*, *GitHub push*, *Sync from GitHub* or *Scheduled check* - never
+*Import*, *Describe*, *Describe core*, *Describe core (commits only)*, *Commit hook*, *GitHub push*, *Sync from GitHub*, *Scheduled check* or *GitHub activity* - never
 by a run number (the number is only in the address). Quick versus full is visible on every row.
 
 **The run page** shows who asked for it and when it was queued, started and finished, then the
@@ -67,7 +68,8 @@ actually run this time, so a Quick rescan counts 3 to 5 phases ("Phase 1 of 4", 
     several scans to finish. Bot comments and minimized (hidden) comments are not stored, except a
     bot's or hidden opening comment of a thread a human answered. The first GitHub scan after
     upgrading to a release that added this re-reads every pull request and issue once. Git-hook
-    scans do not run the GitHub crawl, so none of this refreshes from a hook.
+    scans do not run the GitHub crawl, so none of this refreshes from a hook; the portal
+    [refreshes it about once an hour](#github-data) instead.
 
     !!! note "Freshness lags"
         GitHub does not move a pull request's update time when a review thread is resolved or
@@ -149,6 +151,13 @@ A scan keeps the keyword index of the [history search](chat.md#searching-the-his
 writes commits. The first scan, a scan that you start and a describe run also check the index at
 their end and rebuild it if it is damaged. That costs nothing.
 
+The GitHub part of a scan keeps a second keyword index, of what was said in pull requests and issues,
+for the [discussion search](chat.md#searching-the-discussions). It is written with each pull request
+and issue. Every scan that can fetch from GitHub checks at its end that the index exists and covers
+every pull request and issue, and rebuilds it from the stored text when it does not; a scan that you
+start also runs the full integrity check. The first scan after an upgrade to a release with this
+index builds it from the pull requests and issues the project already has, without a call to GitHub.
+
 A project in [semantic search mode](search.md#search-modes) also embeds its new and changed commits
 after every scan that ended `ok`, a Quick rescan and a git hook scan included. This is not a scan
 phase: it runs in the portal after the run is recorded, and the run's page does not wait for it. It
@@ -212,6 +221,37 @@ anything - a file checkout (`git checkout -- somefile`) and `git switch -c` at t
 Nothing is lost: when the portal next starts, it **catches up**, queuing a scan for every local project
 whose checkout moved past its last scanned commit, and repeats that check every 15 minutes.
 
+### GitHub data { #github-data }
+
+A hook scan never calls GitHub, so the hooks alone would leave a project's pull requests and issues as
+old as its last **Rescan**. A local portal therefore refreshes them itself. With each 15-minute check,
+and once when it starts, it looks at every local project and queues a **GitHub activity** run for one
+whose pull requests and issues were last fetched more than **60 minutes** ago. So while the portal
+runs, the GitHub data of a project is at most about an hour old.
+
+A GitHub activity run fetches only what changed on GitHub since the last fetch (pull requests,
+issues, their comments and review threads, milestones) and the tags. It never reads the commits or the
+code index and never calls a model, so it is not "the last scan" of the project: the Overview's
+*Scanned N ago* and health state do not follow it.
+
+A project gets these runs only when all of this holds:
+
+- it has a GitHub token (its own or the default one) and **Fetch pull requests and issues from
+  GitHub** is on (`[scan].forge` is not `off`);
+- the remote that `[scan].remote` names is on `github.com`;
+- it has had its first scan, and no other run of it is queued or running.
+
+A project is tried at most once an hour, also when the run failed (no network, a revoked token), so a
+laptop that is offline does not fill the Scan history. The interval is fixed; to stop the runs, turn
+the GitHub fetch off for the project. Each run spends a little of the token's hourly GitHub rate limit,
+which all projects that use the same token share.
+
+GitHub activity runs older than **14 days** are removed from the Scan history with their logs, once a
+day. Each project keeps its newest one and its newest successful one. Runs of every other kind stay.
+
+In [production mode](../deploy/production.md#keeping-projects-current) GitHub's webhooks start the
+same kind of run, and nothing is removed.
+
 !!! warning "Hooks need `curl` on the PATH of whatever runs git"
     The helper exits quietly when it can't find `curl`, so nothing breaks - but nothing rescans
     until the portal's next catch-up. That bites GUI clients (Sourcetree, Tower, JetBrains, VS Code),
@@ -236,8 +276,9 @@ four and deletes the shared helper, leaving any foreign hook content of your own
 project from the portal strips them too.
 
 !!! note "Hooks stay fast on purpose"
-    The hooks deliberately skip the remote and LLM phases so they never slow a commit. For PRs,
-    issues, and fresh descriptions, use **Rescan** in the portal now and then.
+    The hooks deliberately skip the remote and LLM phases so they never slow a commit. Pull requests
+    and issues [refresh on their own](#github-data) about once an hour when a GitHub token is set.
+    For fresh descriptions, or for GitHub data right now, use **Rescan** in the portal.
 
 ## How WhyGraph sees branches
 

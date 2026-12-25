@@ -33,6 +33,7 @@ SQLMODEL_TABLES = {
     "core_state",
     "discussion_doc",
     "forge_crawl_state",
+    "forge_mention",
     "imported_actor",
     "imported_chat",
     "issue",

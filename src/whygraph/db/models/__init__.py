@@ -48,6 +48,7 @@ from whygraph.db.models.core import (
 )
 from whygraph.db.models.discussion_doc import DiscussionDoc
 from whygraph.db.models.forge_crawl_state import ForgeCrawlState
+from whygraph.db.models.forge_mention import ForgeMention
 from whygraph.db.models.imported_actor import ImportedActor
 from whygraph.db.models.imported_chat import ImportedChat
 from whygraph.db.models.issue import Issue
@@ -80,6 +81,7 @@ __all__ = [
     "CoreState",
     "DiscussionDoc",
     "ForgeCrawlState",
+    "ForgeMention",
     "ImportedActor",
     "ImportedChat",
     "Issue",

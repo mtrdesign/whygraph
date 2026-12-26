@@ -7,7 +7,7 @@ of dates.
 
 ## Recently shipped
 
-Each release has its own page in the [release notes](releases/2.17.0.md). The 2.0 portal is the base;
+Each release has its own page in the [release notes](releases/2.17.1.md). The 2.0 portal is the base;
 these are the releases since.
 
 | Release | What it added |

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import httpx
 import pytest
 
@@ -218,3 +221,104 @@ def test_an_instruction_proposal_to_an_older_platform_is_refused_locally():
     assert fake.proposals == []
     # Any other kind still goes through.
     assert remote.propose_note(PAYLOAD)["note_id"] == 7
+
+
+# ---------------------------------------------------------------------------
+# ``meta`` is one request, also for two threads at once
+# ---------------------------------------------------------------------------
+
+
+def _hold_meta(fake: FakePlatform, remote: LinkedProject):
+    """Start a ``meta`` read that hangs on the platform; return its release."""
+    entered, release = threading.Event(), threading.Event()
+    answer = fake._meta
+
+    def slow():
+        entered.set()
+        assert release.wait(5)
+        return answer()
+
+    fake._meta = slow
+    outcome: list[object] = []
+
+    def ask() -> None:
+        try:
+            outcome.append(remote.prime_capabilities(HOOK_TIMEOUT))
+        except RemoteError as exc:
+            outcome.append(exc.reason)
+
+    first = threading.Thread(target=ask)
+    first.start()
+    assert entered.wait(5)
+
+    def finish() -> object:
+        release.set()
+        first.join(5)
+        return outcome[0]
+
+    return finish
+
+
+def _metas(fake: FakePlatform) -> int:
+    return sum(r.url.path == "/api/v1/meta" for r in fake.requests)
+
+
+class _LockSpy:
+    """A lock that tells when a caller starts to wait for it."""
+
+    def __init__(self, lock) -> None:
+        self._lock = lock
+        self.waiting = threading.Event()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if blocking:
+            self.waiting.set()
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_two_threads_share_one_meta_read(refused: bool) -> None:
+    fake = FakePlatform(instructions_supported=False)
+    remote = _make(fake)
+    if refused:
+        fake.responses["meta"] = (503, {"error": {"code": "unavailable"}})
+    remote._meta_lock = spy = _LockSpy(remote._meta_lock)
+    finish = _hold_meta(fake, remote)
+    got: list[str] = []
+    second = threading.Thread(
+        target=lambda: got.append(remote.instructions(timeout=5).outcome)
+    )
+    second.start()
+    assert spy.waiting.wait(5)
+    finish()
+    second.join(5)
+    # The second thread takes the first one's answer, a failure included.
+    assert got == ["failed" if refused else "unsupported"]
+    assert _metas(fake) == 1
+
+
+def test_a_hook_waits_no_longer_than_its_budget_for_meta() -> None:
+    fake = FakePlatform()
+    remote = _make(fake)
+    finish = _hold_meta(fake, remote)
+    started = time.monotonic()
+    with pytest.raises(RemoteError) as err:
+        remote.prime_capabilities(0.05)
+    assert time.monotonic() - started < 2
+    assert (err.value.status, err.value.reason) == ("ok", "platform_slow")
+    assert finish() is True
+    assert _metas(fake) == 1
+
+
+def test_a_failed_meta_read_is_asked_again_by_the_next_call() -> None:
+    fake = FakePlatform()
+    remote = _make(fake)
+    fake.failure = "unreachable"
+    with pytest.raises(RemoteError):
+        remote.prime_capabilities(HOOK_TIMEOUT)
+    fake.failure = None
+    assert remote.prime_capabilities(HOOK_TIMEOUT) is True
+    assert _metas(fake) == 2

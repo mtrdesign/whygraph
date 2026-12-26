@@ -350,6 +350,14 @@ def _hunks_in(hunks: Sequence[BlameHunk]) -> list[HunkIn]:
     return out
 
 
+def _seconds(timeout: float | httpx.Timeout | None) -> float:
+    """A call's whole budget in seconds; ``-1`` (no limit) without one."""
+    if isinstance(timeout, httpx.Timeout):
+        phases = (timeout.connect, timeout.read, timeout.write, timeout.pool)
+        return -1 if None in phases else sum(phases)
+    return -1 if timeout is None else timeout
+
+
 class LinkedProject:
     """A project on a WhyGraph platform, as its linked checkout sees it.
 
@@ -404,6 +412,8 @@ class LinkedProject:
         self.project_id = project_id
         self._capabilities: frozenset[str] | None = None  # ``meta``, once read
         self._capabilities_at = 0.0  # monotonic time of the last ``meta`` read
+        self._meta_lock = threading.Lock()  # one ``meta`` request at a time
+        self._meta_error: RemoteError | None = None  # the last read's failure
 
     @property
     def url(self) -> str:
@@ -729,21 +739,49 @@ class LinkedProject:
         Only a successful read is kept: a failed one raises
         :class:`RemoteError` (``status`` ``ok``, nothing recorded about the
         link) and the next call reads it again.
+
+        One request at a time: a session start reads the notes and the team
+        instructions on two threads, and the second one takes the first one's
+        answer. A caller with a ``timeout`` waits no longer than that, and
+        takes a failure too instead of spending its budget a second time.
         """
         # A local: another thread may clear the attribute (plan 74 section 5.5).
         found = self._capabilities
-        if found is None:
+        if found is not None:
+            return found
+        waited = not self._meta_lock.acquire(blocking=False)
+        if waited and not self._meta_lock.acquire(timeout=_seconds(timeout)):
+            raise RemoteError(
+                "the platform did not answer in time",
+                status="ok",
+                reason="platform_slow",
+            )
+        try:
+            found = self._capabilities
+            if found is not None:
+                return found
+            failed = self._meta_error
+            if waited and timeout is not None and failed is not None:
+                raise RemoteError(
+                    str(failed), status=failed.status, reason=failed.reason
+                )
             try:
                 meta = self._client.meta(timeout=timeout)
             except PlatformError as exc:
                 status, reason = link_status_for(exc)
-                raise RemoteError(
+                self._meta_error = RemoteError(
                     str(self._error(exc, status, reason)), status=status, reason=reason
-                ) from exc
+                )
+                raise self._meta_error from exc
             found = frozenset(meta.capabilities)
-            self._capabilities = found
+            self._meta_error = None
+            # The time first: a reader without the lock must not see the new set
+            # with an old time, which would look due for a refresh.
             self._capabilities_at = time.monotonic()
-        return found
+            self._capabilities = found
+            return found
+        finally:
+            self._meta_lock.release()
 
     def _instructions_capable(
         self, timeout: float | httpx.Timeout | None = None
@@ -897,7 +935,7 @@ class LinkedProject:
         Returns
         -------
         bool
-            Whether a ``meta`` request was made.
+            Whether a ``meta`` request was made, or another thread's waited for.
 
         Raises
         ------

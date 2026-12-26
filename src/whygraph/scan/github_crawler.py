@@ -35,6 +35,8 @@ After the state is saved, a resumable **thread pass** fetches the review
 threads of PRs that have any and are not synced yet, newest first, writing
 each batch in its own short transaction and stopping at a rate-limit
 floor; the next crawl resumes it. Its stops and errors never fail the crawl.
+Last, a short **second read** asks again for the merge states that were
+``UNKNOWN``, because GitHub works them out only after the first question.
 
 What is stored follows plan 62's R19: bot and minimized comments are not
 stored, except a review thread's opener (kept, flagged and clipped, as
@@ -50,13 +52,14 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, TypeVar
 
 from rich.progress import Progress
 from sqlalchemy.exc import DatabaseError
-from sqlmodel import col, delete, select
+from sqlmodel import col, delete, select, update
 
 from whygraph.db import get_session
 from whygraph.db.discussion_index import issue_docs, pr_docs, replace_docs
@@ -82,7 +85,7 @@ from whygraph.services.github.pull_request import Comment as CommentDC
 from whygraph.services.github.pull_request import PullRequest as PullRequestDC
 from whygraph.services.github.pull_request import Review as ReviewDC
 from whygraph.services.github.pull_request import ReviewThread as ReviewThreadDC
-from whygraph.services.github.pull_requests import THREAD_BATCH
+from whygraph.services.github.pull_requests import THREAD_BATCH, MergeState
 from whygraph.services.github.releases import Release as ReleaseDC
 
 from .crawler import Crawler
@@ -133,6 +136,13 @@ OPEN_SWEEP_INTERVAL_SEC = 60 * 60
 
 OPEN_SWEEP_MAX = 300
 """Open PRs one sweep re-reads, the longest unread first."""
+
+MERGE_STATE_WAIT_SEC = 5
+"""Seconds GitHub gets to work out the merge states before they are read again.
+On four public repositories every state was known at the first check, after 3."""
+
+MERGE_STATE_ROUNDS = 2
+"""Most times one crawl asks again for the merge states that are unknown."""
 
 RELEASE_BODY_STORE_CHARS = 20_000
 """Characters kept of a release's notes."""
@@ -279,6 +289,7 @@ class GitHubCrawler(Crawler):
         super().__init__("github", progress, total=None)
         self._client = client
         self._docs = _DocIndex()
+        self._merge_unknown: list[int] = []
 
     @property
     def docs_failed(self) -> bool:
@@ -325,6 +336,7 @@ class GitHubCrawler(Crawler):
                 + (len(self._client.issues) if full_issue else 0)
             )
         prs, pr_marks = self._drain_prs(pr_state, repo)
+        self._merge_unknown = [p.number for p in prs if _merge_state_unknown(p)]
         issues = self._drain(self._iter_issues(issue_state, repo))
         issue_marks = [i.updated_at for i in issues]
         milestones = self._drain(iter(self._client.milestones))
@@ -422,6 +434,7 @@ class GitHubCrawler(Crawler):
             fetched_at=fetched_at,
         )
         self.summary += self._thread_pass(private)
+        self.summary += self._merge_state_pass()
 
     def _open_sweep(
         self,
@@ -490,6 +503,7 @@ class GitHubCrawler(Crawler):
                     prs.append(pr)
             except Exception as exc:  # noqa: BLE001 - keep what was read so far
                 error = exc
+            self._merge_unknown += [p.number for p in prs if _merge_state_unknown(p)]
             for chunk in _chunks(prs, WRITE_CHUNK):
                 with get_session() as session:
                     _upsert_prs(
@@ -588,6 +602,64 @@ class GitHubCrawler(Crawler):
         elif run.stopped:
             suffix += f" · {len(run.pending)} PRs pending (rate limit)"
         return suffix
+
+    def _merge_state_pass(self) -> str:
+        """Ask again for the merge states this crawl read as unknown.
+
+        GitHub works out ``mergeable`` only after somebody asks, so the
+        crawl's own read is what starts it. Runs last, waits
+        :data:`MERGE_STATE_WAIT_SEC` before each of at most
+        :data:`MERGE_STATE_ROUNDS` rounds, and ends early once every state is
+        known. No session is open during a wait or a request. A failure never
+        fails the crawl: what was read is still written, and the rest stays as
+        it was until a later crawl or sweep.
+
+        Returns
+        -------
+        str
+            ``""`` when no state was unknown, else ``" · merge state: N PRs
+            read again"``, plus ``" · M still unknown"`` or
+            ``" · merge state stopped: <error>"``.
+        """
+        pending = self._merge_unknown
+        if not pending:
+            return ""
+        written = 0
+        error: Exception | None = None
+        for _ in range(MERGE_STATE_ROUNDS):
+            time.sleep(MERGE_STATE_WAIT_SEC)
+            answers: list[MergeState] = []
+            try:
+                for answer in self._client.pull_requests.merge_states(pending):
+                    answers.append(answer)
+            except Exception as exc:  # noqa: BLE001 - keep what was read so far
+                error = exc
+            known = [
+                a
+                for a in answers
+                if a.state == "open" and a.mergeable not in (None, "UNKNOWN")
+            ]
+            try:
+                for chunk in _chunks(known, WRITE_CHUNK):
+                    with get_session() as session:
+                        _write_merge_states(session, chunk)
+                    written += len(chunk)
+            except Exception as exc:  # noqa: BLE001 - never fails the crawl
+                error = error or exc
+            if error is not None:
+                _log.warning("the second read of merge states stopped: %s", error)
+                break
+            pending = [
+                a.number
+                for a in answers
+                if a.state == "open" and a.mergeable == "UNKNOWN"
+            ]
+            if not pending:
+                break
+        suffix = f" · merge state: {written} PRs read again"
+        if error is not None:
+            return f"{suffix} · merge state stopped: {error}"
+        return suffix + (f" · {len(pending)} still unknown" if pending else "")
 
     def _drain(self, items: Iterator[_T]) -> list[_T]:
         """Collect ``items``, keeping the first per ``number``; advance per kept item."""
@@ -926,6 +998,24 @@ def _pr_to_row(dc: PullRequestDC, *, fetched_at: str, private: bool) -> PullRequ
         ),
         ci_state=dc.ci_state.lower() if dc.ci_state else None,
     )
+
+
+def _write_merge_states(session, answers: list[MergeState]) -> None:
+    """Store merge states on the open rows that still have the answer's head.
+
+    A PR pushed to since the crawl read it keeps its row: the next crawl
+    reads it whole.
+    """
+    for answer in answers:
+        session.exec(
+            update(PullRequestRow)
+            .where(
+                col(PullRequestRow.number) == answer.number,
+                col(PullRequestRow.state) == "open",
+                col(PullRequestRow.head_sha) == answer.head_sha,
+            )
+            .values(mergeable=answer.mergeable.lower())
+        )
 
 
 def _merge_state_unknown(dc: PullRequestDC) -> bool:

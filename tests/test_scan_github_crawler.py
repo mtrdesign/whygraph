@@ -31,6 +31,7 @@ from whygraph.services.github.releases import Release as ReleaseDC
 from whygraph.core.code_anchor import Anchor
 from whygraph.services.github.pull_request import Comment, Review, ReviewThread
 from whygraph.services.github.pull_request import PullRequest as PullRequestDC
+from whygraph.services.github.pull_requests import MergeState
 
 T0 = "2026-10-01T10:00:00Z"
 T1 = "2026-10-02T10:00:00Z"
@@ -147,6 +148,10 @@ class FakePRs:
         self.threads: dict[int, tuple[ReviewThread, ...] | None] = {}
         self.thread_calls: list[tuple[list[int], int]] = []
         self.thread_pass_kw: dict = {}
+        self.merge_calls: list[list[int]] = []
+        # One dict of answers per round; a PR without one stays unknown.
+        self.merge_rounds: list[dict[int, MergeState]] = []
+        self.merge_error: GitHubError | None = None
 
     def __len__(self) -> int:
         self.len_calls += 1
@@ -179,6 +184,17 @@ class FakePRs:
                 raise GitHubError("sweep failed")
             if n in by_number:
                 yield by_number[n]
+
+    def merge_states(self, numbers):
+        self.merge_calls.append(list(numbers))
+        answers = self.merge_rounds.pop(0) if self.merge_rounds else {}
+        for n in numbers:
+            if n in answers:
+                yield answers[n]
+            elif self.merge_error is None:
+                yield MergeState(n, "open", "UNKNOWN", None)
+        if self.merge_error is not None:
+            raise self.merge_error
 
     def review_threads(self, numbers, *, point_floor):
         self.thread_calls.append((list(numbers), point_floor))
@@ -260,6 +276,14 @@ def _auth(monkeypatch: pytest.MonkeyPatch) -> None:
         "whygraph.scan.github_crawler.GitHubClient.check_auth",
         staticmethod(lambda env=None: None),
     )
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The waits before a second read of merge states, none of them real."""
+    slept: list[float] = []
+    monkeypatch.setattr(github_crawler.time, "sleep", slept.append)
+    return slept
 
 
 def crawl(client: FakeClient) -> GitHubCrawler:
@@ -1469,6 +1493,92 @@ def test_an_unknown_merge_state_keeps_the_value_of_the_same_head(
     assert pr_row(1).mergeable is None
 
 
+def test_an_unknown_merge_state_is_read_again(
+    whygraph_db_initialized: Path, waits: list[float]
+) -> None:
+    client = FakeClient(
+        prs=[
+            pr_dc(1, mergeable="UNKNOWN", head_sha="a"),
+            pr_dc(2, mergeable="MERGEABLE", head_sha="b"),
+            pr_dc(3, mergeable="UNKNOWN", head_sha="c"),
+        ]
+    )
+    client.pull_requests.merge_rounds = [
+        {1: MergeState(1, "open", "CONFLICTING", "a")},
+        {3: MergeState(3, "open", "MERGEABLE", "c")},
+    ]
+    c = crawl(client)
+
+    # The second round asks only for what is still unknown.
+    assert client.pull_requests.merge_calls == [[1, 3], [3]]
+    assert waits == [github_crawler.MERGE_STATE_WAIT_SEC] * 2
+    assert [pr_row(n).mergeable for n in (1, 2, 3)] == [
+        "conflicting",
+        "mergeable",
+        "mergeable",
+    ]
+    assert c.summary.endswith(" · merge state: 2 PRs read again")
+
+
+def test_no_unknown_merge_state_means_no_wait(
+    whygraph_db_initialized: Path, waits: list[float]
+) -> None:
+    client = FakeClient(
+        prs=[
+            pr_dc(1, mergeable="MERGEABLE"),
+            pr_dc(2, state="merged", mergeable="UNKNOWN"),
+        ]
+    )
+    c = crawl(client)
+    assert (client.pull_requests.merge_calls, waits) == ([], [])
+    assert "merge state" not in c.summary
+
+
+def test_the_second_read_gives_up_after_its_rounds(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(1, mergeable="UNKNOWN")])
+    c = crawl(client)
+    assert client.pull_requests.merge_calls == [[1], [1]]
+    assert pr_row(1).mergeable is None
+    assert " · merge state: 0 PRs read again · 1 still unknown" in c.summary
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        MergeState(1, "open", "CONFLICTING", "pushed-since"),
+        MergeState(1, "merged", "MERGEABLE", "a"),
+    ],
+)
+def test_the_second_read_leaves_a_pr_that_moved(
+    whygraph_db_initialized: Path, answer: MergeState
+) -> None:
+    client = FakeClient(prs=[pr_dc(1, mergeable="UNKNOWN", head_sha="a")])
+    client.pull_requests.merge_rounds = [{1: answer}]
+    crawl(client)
+    assert client.pull_requests.merge_calls == [[1]]
+    assert pr_row(1).mergeable is None
+
+
+def test_a_failed_second_read_keeps_what_it_read(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(
+        prs=[
+            pr_dc(1, mergeable="UNKNOWN", head_sha="a"),
+            pr_dc(2, mergeable="UNKNOWN", head_sha="b"),
+        ]
+    )
+    client.pull_requests.merge_rounds = [{1: MergeState(1, "open", "MERGEABLE", "a")}]
+    client.pull_requests.merge_error = GitHubError("boom")
+    c = crawl(client)
+    assert c.error is None
+    assert (pr_row(1).mergeable, pr_row(2).mergeable) == ("mergeable", None)
+    assert "merge state: 1 PRs read again · merge state stopped: boom" in c.summary
+    assert client.pull_requests.merge_calls == [[1, 2]]
+
+
 def test_a_closed_pr_has_no_merge_state(whygraph_db_initialized: Path) -> None:
     client = FakeClient(prs=[pr_dc(1, mergeable="MERGEABLE", head_sha="a")])
     crawl(client)
@@ -1685,6 +1795,16 @@ def test_the_sweep_holds_no_session_across_the_network(
 
     client.pull_requests._sweep = writes_beside
     assert " · sweep: 1 open PRs" in crawl(client).summary
+
+
+def test_a_swept_pr_gets_the_second_read(whygraph_db_initialized: Path) -> None:
+    client = sweep_client(pr_dc(1, mergeable="MERGEABLE", head_sha="a"))
+    client.pull_requests.prs = [pr_dc(1, mergeable="UNKNOWN", head_sha="a")]
+    client.pull_requests.merge_rounds = [{1: MergeState(1, "open", "CONFLICTING", "a")}]
+    age_sweep(61)
+    crawl(client)
+    assert client.pull_requests.merge_calls == [[1]]
+    assert pr_row(1).mergeable == "conflicting"
 
 
 def test_the_sweep_records_a_refusal(whygraph_db_initialized: Path) -> None:

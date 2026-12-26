@@ -22,7 +22,11 @@ from whygraph.services.github.commands import (
 from whygraph.services.github.issue import Issue
 from whygraph.services.github.issues import Issues
 from whygraph.services.github.pull_request import PullRequest, ReviewThread
-from whygraph.services.github.pull_requests import DETAILS_BATCH, PullRequests
+from whygraph.services.github.pull_requests import (
+    DETAILS_BATCH,
+    MergeState,
+    PullRequests,
+)
 
 MARK = "2026-10-26T12:00:00Z"
 
@@ -460,6 +464,33 @@ def test_by_numbers_skips_a_missing_number_only_when_asked() -> None:
     other = {"type": "INTERNAL", "path": ["repository"], "message": "x"}
     with pytest.raises(GitHubError):
         [*prs(other).by_numbers([1, 2, 3], skip_missing=True)]
+
+
+def test_merge_states_asks_in_batches_and_skips_a_deleted_pr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(prs_mod, "MERGE_STATE_BATCH", 2)
+    first = {
+        "pr1": {"state": "OPEN", "mergeable": "CONFLICTING", "headRefOid": "a"},
+        "pr2": None,
+    }
+    second = {"pr3": {"state": "MERGED", "mergeable": "UNKNOWN", "headRefOid": "c"}}
+    shell = _Flaky([_missing(2, data=first), {"repository": second}])
+
+    got = [*PullRequests("o", "r", shell=shell).merge_states([1, 2, 3])]
+
+    assert got == [
+        MergeState(1, "open", "CONFLICTING", "a"),
+        MergeState(3, "merged", "UNKNOWN", "c"),
+    ]
+
+
+def test_merge_states_raises_on_another_error_and_sends_nothing_for_none() -> None:
+    other = {"type": "INTERNAL", "path": ["repository"], "message": "x"}
+    shell = _Flaky([_missing(data={"pr1": None}, extra=(other,))])
+    with pytest.raises(GitHubError):
+        [*PullRequests("o", "r", shell=shell).merge_states([1])]
+    assert [*PullRequests("o", "r", shell=_Flaky([])).merge_states([])] == []
 
 
 def test_by_numbers_with_only_missing_numbers_yields_nothing() -> None:

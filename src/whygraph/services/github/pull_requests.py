@@ -19,6 +19,7 @@ import json
 import logging
 from collections.abc import Collection, Iterator, Sequence
 from enum import Enum
+from typing import NamedTuple
 
 from whygraph.core import Shell, ShellError
 
@@ -158,6 +159,9 @@ limit; a 502 / 504 halves it (see :data:`MIN_DETAILS_BATCH`).
 MIN_DETAILS_BATCH = 2
 """Smallest details batch a 502 / 504 halves down to (20, 10, 5, 2)."""
 
+MERGE_STATE_BATCH = 100
+"""PRs per request of :meth:`PullRequests.merge_states` (1 point each)."""
+
 _COUNT_QUERY = """
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -236,6 +240,28 @@ def _not_found(payload: dict) -> bool:
 
 ThreadResult = tuple[int, tuple[ReviewThread, ...] | None]
 """One thread-pass result: a PR number and its threads (``None`` = not found)."""
+
+
+class MergeState(NamedTuple):
+    """The merge state of one PR, as :meth:`PullRequests.merge_states` reads it.
+
+    Attributes
+    ----------
+    number : int
+        The PR number.
+    state : str
+        ``open``, ``closed`` or ``merged``.
+    mergeable : str or None
+        ``MERGEABLE``, ``CONFLICTING``, or ``UNKNOWN`` while GitHub still
+        works it out.
+    head_sha : str or None
+        The head commit the answer is about.
+    """
+
+    number: int
+    state: str
+    mergeable: str | None
+    head_sha: str | None
 
 
 class _Outcome(Enum):
@@ -710,6 +736,62 @@ class PullRequests(Collection[PullRequest]):
             GhApiGraphqlCmd(query, {"owner": self.owner, "name": self.name}),
             env=token_env(GH_TOKEN_ENV),
         )
+
+    def merge_states(self, numbers: Sequence[int]) -> Iterator[MergeState]:
+        """Yield only the merge state of the given PRs, in the order asked.
+
+        GitHub works out ``mergeable`` after somebody asks for it, so a PR
+        that answered ``UNKNOWN`` is asked again through this light query,
+        :data:`MERGE_STATE_BATCH` PRs per request. An empty sequence sends
+        nothing.
+
+        Parameters
+        ----------
+        numbers : Sequence[int]
+            PR numbers to ask for.
+
+        Yields
+        ------
+        MergeState
+            One per number; a PR GitHub cannot resolve (deleted) is skipped.
+
+        Raises
+        ------
+        GitHubError
+            If ``gh`` fails for another reason than a deleted PR.
+        """
+        for start in range(0, len(numbers), MERGE_STATE_BATCH):
+            batch = numbers[start : start + MERGE_STATE_BATCH]
+            aliases = "".join(
+                f"    pr{n}: pullRequest(number: {n}) "
+                "{ state mergeable headRefOid }\n"
+                for n in batch
+            )
+            query = (
+                "query($owner: String!, $name: String!) {\n"
+                "  repository(owner: $owner, name: $name) {\n"
+                f"{aliases}  }}\n}}\n"
+            )
+            try:
+                data = self._shell.run(
+                    GhApiGraphqlCmd(query, {"owner": self.owner, "name": self.name}),
+                    env=token_env(GH_TOKEN_ENV),
+                )
+            except ShellError as exc:
+                data = tolerated_data(exc, _not_found)
+                if data is None:
+                    detail = exc.stderr.strip() or exc.stdout.strip()
+                    raise GitHubError(f"gh api graphql failed: {detail}") from exc
+            repo = (data or {}).get("repository") or {}
+            for n in batch:
+                node = repo.get(f"pr{n}")
+                if node is not None:
+                    yield MergeState(
+                        number=n,
+                        state=str(node.get("state") or "").lower(),
+                        mergeable=node.get("mergeable"),
+                        head_sha=node.get("headRefOid"),
+                    )
 
     def review_threads(self, numbers: Sequence[int], *, point_floor: int) -> ThreadPass:
         """Fetch the review threads of each given PR (the thread pass).

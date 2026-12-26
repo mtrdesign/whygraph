@@ -290,8 +290,10 @@ How fresh an open pull request is:
 A repository with more than 300 open pull requests takes longer.
 
 GitHub works out the merge state only after somebody asks for it, and again after a push to the base
-branch. So right after the first sweep it is unknown for many open pull requests, and a later crawl
-or sweep fills it in. A known value stays while the pull request's last commit is the same.
+branch. So at the end of the run WhyGraph waits 5 seconds and asks again for the open pull requests
+whose state was still unknown, at most twice. The run's summary counts them
+(`merge state: N PRs read again`). A state that is unknown even then is filled in by a later crawl or
+sweep. A known value stays while the pull request's last commit is the same.
 
 #### GitHub releases { #releases }
 

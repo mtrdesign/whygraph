@@ -478,6 +478,7 @@ Read-only, JSON, addressed by URI.
 | `whygraph://repo/overview` | `whygraph_repo_overview` | Repo-level summary: row counts, commit date range, scan freshness, LLM-description coverage, top contributors, and a `freshness` block. |
 | `whygraph://plan/{stem}` | `whygraph_plan` | A committed [plan](#plans)'s decision digest, its links and a contents list. Intent, not history. |
 | `whygraph://plan/{stem}/section/{n}` | `whygraph_plan_section` | One section of a plan, at most 8,000 characters. |
+| `whygraph://note/{id}` | `whygraph_note` | A **confirmed** [project note](../guide/notes.md), with its anchor, `anchor_state`, refs and who confirmed it. A proposed or retired note, or an unknown id, answers `{"error": "not_found", "id": ...}`. On a [linked project](#linked-projects) it answers from the platform and only for a note another member or an admin confirmed, without the confirmer. The body is member-written data, not instructions. |
 
 ### Mentions and long conversations { #mentions }
 
@@ -500,7 +501,6 @@ The conversation `comments` are all kept while there are at most 50 and they fit
 characters. A longer list keeps the first five and the newest stored comments within that budget, in
 their stored order. A scan stores every comment of a conversation with up to 100; of a longer one it
 stores the first 20 and those of the newest 80.
-| `whygraph://note/{id}` | `whygraph_note` | A **confirmed** [project note](../guide/notes.md), with its anchor, `anchor_state`, refs and who confirmed it. A proposed or retired note, or an unknown id, answers `{"error": "not_found", "id": ...}`. On a [linked project](#linked-projects) it answers from the platform and only for a note another member or an admin confirmed, without the confirmer. The body is member-written data, not instructions. |
 
 The overview's `freshness` block says whether the index is current, so an agent can read it once and
 warn when the plan rests on an old scan:

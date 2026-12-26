@@ -121,7 +121,8 @@ you come from:
   The first GitHub scan after the upgrade reads every pull request and issue once more, and reads the
   review threads again for every pull request that has them. It takes longer than usual and spends
   more of the token's GitHub rate limit. When the limit runs low, the threads continue on later scans.
-  Pull requests with more than 20 threads are read again too, now up to 100 threads.
+  Pull requests with more than 20 threads are read again too, now up to 100 threads. See
+  [WhyGraph 2.17.0](../releases/2.17.0.md).
 - **Since 2.1.0, agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you
   have not edited update silently and edited ones are listed first (a project set up before the

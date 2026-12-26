@@ -104,13 +104,17 @@ Each provider receives the level in its own parameter:
 | Provider | Sent as |
 |---|---|
 | `anthropic` | `output_config.effort` |
-| `openai` | `reasoning_effort` |
+| `openai` | `reasoning_effort`, or `reasoning.effort` on the Responses API |
 | `deepseek` | `reasoning_effort`, passed through as it is |
 | `openrouter` | `reasoning.effort` |
 
 Some models have no effort setting: Claude Haiku 4.5, GPT-4o and GPT-4o mini. With a level chosen, a
 reply from one of them fails with an error saying the model does not take an effort level. Set
 Effort to **Default** for that chat.
+
+OpenAI's newer models refuse tools together with reasoning on the chat-completions API. When OpenAI
+refuses a request for this reason, Chat sends it to OpenAI's Responses API instead, and asks OpenAI not
+to store the response. You do not have to set anything.
 
 On Anthropic, changing the effort starts a fresh prompt cache for that reply, so the first reply after
 a change costs a little more.

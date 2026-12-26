@@ -3,7 +3,9 @@
 Covers three providers with one implementation — ``openai``, ``deepseek``,
 and ``openrouter`` all speak the chat-completions API, differing only in
 ``base_url`` and which env var holds the key. :func:`make_chat_client`
-passes the right pair per tag.
+passes the right pair per tag. ``openai`` uses the subclass in
+``openai_responses.py``, which moves a turn to the Responses API when this
+endpoint refuses the model.
 
 The interesting work is normalizing the wire protocol's **fragmented tool
 calls**. OpenAI streams a tool call across many chunks: the first delta

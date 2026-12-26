@@ -7,11 +7,14 @@ of dates.
 
 ## Recently shipped
 
-Each release has its own page in the [release notes](releases/2.16.0.md). The 2.0 portal is the base;
+Each release has its own page in the [release notes](releases/2.17.0.md). The 2.0 portal is the base;
 these are the releases since.
 
 | Release | What it added |
 |---|---|
+| [2.17](releases/2.17.0.md) | Chat [searches the discussions](guide/chat.md#searching-the-discussions) of pull requests and issues, and [GitHub data](guide/scanning.md#github-data) refreshes about once an hour in local mode, with merge conflicts, CI state, releases and mentions. |
+| [2.16](releases/2.16.0.md) | Cursor gets the same agent rules as Claude Code, and [team instructions](guide/notes.md#team-instructions) reach Cursor too. |
+| [2.15](releases/2.15.0.md) | An agent that reads a rationale card before a change no longer waits for the whole generation, and **Suggest notes** lets you choose the model. |
 | [2.14](releases/2.14.0.md) | **Suggest with AI** in Settings > Areas proposes whole areas with descriptions and labels, and Chat works in a project with no areas. |
 | [2.13](releases/2.13.0.md) | Agents [search the history](guide/search.md) by topic, and a production portal serves a project to outside agents through the opt-in [agent endpoint](portal/agent-endpoint.md). |
 | [2.12](releases/2.12.0.md) | `/wg-plan`, `/wg-plan-deep` and `/wg-claude-md` for Claude Code, [team instructions](guide/notes.md#team-instructions), **Suggest notes**, and a ranked history search in Chat that can also search by meaning. |

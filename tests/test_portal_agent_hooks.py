@@ -705,6 +705,9 @@ def lhooked(
     scanner: SimpleNamespace,
 ) -> SimpleNamespace:
     """A linked, initialized checkout with ``sample.py`` pushed, and a manual clock."""
+    # Linking queues a status refresh, which a background task runs within 2 s:
+    # on a slow machine its ``meta`` landed between two counts of the requests.
+    portal.app.state.portal.link_refresh.schedule = lambda project_id: None
     root = linked_project(portal, fake, env)
     _push(root)
     clock = SimpleNamespace(now=1000.0)

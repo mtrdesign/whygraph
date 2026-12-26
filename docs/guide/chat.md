@@ -407,6 +407,9 @@ can narrow `find_changes` with `area` (or a path, not both) and `since_days`;
 `list_recent_activity` also takes `since_days`.
 `list_recent_activity` also lists the five newest [GitHub releases](scanning.md#releases) with their
 notes; with `since_days`, only the releases published in that window.
+It is also where the assistant starts for "the latest bug" or "the last fix". The two searches,
+`find_changes` and `find_discussions`, put the best word match first, whatever its age, and a bug fix
+often says neither "bug" nor "fix".
 Without configured areas, the assistant filters by path instead of asking you to configure areas.
 
 - **`get_work_in_flight`** lists what is open right now: pull requests (drafts included) and issues,

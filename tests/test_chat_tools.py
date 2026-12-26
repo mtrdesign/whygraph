@@ -831,12 +831,22 @@ def test_find_discussions_dispatches_to_the_search(chat_repo: Path) -> None:
         "ann",
     )
     assert "forge_data_as_of" in result and result["search"] == {"mode": "keyword"}
+    assert "not newest first" in result["order"]
 
     # The registry does not validate arguments: the handler does.
     assert "error" in _result(registry, "find_discussions", query="okapi", kind="x")
     assert "error" in _result(registry, "find_discussions", query="  ")
     missing = _result(registry, "find_discussions")
     assert "invalid arguments for find_discussions" in missing["error"]
+
+
+def test_the_searches_send_latest_questions_to_recent_activity() -> None:
+    """A search ranks by words: its first hit for "bug" can be years old."""
+    specs = {s.name: s.description for s in TOOL_SPECS}
+    for name in ("find_changes", "find_discussions"):
+        assert "NOT by date" in specs[name]
+        assert "list_recent_activity" in specs[name]
+    assert "'the latest bug'" in specs["list_recent_activity"]
 
 
 def test_no_chart_ref_for_a_result_over_the_cap(chat_repo: Path) -> None:
@@ -1841,6 +1851,7 @@ def test_find_changes_matches_description_content_case_insensitively(
 def test_find_changes_ands_every_term(searchable_history: Path) -> None:
     registry = ToolRegistry(max_rationale_generations=0)
     full = _result(registry, "find_changes", query="dropdown refresh")
+    assert "not newest first" in full["order"]
     assert [(c["sha"], c["match"]) for c in full["commits"]] == [("hit", "all")]
     assert full["ranking"] == "relevance"
     assert full["search"] == {"mode": "keyword"}
@@ -1906,7 +1917,9 @@ def test_find_changes_follows_a_rename_chain(searchable_history: Path) -> None:
 
 def test_find_changes_reports_which_paths_matched(searchable_history: Path) -> None:
     registry = ToolRegistry(max_rationale_generations=0)
-    rows = _result(registry, "find_changes", path="src/whygraph/current.py")["commits"]
+    by_path = _result(registry, "find_changes", path="src/whygraph/current.py")
+    assert "order" not in by_path  # newest first already
+    rows = by_path["commits"]
     by_sha = {r["sha"]: r for r in rows}
     # The alias, not the queried name — that is the evidence the rename worked.
     assert by_sha["old"]["matched_paths"] == ["src/whygraph/legacy.py"]

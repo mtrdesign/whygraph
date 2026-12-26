@@ -310,7 +310,10 @@ _SPECS: tuple[ToolSpec, ...] = (
             "that vocabulary. search_symbols cannot find these — it matches "
             "symbol NAMES only, so a behaviour spread across three files, or a "
             "property inside an object literal, is invisible to it. Results "
-            "are ranked: commits that hold every word come first, then "
+            "are ranked by their words, NOT by date: the first row can be years "
+            "old. For 'the latest bug' or 'the last fix' use "
+            "list_recent_activity instead: a fix often says neither 'bug' nor "
+            "'fix'. Commits that hold every word come first, then "
             "partial matches (match: some). In semantic mode also commits "
             "worded differently (match: semantic). Rows with match some or "
             "semantic are candidates: read them with get_commit before you "
@@ -419,7 +422,9 @@ _SPECS: tuple[ToolSpec, ...] = (
             "descriptions, comments, review summaries and review-thread "
             "comments. THE tool for 'was this discussed', 'is there an issue "
             "about X' and 'who objected to Y'. Not for code changes: "
-            "find_changes searches commits. Each result is one item with its "
+            "find_changes searches commits; for 'the latest bug' or 'the last "
+            "problem' use list_recent_activity, because results are ranked by "
+            "their words, NOT by date. Each result is one item with its "
             "best-matching part as `hit` (which part, who wrote it, when, a "
             "snippet, and `path` for a review thread). `match` 'all' means "
             "every word is somewhere in the item; 'some' means only part of "
@@ -483,7 +488,8 @@ _SPECS: tuple[ToolSpec, ...] = (
         description=(
             "List the most recent commits, pull requests, and issues in one "
             "call, newest first. THE place to start for 'what changed / "
-            "shipped / was worked on lately', 'summarize recent progress', "
+            "shipped / was worked on lately', 'the latest bug', 'the last "
+            "fix', 'what broke recently', 'summarize recent progress', "
             "or 'what has the team been doing' — every other history tool "
             "needs an identifier you would have to already know (a SHA, a PR "
             "number, an exact file path). `releases` holds the newest GitHub "
@@ -1158,6 +1164,13 @@ def _get_area_history(path: str, limit: int = 10, include_renames: bool = True) 
     return _prose_last(result)
 
 
+RELEVANCE_ORDER_NOTE = (
+    "best word match first, not newest first: for the latest or the last of "
+    "something, use list_recent_activity"
+)
+"""The ``order`` of a search result, so a model does not read it as a timeline."""
+
+
 def _find_changes(
     query: str | None = None,
     path: str | None = None,
@@ -1172,7 +1185,7 @@ def _find_changes(
         # a tool result naming the configured areas.
         resolved = resolve_area(area)
         area, predicates = resolved.name, path_predicates(resolved)
-    return _find_changes_resource(
+    result = _find_changes_resource(
         query=query,
         path=path,
         limit=limit,
@@ -1180,6 +1193,9 @@ def _find_changes(
         area_predicates=predicates,
         since_days=since_days,
     )
+    if result.get("ranking") == "relevance":
+        result["order"] = RELEVANCE_ORDER_NOTE
+    return result
 
 
 def _get_commit(sha: str) -> dict:
@@ -1212,9 +1228,12 @@ def _find_discussions(
     validate arguments) and handles every database error, so no statement
     text reaches the registry's log.
     """
-    return find_discussions_resource(
+    result = find_discussions_resource(
         query, kind=kind, state=state, since_days=since_days, limit=limit
     )
+    if result.get("results") and "fallback" not in result["search"]:
+        result["order"] = RELEVANCE_ORDER_NOTE
+    return result
 
 
 def _get_repo_overview() -> dict:

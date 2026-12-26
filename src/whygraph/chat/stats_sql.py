@@ -44,9 +44,12 @@ _ALLOWED_TABLES = frozenset(
         "pull_request",
         "issue",
         "pr_issue_link",
+        "pr_commit",
+        "forge_mention",
         "author",
         "milestone",
         "tag",
+        "release",
     }
 )
 """The read allowlist — **the** security boundary of this module.
@@ -223,6 +226,9 @@ pull_request
     review by someone other than the author. Pickup time:
     julianday(first_review_at) - julianday(created_at) -- days
   additions, deletions, changed_files INTEGER NULL
+  mergeable TEXT NULL -- 'mergeable'|'conflicting', open PRs only; NULL unknown
+  ci_state TEXT NULL -- 'success'|'failure'|'pending'|'error'|'expected'; NULL
+    when there are no checks or GitHub did not let the crawl read them
 
 issue
   number INTEGER PK · title, body, state, author TEXT
@@ -237,7 +243,20 @@ milestone — number INTEGER PK · title, description, state TEXT
 
 tag — name TEXT PK · sha TEXT · tagged_at TEXT NULL · subject TEXT NULL
 
+release — tag_name TEXT PK (tag.name) · name, body, author, html_url TEXT
+  published_at TEXT NULL · prerelease INTEGER 0/1. Published GitHub releases
+  only; one deleted on GitHub stays.
+
 pr_issue_link — pr_number, issue_number, link_kind ('closes')
+
+pr_commit — pr_number, sha, role ('commit'|'merge'|'head'). Count a PR's
+  commits with role = 'commit'; use COUNT(DISTINCT sha) across roles; join a
+  squash merge to the default branch with role = 'merge'. At most 250 commits
+  per PR are listed.
+
+forge_mention - src_kind ('pr'|'issue'|'commit'), src_ref, dst_number. A
+  number that is no stored PR or issue can occur; join to pull_request or issue
+  before you count. CAST(src_ref AS INTEGER) for a 'pr' or 'issue' source.
 
 author — resolved contributor identities, ONE ROW PER HUMAN. Built by the
   scan's author phase from evidence only (git mailmap, GitHub's own

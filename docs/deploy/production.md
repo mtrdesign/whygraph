@@ -138,6 +138,13 @@ Developer settings, GitHub Apps, New GitHub App.
 | Subscribe to events | **Push**, **Repository**, **Pull request**, **Pull request review**, **Issue comment**, **Pull request review comment**, **Issues** and **Milestone**. GitHub always sends the installation events, which the portal uses too. All but the first two refresh pull request, issue, review, comment and milestone data, and a tag push refreshes tags, with at most one run per project every five minutes |
 | Where can this GitHub App be installed? | **Any account**, so that people can install it on their own GitHub organizations |
 
+!!! note "CI state is not tracked in production"
+    Reading the checks of a pull request needs the **Checks** and **Commit statuses** permissions.
+    Granting them on GitHub alone changes nothing: the portal asks for each installation token with the
+    four permissions above, so a change to WhyGraph's code is needed too. Until then
+    [`get_work_in_flight`](../guide/chat.md#areas-open-work-and-owners) lists `ci_state` as not
+    tracked. Do not add the permissions for this. There is also no new webhook event to subscribe to.
+
 Then, on the app's page, **generate a client secret** and **generate a private key** (GitHub downloads
 a `.pem` file). The portal needs five values, and **all five are required in production**: without
 them the start stops with exit code `2` and a message naming each one that is missing. The files are

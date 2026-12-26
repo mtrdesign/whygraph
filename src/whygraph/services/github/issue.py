@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .pull_request import Comment
+from .pull_request import Comment, _is_bot, _nodes
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +47,13 @@ class Issue:
         The first 100 comments, oldest first.
     comments_total : int
         GitHub's comment count.
+    newest_comments : tuple[Comment, ...]
+        The newest 80 comments, oldest first; for an issue with fewer
+        comments they overlap with ``comments``.
+    association : str or None
+        GitHub's ``authorAssociation`` of the issue author.
+    author_bot : bool
+        Whether the issue author is a bot (see :attr:`Comment.bot`).
     """
 
     number: int
@@ -64,6 +71,9 @@ class Issue:
     state_reason: str | None = None
     comments: tuple[Comment, ...] = ()
     comments_total: int = 0
+    newest_comments: tuple[Comment, ...] = ()
+    association: str | None = None
+    author_bot: bool = False
 
     @classmethod
     def from_graphql_node(cls, node: dict) -> "Issue":
@@ -72,7 +82,7 @@ class Issue:
         Expects the shape produced by the query in
         :mod:`whygraph.services.github.issues`: ``number``, ``title``,
         ``body``, ``state``, ``createdAt``, ``updatedAt``, ``closedAt``,
-        ``author { login }``, ``url``, and ``labels.nodes`` each
+        ``author { __typename login }``, ``url``, and ``labels.nodes`` each
         carrying ``name``.
 
         Parameters
@@ -106,4 +116,9 @@ class Issue:
             state_reason=node.get("stateReason"),
             comments=tuple(Comment.from_graphql_node(c) for c in comment_nodes),
             comments_total=int(comment_conn.get("totalCount") or 0),
+            newest_comments=tuple(
+                Comment.from_graphql_node(c) for c in _nodes(node, "newestComments")
+            ),
+            association=node.get("authorAssociation"),
+            author_bot=_is_bot(author),
         )

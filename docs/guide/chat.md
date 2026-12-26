@@ -331,6 +331,27 @@ a day old. See [how GitHub data stays current](scanning.md#github-data).
 If the index of the discussions cannot be read, the search still answers with a substring search,
 newest first; the end of the next scan repairs the index.
 
+### Reading one pull request or issue { #reading-one-item }
+
+`get_pr` and `get_issue` read one item. Each answer also has two lists of links by text:
+
+- `mentions` - the pull requests and issues that the item's own text names;
+- `mentioned_by` - the pull requests, issues and commits whose text names the item. A pull request's
+  own commits are left out.
+
+A mention means only "names it". It never means "closes it": the closing links are listed apart.
+A number counts when it is written as `#123` or as a link to an issue or pull request of the same
+repository on GitHub. Code blocks and code spans are not read. Each list holds at most 20 entries, and
+only items that the project has stored.
+
+A long conversation is cut in the middle, not at the end. The assistant gets the first five comments
+and the newest ones that the project has stored, within a size budget, and the answer counts the stored
+ones it left out. For a conversation of more than 100 comments, the project stores only the first 20
+and those of the newest 80 ([what a scan does](scanning.md#what-a-scan-does)).
+
+The project also builds these links, and the list of each pull request's commits, from the data it
+already has. This happens at the first use after the upgrade, without a new crawl or scan.
+
 ### Search modes { #search-modes }
 
 A project searches its history in one of two modes. An admin chooses the mode in **Settings > Search**.
@@ -384,18 +405,26 @@ These tools serve [Lead mode](#modes) first, and every mode can call them.
 If the project configures [areas](../reference/configuration.md#areas), the assistant sees them and
 can narrow `find_changes` with `area` (or a path, not both) and `since_days`;
 `list_recent_activity` also takes `since_days`.
+`list_recent_activity` also lists the five newest [GitHub releases](scanning.md#releases) with their
+notes; with `since_days`, only the releases published in that window.
 Without configured areas, the assistant filters by path instead of asking you to configure areas.
 
 - **`get_work_in_flight`** lists what is open right now: pull requests (drafts included) and issues,
   each with its idle time and a stale flag (a PR idle 7 days, an issue 30, by default; drafts are never
   stale), plus counts. Each PR also carries its review decision, who was asked to review (users and
   bots), when it got its first review, its assignees, its milestone and its diff size; each issue its
-  assignees and milestone. With `area` it keeps items placed in that area: a PR by its labels, else by
+  assignees and milestone. For each PR it also gives `mergeable` and `ci_state`, as of the last time a
+  crawl or the [sweep](scanning.md#open-pr-sweep) read the PR. `mergeable` is `mergeable` or
+  `conflicting`; empty (`null`) means unknown, not "can be merged". `ci_state` is the combined state of
+  the checks on the last commit: `success`, `failure`, `pending`, `error` or `expected`; empty means
+  that there are no checks. When the token may not read them, or no crawl has read this yet, `ci_state`
+  is listed under `not_tracked`; a [production](../deploy/production.md#the-github-app) portal does not
+  track it today. With `area` it keeps items placed in that area: a PR by its labels, else by
   its changed files, else by its commits when they are already scanned (`area_source` says which); an
   issue by its labels only. It states `forge_data_as_of` (when GitHub was last crawled) and lists
-  anything it cannot know under `not_tracked`, such as review requests to a team, deployments and
-  incidents, so the assistant says "not tracked" instead of guessing. Items past the limit are counted
-  in `omitted`.
+  anything it cannot know under `not_tracked`, such as review requests to a team, deployments,
+  incidents and sometimes CI state, so the assistant says "not tracked" instead of guessing. Items past
+  the limit are counted in `omitted`.
 - **`get_area_owners`** answers "who knows this code": for an area or a path (exactly one), each
   person's share of the commits, files touched, last touch and last activity anywhere, plus the
   CHAOSS Contributor Absence Factor (the fewest people whose shares reach half the commits) overall
@@ -408,7 +437,8 @@ Without configured areas, the assistant filters by path instead of asking you to
   another (`from..to`), the pull requests they belong to, the issues those closed, and a grouping by
   area. A ref is a tag name, a commit SHA (7 to 40 hex characters) or an ISO date (`YYYY-MM-DD`, the
   last default-branch commit on or before that day); leave the newer one out for the newest scanned
-  commit. An unknown ref's error lists the newest tags. Use it for "what shipped in v1.4".
+  commit. A tag with a GitHub release also carries the release's name, date and notes. An unknown
+  ref's error lists the newest tags. Use it for "what shipped in v1.4".
 - **`get_milestones`** answers "how is this milestone tracking": due date, days to due, an overdue
   flag, GitHub's progress percentage and the open and closed counts of issues and pull requests, plus
   a **burndown** (open and closed items per day) for one milestone, which the assistant draws with
@@ -422,6 +452,11 @@ Area matching follows the paths you configured; directory renames are not follow
 The two `*_stats` tools let the assistant write its own SQL, which is why they are fenced hard. Every
 query runs through a SQLite authorizer that permits **read-only aggregates** and nothing else, over an
 explicit table allowlist. Results cap at **200 rows** with a **5-second** deadline.
+
+The allowlist includes two tables of links. `pr_commit` joins commits to pull requests. `forge_mention`
+counts the numbers that pull requests, issues and commit messages name - a mention, not a closing link.
+It also includes the GitHub releases (`release`), and `pull_request` has the `mergeable` and `ci_state`
+columns.
 
 The allowlist deliberately excludes `chat_*` (the assistant's own transcripts) and `rationale_cache` -
 the assistant cannot query its own conversations, and coverage is reported through the proper tools

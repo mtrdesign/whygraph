@@ -7,6 +7,12 @@ are flattened into ``prissuelink`` rows under ``link_kind='closes'``.
 Milestones are few: every crawl re-lists all of them into the ``milestone``
 table and deletes the ones GitHub no longer has (kind ``"milestone"`` keeps
 a state row too, but its watermark is never used to filter).
+Releases are one request for the newest ones; rows are only added or updated,
+never deleted, and a failed read leaves them (and their state row, kind
+``"release"``) as they were without failing the crawl.
+At most hourly, a crawl also re-reads the open PRs its listing did not return
+(the sweep, kind ``"open_sweep"``): a resolved review thread, a finished check
+or a new merge conflict does not move ``updatedAt``.
 
 Each kind keeps a ``forge_crawl_state`` row (the repository and the
 newest ``updatedAt`` seen). With a matching row the crawl is
@@ -45,7 +51,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, TypeVar
 
 from rich.progress import Progress
@@ -54,12 +60,21 @@ from sqlmodel import col, delete, select
 
 from whygraph.db import get_session
 from whygraph.db.discussion_index import issue_docs, pr_docs, replace_docs
+from whygraph.db.forge_links import (
+    issue_mention_texts,
+    mentioned_numbers,
+    pr_commit_rows,
+    pr_mention_texts,
+    replace_mentions,
+    replace_pr_commits,
+)
 from whygraph.db.models.forge_crawl_state import ForgeCrawlState
 from whygraph.db.models.issue import Issue as IssueRow
 from whygraph.db.models.milestone import Milestone as MilestoneRow
 from whygraph.db.models.pr_issue_link import PRIssueLink
 from whygraph.db.models.pull_request import PullRequest as PullRequestRow
-from whygraph.services.github import GitHubClient
+from whygraph.db.models.release import Release as ReleaseRow
+from whygraph.services.github import GitHubClient, GitHubError
 from whygraph.services.github.commands import parse_github_ts
 from whygraph.services.github.issue import Issue as IssueDC
 from whygraph.services.github.milestones import Milestone as MilestoneDC
@@ -68,6 +83,7 @@ from whygraph.services.github.pull_request import PullRequest as PullRequestDC
 from whygraph.services.github.pull_request import Review as ReviewDC
 from whygraph.services.github.pull_request import ReviewThread as ReviewThreadDC
 from whygraph.services.github.pull_requests import THREAD_BATCH
+from whygraph.services.github.releases import Release as ReleaseDC
 
 from .crawler import Crawler
 
@@ -77,7 +93,7 @@ _T = TypeVar("_T")
 
 WRITE_CHUNK = 500
 
-FORGE_FIELDS_VERSION = 3
+FORGE_FIELDS_VERSION = 4
 """Version of the fields the crawl stores (``forge_crawl_state.fields_version``).
 
 A kind stored below it is walked in full and every row rewritten once,
@@ -90,7 +106,17 @@ backfilled by one scan. Bump it whenever a crawl must re-read old rows.
 minimized comments no longer stored (R19).
 3: ``trusted`` on stored PR comments, review summaries and thread comments of
 humans, and ``pull_request.author_trusted`` (plan 72).
+4: the newest comments beside the first ones, ``mergeable`` and ``ci_state`` of
+a PR, ``trusted`` on issue comments and ``issue.author_trusted`` (plan 85).
 """
+
+COMMENTS_PAGE = 100
+"""Comments of the first page. An item with no more is stored whole."""
+
+COMMENTS_HEAD = 20
+"""Human comments kept from the start of a longer conversation, before the
+newest 80. Not lower than ``[rationale].pr_discussion_max_comments``' default:
+a rationale card reads that many from the start."""
 
 THREAD_PASS_POINT_FLOOR = 1000
 """Rate-limit points the thread pass leaves unspent (20 % of an hourly budget).
@@ -102,6 +128,15 @@ pass stops below it and the next crawl resumes.
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 """``authorAssociation`` values trusted in a public repository (plan 72, 5.3)."""
 
+OPEN_SWEEP_INTERVAL_SEC = 60 * 60
+"""Least time between two sweeps of the open PRs, by the crawls' own times."""
+
+OPEN_SWEEP_MAX = 300
+"""Open PRs one sweep re-reads, the longest unread first."""
+
+RELEASE_BODY_STORE_CHARS = 20_000
+"""Characters kept of a release's notes."""
+
 BOT_OPENER_STORE_CHARS = 300
 """Characters kept of a bot or minimized review-thread opener's body (R19)."""
 
@@ -112,6 +147,7 @@ class _State(NamedTuple):
     repo: str
     watermark: str | None
     fields_version: int = 0
+    refused: str | None = None
 
 
 def _chunks(items: list[_T], size: int) -> Iterator[list[_T]]:
@@ -130,6 +166,14 @@ def _is_stale(state: _State | None) -> bool:
 
 def _incremental(state: _State | None, repo: str) -> bool:
     return not _is_full(state, repo) and state.watermark is not None
+
+
+def _sweep_due(state: ForgeCrawlState | None, repo: str, now: str) -> bool:
+    """Whether the last sweep of ``repo`` is an interval older than ``now``."""
+    if state is None or state.repo != repo:
+        return True
+    age = datetime.fromisoformat(now) - datetime.fromisoformat(state.crawled_at)
+    return age >= timedelta(seconds=OPEN_SWEEP_INTERVAL_SEC)
 
 
 class _DocIndex:
@@ -252,6 +296,7 @@ class GitHubCrawler(Crawler):
                     repo=s.repo,
                     watermark=s.watermark,
                     fields_version=s.fields_version,
+                    refused=s.refused,
                 )
                 for s in session.exec(select(ForgeCrawlState)).all()
             }
@@ -284,9 +329,16 @@ class GitHubCrawler(Crawler):
         issue_marks = [i.updated_at for i in issues]
         milestones = self._drain(iter(self._client.milestones))
         milestone_marks = [m.updated_at for m in milestones]
+        releases: list[ReleaseDC] | None
+        try:
+            releases = list(self._client.releases)
+        except GitHubError as exc:
+            _log.warning("could not read the releases: %s", exc)
+            releases = None
 
         # (c) rows in short chunked transactions, then the state last
         fetched_at = datetime.now(timezone.utc).isoformat()
+        forge_repo = (self._client.owner, self._client.name)
         pr_new = pr_upd = is_new = is_upd = 0
         for chunk in _chunks(prs, WRITE_CHUNK):
             with get_session() as session:
@@ -298,6 +350,7 @@ class GitHubCrawler(Crawler):
                     force=force_pr,
                     private=private,
                     docs=self._docs,
+                    repo=forge_repo,
                 )
             pr_new, pr_upd = pr_new + n, pr_upd + u
         for chunk in _chunks(issues, WRITE_CHUNK):
@@ -308,13 +361,27 @@ class GitHubCrawler(Crawler):
                     stored=stored_issues,
                     fetched_at=fetched_at,
                     force=force_issue,
+                    private=private,
                     docs=self._docs,
+                    repo=forge_repo,
                 )
             is_new, is_upd = is_new + n, is_upd + u
         with get_session() as session:
             _replace_milestones(session, milestones, fetched_at=fetched_at)
+        if releases is not None:
+            with get_session() as session:
+                _upsert_releases(session, releases, fetched_at=fetched_at)
         with get_session() as session:
-            _save_state(session, "pull_request", repo, pr_marks, pr_state, fetched_at)
+            _save_state(
+                session,
+                "pull_request",
+                repo,
+                pr_marks,
+                pr_state,
+                fetched_at,
+                # A crawl that read no PR learned nothing about refusals.
+                refused=sorted(self._client.pull_requests.refused) if prs else None,
+            )
             _save_state(session, "issue", repo, issue_marks, issue_state, fetched_at)
             _save_state(
                 session,
@@ -324,6 +391,15 @@ class GitHubCrawler(Crawler):
                 states.get("milestone"),
                 fetched_at,
             )
+            if releases is not None:
+                _save_state(
+                    session,
+                    "release",
+                    repo,
+                    [r.published_at for r in releases if r.published_at],
+                    states.get("release"),
+                    fetched_at,
+                )
 
         self.set_total(len(prs) + len(issues) + len(milestones))
         if full_pr and full_issue:
@@ -336,7 +412,114 @@ class GitHubCrawler(Crawler):
                 f"{is_new} new · {is_upd} updated issues · "
                 f"{len(milestones)} milestones"
             )
+        if releases is None:
+            self.summary += " · releases: failed"
+        self.summary += self._open_sweep(
+            repo,
+            private,
+            read={p.number for p in prs},
+            full=not _incremental(pr_state, repo),
+            fetched_at=fetched_at,
+        )
         self.summary += self._thread_pass(private)
+
+    def _open_sweep(
+        self,
+        repo: str,
+        private: bool,
+        *,
+        read: set[int],
+        full: bool,
+        fetched_at: str,
+    ) -> str:
+        """Re-read the stored open PRs this crawl did not read; return a summary suffix.
+
+        Runs at most every :data:`OPEN_SWEEP_INTERVAL_SEC`, after the main
+        crawl's rows and state are saved. At most :data:`OPEN_SWEEP_MAX` PRs,
+        the longest unread first, so a project with more rotates through them.
+        The network is drained with no session open. A failure never fails
+        the crawl: what was read is still written, and the sweep's
+        ``forge_crawl_state`` row keeps its old time, so the next crawl tries
+        again.
+
+        Parameters
+        ----------
+        repo : str
+            ``owner/name``, case-folded.
+        private : bool
+            The repository's visibility, read once at the start of the crawl.
+        read : set[int]
+            The PRs this crawl has just read.
+        full : bool
+            Whether this crawl walked every PR; then there is nothing to
+            sweep, and only the time is stored.
+        fetched_at : str
+            This crawl's time, which decides whether the sweep is due.
+
+        Returns
+        -------
+        str
+            ``""`` when the sweep was not due or had nothing to read, else
+            ``" · sweep: N open PRs"``, plus ``" · M not swept (cap)"`` or
+            ``" · sweep stopped: <error>"``.
+        """
+        prs: list[PullRequestDC] = []
+        left = 0
+        error: Exception | None = None
+        try:
+            with get_session() as session:
+                state = session.get(ForgeCrawlState, "open_sweep")
+                if not full and not _sweep_due(state, repo, fetched_at):
+                    return ""
+                stored = (
+                    []
+                    if full
+                    else session.exec(
+                        select(PullRequestRow.number, PullRequestRow.updated_at)
+                        .where(PullRequestRow.state == "open")
+                        .order_by(PullRequestRow.fetched_at, PullRequestRow.number)
+                    ).all()
+                )
+            due = {n: updated for n, updated in stored if n not in read}
+            numbers = list(due)[:OPEN_SWEEP_MAX]
+            left = len(due) - len(numbers)
+            try:
+                for pr in self._client.pull_requests.by_numbers(
+                    numbers, skip_missing=True
+                ):
+                    prs.append(pr)
+            except Exception as exc:  # noqa: BLE001 - keep what was read so far
+                error = exc
+            for chunk in _chunks(prs, WRITE_CHUNK):
+                with get_session() as session:
+                    _upsert_prs(
+                        session,
+                        chunk,
+                        stored=due,
+                        fetched_at=fetched_at,
+                        force=True,
+                        private=private,
+                        docs=self._docs,
+                        repo=(self._client.owner, self._client.name),
+                    )
+            with get_session() as session:
+                if prs:
+                    pr_state = session.get(ForgeCrawlState, "pull_request")
+                    if pr_state is not None:
+                        pr_state.refused = json.dumps(
+                            sorted(self._client.pull_requests.refused)
+                        )
+                if error is None:
+                    _save_state(session, "open_sweep", repo, [], None, fetched_at)
+        except Exception as exc:  # noqa: BLE001 - the sweep never fails the crawl
+            error = error or exc
+        if error is not None:
+            _log.warning("the sweep of the open pull requests stopped: %s", error)
+            return f" · sweep: {len(prs)} open PRs · sweep stopped: {error}"
+        if not prs:
+            return ""
+        suffix = f" · sweep: {len(prs)} open PRs"
+        return suffix + (f" · {left} not swept (cap)" if left else "")
 
     def _thread_pass(self, private: bool) -> str:
         """Fetch and store review threads of unsynced PRs; return a summary suffix.
@@ -347,8 +530,8 @@ class GitHubCrawler(Crawler):
         :meth:`PullRequests.review_threads` with no session open; the
         results are written in groups of :data:`THREAD_BATCH`, each in its
         own short transaction, between the iterator's network requests, and
-        a PR is yielded only after its whole batch returned, so a stop never
-        writes a partial PR. A floor stop or a :class:`GitHubError` ends the
+        a PR is yielded only when all its threads (at most 100) are read, so
+        a stop never writes a partial PR. A floor stop or a :class:`GitHubError` ends the
         pass without failing the crawl (what was yielded is still written);
         skipped PRs (a 502 / 504 alone) stay unsynced for the next crawl.
 
@@ -364,6 +547,7 @@ class GitHubCrawler(Crawler):
             plus ``" · M PRs pending (rate limit)"`` or
             ``" · thread pass stopped: <error>"`` when it stopped.
         """
+        forge_repo = (self._client.owner, self._client.name)
         with get_session() as session:
             numbers = list(
                 session.exec(
@@ -390,12 +574,14 @@ class GitHubCrawler(Crawler):
             for result in run:
                 batch.append(result)
                 if len(batch) >= THREAD_BATCH:
-                    synced += _write_threads(batch, private, self._docs)
+                    synced += _write_threads(
+                        batch, private, self._docs, repo=forge_repo
+                    )
                     batch = []
         except Exception as exc:  # noqa: BLE001 - the thread pass never fails the crawl
             error = exc
         if batch:
-            synced += _write_threads(batch, private, self._docs)
+            synced += _write_threads(batch, private, self._docs, repo=forge_repo)
         suffix = f" · threads: {synced} PRs synced"
         if error is not None:
             suffix += f" · thread pass stopped: {error}"
@@ -447,6 +633,7 @@ def _upsert_prs(
     private: bool,
     force: bool = False,
     docs: _DocIndex | None = None,
+    repo: tuple[str, str] | None = None,
 ) -> tuple[int, int]:
     """Write new and changed PRs; return ``(new, updated)``.
 
@@ -455,7 +642,8 @@ def _upsert_prs(
     ``review_threads``: an updated row keeps the stored threads (a transient
     row would carry the ``'[]'`` default), and every written row gets the
     sync flag from :func:`_set_thread_sync`. Every written row also gets
-    its search rows through ``docs``, the kept threads included.
+    its search rows through ``docs``, the kept threads included, and its
+    ``forge_mention`` rows; ``repo`` is ``(owner, name)`` for the URLs there.
     """
     docs = docs or _DocIndex()
     new = updated = 0
@@ -474,6 +662,8 @@ def _upsert_prs(
             existing = session.get(PullRequestRow, pr.number)
             if existing is not None:
                 row.review_threads = existing.review_threads
+                if _merge_state_unknown(pr) and existing.head_sha == row.head_sha:
+                    row.mergeable = existing.mergeable
             session.merge(_set_thread_sync(row))
             docs.pr(session, row)
             session.exec(
@@ -483,6 +673,16 @@ def _upsert_prs(
                 )
             )
             updated += 1
+        replace_pr_commits(
+            session,
+            pr.number,
+            pr_commit_rows(
+                commit_titles=row.commit_titles,
+                merge_commit_sha=row.merge_commit_sha,
+                head_sha=row.head_sha,
+            ),
+        )
+        _write_pr_mentions(session, row, repo)
         for issue_number in dict.fromkeys(pr.closing_issue_numbers):
             session.add(
                 PRIssueLink(
@@ -492,6 +692,27 @@ def _upsert_prs(
                 )
             )
     return new, updated
+
+
+def _write_pr_mentions(
+    session, row: PullRequestRow, repo: tuple[str, str] | None
+) -> None:
+    """Replace a PR's ``forge_mention`` rows from the row as it is stored."""
+    texts = pr_mention_texts(
+        body=row.body,
+        comments=row.comments,
+        review_summaries=row.review_summaries,
+        review_threads=row.review_threads,
+    )
+    numbers = mentioned_numbers(texts, repo=repo, own=row.number)
+    replace_mentions(session, "pr", str(row.number), numbers)
+
+
+def _write_issue_mentions(session, row: IssueRow, repo: tuple[str, str] | None) -> None:
+    """Replace an issue's ``forge_mention`` rows from the row as it is stored."""
+    texts = issue_mention_texts(body=row.body, comments=row.comments)
+    numbers = mentioned_numbers(texts, repo=repo, own=row.number)
+    replace_mentions(session, "issue", str(row.number), numbers)
 
 
 def _set_thread_sync(row: PullRequestRow) -> PullRequestRow:
@@ -514,12 +735,14 @@ def _write_threads(
     results: list[tuple[int, tuple[ReviewThreadDC, ...] | None]],
     private: bool,
     docs: _DocIndex | None = None,
+    repo: tuple[str, str] | None = None,
 ) -> int:
     """Store one group of thread-pass results in one transaction; return the count.
 
     A not-found PR (``None``) is stored with no threads; either way the row
     is marked synced. A PR whose row is gone is skipped. The row's search
-    rows are written again through ``docs``, with the new threads.
+    rows are written again through ``docs``, with the new threads, and so are
+    its ``forge_mention`` rows.
     """
     docs = docs or _DocIndex()
     written = 0
@@ -532,6 +755,7 @@ def _write_threads(
             row.review_threads_synced = 1
             session.add(row)
             docs.pr(session, row)
+            _write_pr_mentions(session, row, repo)
             written += 1
     return written
 
@@ -542,26 +766,31 @@ def _upsert_issues(
     *,
     stored: dict[int, str],
     fetched_at: str,
+    private: bool,
     force: bool = False,
     docs: _DocIndex | None = None,
+    repo: tuple[str, str] | None = None,
 ) -> tuple[int, int]:
     """Write new and changed issues; return ``(new, updated)``.
 
     ``force`` rewrites rows whose ``updated_at`` is unchanged (a fields backfill).
-    Every written row also gets its search rows through ``docs``.
+    Every written row also gets its search rows through ``docs`` and its
+    ``forge_mention`` rows; ``repo`` is ``(owner, name)`` for the URLs there.
     """
     docs = docs or _DocIndex()
     new = updated = 0
     for issue in issues:
         if issue.number not in stored:
-            row = _issue_to_row(issue, fetched_at=fetched_at)
+            row = _issue_to_row(issue, fetched_at=fetched_at, private=private)
             session.add(row)
             docs.issue(session, row)
+            _write_issue_mentions(session, row, repo)
             new += 1
         elif force or stored[issue.number] != issue.updated_at:
-            row = _issue_to_row(issue, fetched_at=fetched_at)
+            row = _issue_to_row(issue, fetched_at=fetched_at, private=private)
             session.merge(row)
             docs.issue(session, row)
+            _write_issue_mentions(session, row, repo)
             updated += 1
     return new, updated
 
@@ -589,6 +818,23 @@ def _replace_milestones(
         )
 
 
+def _upsert_releases(session, releases: list[ReleaseDC], *, fetched_at: str) -> None:
+    """Add or update the listed releases; a row the listing lacks stays."""
+    for r in releases:
+        session.merge(
+            ReleaseRow(
+                tag_name=r.tag_name,
+                name=r.name,
+                body=None if r.body is None else r.body[:RELEASE_BODY_STORE_CHARS],
+                published_at=r.published_at,
+                prerelease=1 if r.prerelease else 0,
+                author=r.author,
+                html_url=r.html_url,
+                fetched_at=fetched_at,
+            )
+        )
+
+
 def _save_state(
     session,
     kind: str,
@@ -596,12 +842,18 @@ def _save_state(
     marks: list[str],
     previous: _State | None,
     now: str,
+    refused: list[str] | None = None,
 ) -> None:
-    """Store the new watermark: the newest of ``marks`` and the previous mark."""
+    """Store the new watermark: the newest of ``marks`` and the previous mark.
+
+    ``refused`` (the optional fields GitHub refused) replaces the stored
+    list; ``None`` keeps it, for the same repository.
+    """
     candidates = list(marks)
     if previous is not None and previous.repo == repo and previous.watermark:
         candidates.append(previous.watermark)
     watermark = max(candidates, key=parse_github_ts) if candidates else None
+    kept_refused = previous.refused if previous and previous.repo == repo else None
     session.merge(
         ForgeCrawlState(
             kind=kind,
@@ -609,6 +861,7 @@ def _save_state(
             watermark=watermark,
             crawled_at=now,
             fields_version=FORGE_FIELDS_VERSION,
+            refused=kept_refused if refused is None else json.dumps(refused),
         )
     )
 
@@ -644,7 +897,7 @@ def _pr_to_row(dc: PullRequestDC, *, fetched_at: str, private: bool) -> PullRequ
                 for c in dc.commits
             ]
         ),
-        comments=json.dumps(_stored_comments(dc.comments, private)),
+        comments=json.dumps(_stored_comments(_kept_comments(dc), private)),
         milestone=dc.milestone,
         assignees=json.dumps(list(dc.assignees)),
         review_decision=dc.review_decision,
@@ -666,10 +919,21 @@ def _pr_to_row(dc: PullRequestDC, *, fetched_at: str, private: bool) -> PullRequ
         author_trusted=1
         if not dc.author_bot and _is_trusted(dc.association, private)
         else 0,
+        mergeable=(
+            dc.mergeable.lower()
+            if dc.mergeable and dc.state == "open" and not _merge_state_unknown(dc)
+            else None
+        ),
+        ci_state=dc.ci_state.lower() if dc.ci_state else None,
     )
 
 
-def _issue_to_row(dc: IssueDC, *, fetched_at: str) -> IssueRow:
+def _merge_state_unknown(dc: PullRequestDC) -> bool:
+    """Whether GitHub has not computed an open PR's merge state yet."""
+    return dc.state == "open" and dc.mergeable == "UNKNOWN"
+
+
+def _issue_to_row(dc: IssueDC, *, fetched_at: str, private: bool) -> IssueRow:
     return IssueRow(
         number=dc.number,
         title=dc.title,
@@ -685,8 +949,11 @@ def _issue_to_row(dc: IssueDC, *, fetched_at: str) -> IssueRow:
         milestone=dc.milestone,
         assignees=json.dumps(list(dc.assignees)),
         state_reason=dc.state_reason,
-        comments=json.dumps(_stored_comments(dc.comments)),
+        comments=json.dumps(_stored_comments(_kept_comments(dc), private)),
         comments_total=dc.comments_total,
+        author_trusted=1
+        if not dc.author_bot and _is_trusted(dc.association, private)
+        else 0,
     )
 
 
@@ -700,17 +967,32 @@ def _is_trusted(association: str | None, private: bool) -> bool:
     return private or association in TRUSTED_ASSOCIATIONS
 
 
-def _stored_comments(
-    comments: tuple[CommentDC, ...], private: bool | None = None
-) -> list[dict]:
+def _kept_comments(dc: PullRequestDC | IssueDC) -> tuple[CommentDC, ...]:
+    """The conversation comments to store, oldest first.
+
+    All of them while the first page holds the whole conversation. Else the
+    first :data:`COMMENTS_HEAD` human ones and then the newest page, without
+    those already taken: what lies between is not stored.
+    """
+    if dc.comments_total <= COMMENTS_PAGE:
+        return dc.comments
+    head = [c for c in dc.comments if _is_human(c)][:COMMENTS_HEAD]
+    taken = {c.id for c in head}
+    return (*head, *(c for c in dc.newest_comments if c.id not in taken))
+
+
+def _stored_comments(comments: tuple[CommentDC, ...], private: bool) -> list[dict]:
     """Conversation comments (PR or issue) as stored: human, non-minimized only.
 
-    Stored without ``bot`` / ``minimized`` keys (R19). A PR's comments pass
-    ``private`` and carry ``trusted``; an issue's do not.
+    Stored without ``bot`` / ``minimized`` keys (R19), with ``trusted``.
     """
     return [
-        {"author": c.author, "body": c.body, "created_at": c.created_at}
-        | ({} if private is None else {"trusted": _is_trusted(c.association, private)})
+        {
+            "author": c.author,
+            "body": c.body,
+            "created_at": c.created_at,
+            "trusted": _is_trusted(c.association, private),
+        }
         for c in comments
         if _is_human(c)
     ]

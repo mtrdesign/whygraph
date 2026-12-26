@@ -299,6 +299,7 @@ def _scan(
     github_client = (
         _select_github_client(config.scan_forge, repository) if remote else None
     )
+    forge_repo = _forge_repo(repository)
 
     if skip_analyze:
         # Bypass the LlmDescriptor probe entirely so a broken `[analyze]`
@@ -379,7 +380,9 @@ def _scan(
         n += 1
         progress.phase(n, "Structural crawl")
         t0 = time.monotonic()
-        phase1: list[Crawler] = [GitCrawler(progress, repository=repository)]
+        phase1: list[Crawler] = [
+            GitCrawler(progress, repository=repository, forge_repo=forge_repo)
+        ]
         if github_client is not None:
             phase1.append(GitHubCrawler(progress, client=github_client))
         ran += phase1
@@ -401,6 +404,7 @@ def _scan(
                 repository=repository,
                 min_commits=config.analyze.pr_origin_min_commits,
                 large_commit_file_count=config.analyze.large_commit_file_count,
+                forge_repo=forge_repo,
             )
             ran.append(enricher)
             enricher.start()
@@ -871,6 +875,22 @@ def _select_github_client(provider: str, repository: Repository) -> GitHubClient
     from whygraph.services.github import GitHubClient
 
     return GitHubClient.for_repository(repository)
+
+
+def _forge_repo(repository: Repository) -> tuple[str, str] | None:
+    """The GitHub ``(owner, name)`` of the remote URL, for commit mention URLs.
+
+    Independent of ``[scan].forge`` and ``--no-remote``: it only parses the
+    URL, with no network. ``None`` for no GitHub remote; never raises.
+    """
+    from whygraph.services.github import GitHubClient
+
+    try:
+        client = GitHubClient.for_repository(repository)
+    except Exception as exc:  # noqa: BLE001 - the scan must not fail for this
+        _log.warning("could not read the remote URL (%s)", type(exc).__name__)
+        return None
+    return (client.owner, client.name) if client else None
 
 
 if __name__ == "__main__":

@@ -74,7 +74,8 @@ and `read_file` for those without hesitating.
   `read_file` to answer a "what's new" question is the wrong move — the
   history is already indexed.
 - `get_work_in_flight` - what is **open now**: open PRs and issues, how long
-  each has been idle, and which look stuck.
+  each has been idle, and which look stuck. Each PR also has `mergeable`
+  (a merge conflict) and `ci_state` (its checks), as GitHub last reported them.
 - `get_area_owners` - **who knows** an area or a path: each person's share
   of its commits. Ownership of the code, never a ranking of people.
 - `compare_refs` - what lies **between two releases**, commits or dates:

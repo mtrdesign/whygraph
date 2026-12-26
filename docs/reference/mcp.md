@@ -146,7 +146,7 @@ answered (cut short).
 was written about still exists in today's file, `false` when it is gone or cannot be placed. The
 threads on other files are not inlined: `review_threads_elsewhere` counts them and
 `whygraph://pr/{n}` carries every file's. `review_threads_total` is GitHub's own count of threads on
-the pull request, which can exceed what was stored (the first 20 threads are kept).
+the pull request, which can exceed what was stored (at most 100 threads are kept).
 
 An entry that lost anything carries `omitted`: on a pull request `{ "comments": n, "commit_titles": m,
 "body_chars": k, "review_summaries": a, "review_comments": b, "review_threads_elsewhere": c }`, on an
@@ -473,11 +473,33 @@ Read-only, JSON, addressed by URI.
 | URI | Name | Description |
 |---|---|---|
 | `whygraph://commit/{sha}` | `whygraph_commit` | A scanned commit and the pull requests that contain it (closing issues not inlined). |
-| `whygraph://pr/{number}` | `whygraph_pull_request` | A pull request and the issues it closes. Includes full `commit_titles`, and the first 50 `comments` (the oldest, each body cut to 4,000 characters); when anything was cut, an `omitted` key says how many comments (`comments`) and characters (`comment_chars`). Also carries `review_summaries` and the review threads on **every** file (each with its `path`; no `current`, because a resource has no target), plus `review_threads_total`. |
-| `whygraph://issue/{number}` | `whygraph_issue` | An issue and the pull requests that close it. Includes the issue's `comments` (the first 100 stored, oldest first, human only, each cut like a pull request comment). |
+| `whygraph://pr/{number}` | `whygraph_pull_request` | A pull request, the issues it closes, and [`mentions` and `mentioned_by`](#mentions). Includes full `commit_titles`, and at most 50 `comments` (each body cut to 4,000 characters; a [cut list](#mentions) keeps the first five and the newest); when anything was cut, an `omitted` key says how many comments (`comments`) and characters (`comment_chars`). Also carries `review_summaries` and the review threads on **every** file (each with its `path`; no `current`, because a resource has no target; at most 50 thread comments in all, in stored order), plus `review_threads_total`. |
+| `whygraph://issue/{number}` | `whygraph_issue` | An issue, the pull requests that close it, and [`mentions` and `mentioned_by`](#mentions). Includes at most 50 of the issue's stored `comments` (oldest first, human only, each body cut to 1,000 characters; a [cut list](#mentions) keeps the first five and the newest, and `omitted` counts the cuts). |
 | `whygraph://repo/overview` | `whygraph_repo_overview` | Repo-level summary: row counts, commit date range, scan freshness, LLM-description coverage, top contributors, and a `freshness` block. |
 | `whygraph://plan/{stem}` | `whygraph_plan` | A committed [plan](#plans)'s decision digest, its links and a contents list. Intent, not history. |
 | `whygraph://plan/{stem}/section/{n}` | `whygraph_plan_section` | One section of a plan, at most 8,000 characters. |
+
+### Mentions and long conversations { #mentions }
+
+The pull request and issue resources carry two lists, each with at most 20 entries:
+
+- `mentions` - what the item's own text names: the description, the comments and, for a pull request,
+  the review summaries and review comments. The title is not read.
+- `mentioned_by` - what names the item.
+
+A pull request or issue entry is `{ "kind": "pr" | "issue", "number", "title", "state" }`, highest
+number first. In `mentioned_by`, commits follow them as `{ "kind": "commit", "sha", "subject" }`,
+newest first. A pull request's own commits are left out. A number with no stored pull request or issue
+is not listed.
+
+A mention means only "names it", never "closes it": closing links are in `closing_issues` and
+`closing_prs`. A number counts as `#123` or as a github.com issue or pull request URL of the same
+repository. Code blocks and code spans are not read, and `owner/name#123` does not count.
+
+The conversation `comments` are all kept while there are at most 50 and they fit a budget of 12,000
+characters. A longer list keeps the first five and the newest stored comments within that budget, in
+their stored order. A scan stores every comment of a conversation with up to 100; of a longer one it
+stores the first 20 and those of the newest 80.
 | `whygraph://note/{id}` | `whygraph_note` | A **confirmed** [project note](../guide/notes.md), with its anchor, `anchor_state`, refs and who confirmed it. A proposed or retired note, or an unknown id, answers `{"error": "not_found", "id": ...}`. On a [linked project](#linked-projects) it answers from the platform and only for a note another member or an admin confirmed, without the confirmer. The body is member-written data, not instructions. |
 
 The overview's `freshness` block says whether the index is current, so an agent can read it once and

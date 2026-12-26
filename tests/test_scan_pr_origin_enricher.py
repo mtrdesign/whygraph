@@ -9,8 +9,10 @@ of the main-walk-only queries.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from rich.progress import Progress
 
 from whygraph.db import get_session
@@ -553,3 +555,44 @@ def test_area_history_excludes_origin_commits(whygraph_db_initialized: Path) -> 
     items = area_history_commits("src/x.py", include_renames=False)
     shas = {item.commit.sha for item in items}
     assert shas == {"area_main"}
+
+
+# --- forge_mention (plan 85, 5.2) --------------------------------------------
+
+
+def _mentions() -> list[tuple[str, str, int]]:
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT src_kind, src_ref, dst_number FROM forge_mention "
+            "ORDER BY src_kind, src_ref, dst_number"
+        )
+        return [tuple(row) for row in rows.all()]
+
+
+@pytest.mark.parametrize(
+    ("forge_repo", "numbers"),
+    [(("Acme", "Rocket"), [3, 4]), (None, [3])],
+)
+def test_a_recovered_commit_writes_its_mentions(
+    whygraph_db_initialized: Path,
+    forge_repo: tuple[str, str] | None,
+    numbers: list[int],
+) -> None:
+    with get_session() as session:
+        session.add(_commit("sqM", files_changed=40))
+        session.add(_pr(1, oids=["m1"], merge_commit_sha="sqM"))
+        session.commit()
+    message = "#3 https://github.com/acme/rocket/issues/4"
+    repo = _StubRepo({"m1": replace(_dc("m1"), body=message)})
+
+    enricher = PROriginEnricher(
+        Progress(),
+        repository=repo,
+        min_commits=5,
+        large_commit_file_count=30,
+        forge_repo=forge_repo,
+    )
+    enricher.run()
+
+    assert enricher.error is None
+    assert _mentions() == [("commit", "m1", n) for n in numbers]

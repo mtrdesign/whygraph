@@ -34,6 +34,7 @@ from whygraph.chat.tools import (
 from whygraph.core.config import ChatConfig, Config
 from whygraph.db import engine as db_engine
 from whygraph.db import ensure_initialized
+from whygraph.db.forge_links import rebuild_mentions, rebuild_pr_commits
 from whygraph.mcp.evidence import EvidenceResult
 
 # ---------------------------------------------------------------------------
@@ -1533,6 +1534,8 @@ def seeded_history(chat_repo: Path):
                 fetched_at="2026-07-30T00:00:00+00:00",
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
         session.commit()
     return chat_repo
 
@@ -1708,6 +1711,8 @@ def searchable_history(chat_repo: Path):
                 fetched_at="2026-07-30T00:00:00+00:00",
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
         session.commit()
     return chat_repo
 
@@ -1747,6 +1752,81 @@ def test_get_pr_drops_the_stored_trusted_flag(searchable_history: Path) -> None:
 
     assert '"ok"' in raw and '"q"' in raw
     assert "trusted" not in raw
+
+
+def test_get_pr_and_get_issue_carry_mentions_both_ways(
+    searchable_history: Path,
+) -> None:
+    from whygraph.db import get_session
+    from whygraph.db.models import Issue
+
+    with get_session() as session:
+        session.add(
+            Issue(
+                number=39,
+                title="the dropdown resets",
+                body="Fixed by #38?",
+                state="open",
+                created_at="2026-07-01T00:00:00+00:00",
+                updated_at="2026-07-04T00:00:00+00:00",
+                author="dev",
+                html_url="https://example.invalid/issue/39",
+                labels="[]",
+                fetched_at="2026-07-30T00:00:00+00:00",
+            )
+        )
+        session.flush()
+        rebuild_mentions(session.connection())
+        session.commit()
+    registry = ToolRegistry(max_rationale_generations=0)
+
+    pr = _result(registry, "get_pr", number=38)["pull_request"]
+    issue = _result(registry, "get_issue", number=39)["issue"]
+
+    assert pr["mentioned_by"] == [
+        {"kind": "issue", "number": 39, "title": "the dropdown resets", "state": "open"}
+    ]
+    assert [(m["kind"], m["number"]) for m in issue["mentions"]] == [("pr", 38)]
+    assert pr["mentions"] == [] and issue["mentioned_by"] == []
+    keys = list(pr)
+    assert keys.index("mentioned_by") + 1 == keys.index("commit_titles")
+    keys = list(issue)
+    assert keys.index("mentioned_by") + 1 == keys.index("comments")
+
+
+def test_get_pr_keeps_the_newest_comments_under_the_result_cap(
+    searchable_history: Path,
+) -> None:
+    """Plan 85 criterion 6: the newest of 100 comments is never cut away."""
+    from whygraph.db import get_session
+    from whygraph.db.models import PullRequest
+
+    with get_session() as session:
+        row = session.get(PullRequest, 38)
+        row.comments = json.dumps(
+            [
+                {"author": "a", "body": f"{i:03d}".ljust(900, "x"), "created_at": "t"}
+                for i in range(100)
+            ]
+        )
+        session.add(row)
+        session.commit()
+    registry = ToolRegistry(max_rationale_generations=0)
+
+    result = _result(registry, "get_pr", number=38)
+
+    assert RESULT_CUT_KEY not in result
+    pr = result["pull_request"]
+    positions = [int(c["body"][:3]) for c in pr["comments"]]
+    assert positions == [*range(5), *range(92, 100)]
+    assert pr["omitted"]["comments"] == 87
+
+
+@pytest.mark.parametrize("name", ["get_pr", "get_issue"])
+def test_pr_and_issue_specs_name_the_new_keys(name: str) -> None:
+    (spec,) = [s for s in TOOL_SPECS if s.name == name]
+    for phrase in ("`mentions`", "`mentioned_by`", "commits", "newest", "`omitted`"):
+        assert phrase in spec.description
 
 
 def test_find_changes_matches_description_content_case_insensitively(
@@ -2375,6 +2455,35 @@ def _wip(**kwargs) -> dict:
     )
 
 
+@pytest.mark.parametrize(
+    ("refused", "tracked"),
+    [
+        ("[]", True),
+        ('["reviewRequests"]', True),
+        ('["reviewRequests", "statusCheckRollup"]', False),
+        (None, False),
+    ],
+)
+def test_work_in_flight_carries_merge_and_ci_state(
+    in_flight: Path, refused: str | None, tracked: bool
+) -> None:
+    from whygraph.db.models import ForgeCrawlState, PullRequest
+
+    with get_session() as session:
+        session.get(ForgeCrawlState, "pull_request").refused = refused
+        pr = session.get(PullRequest, 412)
+        pr.mergeable, pr.ci_state = "conflicting", "failure" if tracked else None
+
+    result = _wip()
+
+    rows = {r["number"]: r for r in result["pull_requests"]}
+    assert rows[412]["mergeable"] == "conflicting"
+    assert rows[412]["ci_state"] == ("failure" if tracked else None)
+    others = [r for number, r in rows.items() if number != 412]
+    assert others and all(r["mergeable"] is None for r in others)
+    assert ("ci_state" not in result["not_tracked"]) is tracked
+
+
 def test_work_in_flight_lists_open_items_with_idle_time(in_flight: Path) -> None:
     result = _wip()
 
@@ -2386,6 +2495,8 @@ def test_work_in_flight_lists_open_items_with_idle_time(in_flight: Path) -> None
         "team_review_requests",
         "deployments",
         "incidents",
+        # No crawl of forge fields version 4 has read a pull request yet.
+        "ci_state",
     ]
     assert result["summary"] == {
         "open_prs": 3,
@@ -2936,6 +3047,8 @@ def released(chat_repo: Path, monkeypatch: pytest.MonkeyPatch):
         )
         session.add(_issue(20, state="closed", closed_at="2026-03-03T13:00:00Z"))
         session.add(PRIssueLink(pr_number=51, issue_number=20, link_kind="closes"))
+        session.flush()
+        rebuild_pr_commits(session.connection())
         session.commit()
     return SimpleNamespace(root=chat_repo, shas=shas)
 
@@ -3558,3 +3671,80 @@ def test_chat_never_reads_or_proposes_a_team_instruction(
         anchor=PROJECT,
     )
     assert "error" in json.dumps(refused)
+
+
+# ---------------------------------------------------------------------------
+# Releases (plan 85, step 7)
+# ---------------------------------------------------------------------------
+
+
+def _release(tag: str, published_at: str, **kw):
+    from whygraph.db.models.release import Release
+
+    fields = {
+        "tag_name": tag,
+        "name": f"Release {tag}",
+        "body": "notes",
+        "published_at": published_at,
+        "html_url": f"https://example.invalid/releases/{tag}",
+        "fetched_at": "2026-07-30T00:00:00+00:00",
+        **kw,
+    }
+    return Release(**fields)
+
+
+def test_recent_activity_lists_the_newest_releases(seeded_history: Path) -> None:
+    from whygraph.db import get_session
+
+    with get_session() as session:
+        for n in range(1, 8):
+            session.add(_release(f"v{n}", f"2026-07-0{n}T00:00:00Z"))
+        session.add(_release("v8", "2026-07-08T00:00:00Z", body="x" * 1_500))
+
+    result = _result(ToolRegistry(max_rationale_generations=0), "list_recent_activity")
+    keys = list(result)
+    assert keys.index("releases") < keys.index("commits")
+    assert [r["tag"] for r in result["releases"]] == ["v8", "v7", "v6", "v5", "v4"]
+    assert result["releases"][0]["body"] == "x" * 1_000 + "..."
+    assert result["releases"][1] == {
+        "tag": "v7",
+        "name": "Release v7",
+        "published_at": "2026-07-07T00:00:00Z",
+        "prerelease": 0,
+        "body": "notes",
+    }
+
+
+def test_recent_activity_releases_follow_the_window(seeded_history: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from whygraph.db import get_session
+
+    def ago(**delta) -> str:
+        moment = datetime.now(timezone.utc) - timedelta(**delta)
+        return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with get_session() as session:
+        session.add(_release("inside", ago(days=6, hours=23)))
+        session.add(_release("outside", ago(days=7, hours=1)))
+
+    registry = ToolRegistry(max_rationale_generations=0)
+    result = _result(registry, "list_recent_activity", since_days=7)
+    assert [r["tag"] for r in result["releases"]] == ["inside"]
+
+
+def test_compare_refs_attaches_the_release_of_a_tag_end(released) -> None:
+    from whygraph.db import get_session
+
+    with get_session() as session:
+        session.add(_release("v1.1", "2026-03-03T14:00:00Z", body="y" * 2_500))
+
+    result = _compare(from_ref="v1.0", to_ref="v1.1")
+    assert "release" not in result["from"]
+    assert result["to"]["release"] == {
+        "name": "Release v1.1",
+        "date": "2026-03-03T14:00:00Z",
+        "body": "y" * 2_000 + "...",
+    }
+    by_sha = _compare(from_ref="v1.0", to_ref=released.shas[2])
+    assert "release" not in by_sha["to"]

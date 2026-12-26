@@ -17,6 +17,7 @@ import pytest
 
 from whygraph.analyze import CommitEvidence
 from whygraph.db import get_session
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.db.models import Commit, PullRequest
 from whygraph.mcp.evidence import (
     _attribute_squash_origins,
@@ -166,6 +167,8 @@ def _seed_squash_pr(shas: dict[str, str], *, first_seen_ref: str | None = None) 
                 ),
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
 
 
 def test_evidence_attributes_squash_lines_to_origin_commits(
@@ -268,6 +271,8 @@ def test_unenriched_squash_yields_no_pr_origin(
                 commit_titles=f'[{{"oid": "{shas["feat1"]}", "headline": "x"}}]',
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
 
     repo = Repository(tmp_path / "repo")
     target = Target(path="sample.py", line_start=1, line_end=3, qualified_name=None)

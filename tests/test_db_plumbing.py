@@ -33,6 +33,7 @@ SQLMODEL_TABLES = {
     "core_state",
     "discussion_doc",
     "forge_crawl_state",
+    "forge_mention",
     "imported_actor",
     "imported_chat",
     "issue",
@@ -41,6 +42,7 @@ SQLMODEL_TABLES = {
     "note_suggestion",
     "plan",
     "plan_link",
+    "pr_commit",
     "pr_issue_link",
     "pr_origin_skip",
     "project_import",
@@ -48,6 +50,7 @@ SQLMODEL_TABLES = {
     "project_purpose_run",
     "pull_request",
     "rationale_cache",
+    "release",
     "tag",
 }
 

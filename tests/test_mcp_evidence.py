@@ -6,20 +6,24 @@ git repo, so the blame → commit → PR → issue join runs end to end.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Collection
 from pathlib import Path
 
 import pytest
-from sqlmodel import select
+from sqlmodel import Session, col, select
 
 from whygraph.db import get_session
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.db.models import Commit, CommitFileChange, Issue, PRIssueLink, PullRequest
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.evidence import (
     PUSH_NOT_PUSHED,
     PushSplit,
     _commit_dict,
+    _json_list,
+    _linked_prs,
     _pr_dict,
     merge_linked_evidence,
     whygraph_evidence_for,
@@ -105,6 +109,61 @@ def _db_pr(*, number: int, merge_commit_sha: str) -> PullRequest:
     )
 
 
+# ---- _linked_prs over pr_commit ------------------------------------------
+
+
+def _linked_prs_reference(session: Session, sha: str) -> list[PullRequest]:
+    """``_linked_prs`` as it was before ``pr_commit`` (the reference)."""
+    stmt = select(PullRequest).where(
+        (col(PullRequest.merge_commit_sha) == sha)
+        | (col(PullRequest.head_sha) == sha)
+        | (col(PullRequest.commit_titles).like(f"%{sha}%"))
+    )
+    return sorted(
+        (
+            pr
+            for pr in session.exec(stmt).all()
+            if pr.merge_commit_sha == sha
+            or pr.head_sha == sha
+            or any(
+                isinstance(entry, dict) and entry.get("oid") == sha
+                for entry in _json_list(pr.commit_titles)
+            )
+        ),
+        key=lambda pr: pr.number,
+    )
+
+
+def test_linked_prs_answers_like_the_commit_titles_scan(
+    whygraph_db_initialized: Path,
+) -> None:
+    """Plan 85 criterion 1: the same PRs, each once, in the same order."""
+    a, b, c, d, m, sq, merged_head = (ch * 40 for ch in "abcdef1")
+    shapes = {
+        # number: (commit_titles, merge_commit_sha, head_sha)
+        9: ([a, b], m, b),  # head is the last listed commit
+        3: ([c], merged_head, merged_head),  # head equals the merge commit
+        5: ([a, d], sq, d),  # squash-merged
+        7: ([b, d], None, d),  # open
+        8: ([], None, ""),  # nothing to link
+    }
+    with get_session() as session:
+        for number, (oids, merge, head) in shapes.items():
+            pr = _db_pr(number=number, merge_commit_sha=merge)
+            pr.head_sha = head
+            pr.commit_titles = json.dumps([{"oid": o, "headline": "x"} for o in oids])
+            session.add(pr)
+        session.flush()
+        rebuild_pr_commits(session.connection())
+
+    with get_session() as session:
+        for sha in (a, b, c, d, m, sq, merged_head, "9" * 40):
+            got = [pr.number for pr in _linked_prs(session, sha)]
+            assert got == [pr.number for pr in _linked_prs_reference(session, sha)]
+        assert [pr.number for pr in _linked_prs(session, b)] == [7, 9]
+        assert [pr.number for pr in _linked_prs(session, merged_head)] == [3]
+
+
 # ---- _pr_dict serialization ---------------------------------------------
 
 
@@ -160,6 +219,8 @@ def test_evidence_for_joins_commits_prs_and_issues(
         session.add(_db_pr(number=5, merge_commit_sha=newest.sha))
         session.add(_db_issue(number=9))
         session.add(PRIssueLink(pr_number=5, issue_number=9, link_kind="closes"))
+        session.flush()
+        rebuild_pr_commits(session.connection())
 
     monkeypatch.chdir(temp_git_repo)
     result = whygraph_evidence_for(path="sample.py", line_start=1, line_end=3)
@@ -652,6 +713,8 @@ def _seed_pr_world(repo_root: Path) -> tuple[str, str]:
         session.add(pr)
         session.add(_db_issue(number=9))
         session.add(PRIssueLink(pr_number=5, issue_number=9, link_kind="closes"))
+        session.flush()
+        rebuild_pr_commits(session.connection())
     return newest.sha, oldest.sha
 
 
@@ -796,6 +859,8 @@ def test_full_emits_a_shared_pr_once_and_both_items_point_at_it(
         session.add(pr)
         session.add(_db_issue(number=9))
         session.add(PRIssueLink(pr_number=5, issue_number=9, link_kind="closes"))
+        session.flush()
+        rebuild_pr_commits(session.connection())
     monkeypatch.chdir(temp_git_repo)
 
     result = whygraph_evidence_for(

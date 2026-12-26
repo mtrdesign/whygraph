@@ -6,9 +6,10 @@ costs:
 
 * ``whygraph://commit/{sha}`` — a scanned commit and the pull requests
   that contain it.
-* ``whygraph://pr/{number}`` — a pull request and the issues it closes.
-* ``whygraph://issue/{number}`` — an issue and the pull requests that
-  close it.
+* ``whygraph://pr/{number}`` — a pull request, the issues it closes and
+  what it mentions and is mentioned by.
+* ``whygraph://issue/{number}`` — an issue, the pull requests that close it
+  and what it mentions and is mentioned by.
 * ``whygraph://repo/overview`` — counts, scan-freshness timestamps,
   LLM-description coverage, and the top-10 commit authors.
 
@@ -54,7 +55,7 @@ from pathlib import Path
 from typing import Callable
 
 from mcp.server.fastmcp import FastMCP
-from sqlalchemy import func, or_
+from sqlalchemy import Integer, cast, func, or_
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
 
@@ -73,11 +74,14 @@ from whygraph.db.models import (
     Commit,
     CommitFileChange,
     ForgeCrawlState,
+    ForgeMention,
     Issue,
     Milestone,
+    PrCommit,
     PRIssueLink,
     Plan,
     PullRequest,
+    Release,
     Tag,
 )
 from whygraph.scan.authors import is_bot
@@ -110,6 +114,19 @@ _log = logging.getLogger(__name__)
 _DISCUSSION_BODY_MAX_CHARS = 1000
 """Characters of a review summary, review-thread comment or issue comment a
 resource keeps (conversation comments keep :data:`PROSE_BODY_MAX_CHARS`)."""
+
+_MENTIONS_MAX = 20
+"""The most entries of a ``mentions`` or ``mentioned_by`` list."""
+
+_MENTION_SUBJECT_MAX_CHARS = 200
+"""Characters of a commit subject kept in ``mentioned_by``."""
+
+_CONVERSATION_HEAD = 5
+"""Conversation comments kept from the start of a cut list."""
+
+_CONVERSATION_BUDGET_CHARS = 12_000
+"""Body characters a cut conversation keeps, so that Chat's result cap does not
+reach the newest comments."""
 
 _DB_UNSCANNED_MESSAGE = (
     "WhyGraph DB is missing or unscanned — scan from the WhyGraph portal first"
@@ -166,6 +183,40 @@ def _clipped_entries(entries: list, limit: int, max_chars: int) -> tuple[list, i
     return out, clipped
 
 
+def _conversation_entries(
+    entries: list, limit: int, max_chars: int
+) -> tuple[list, int]:
+    """The first few and the newest entries, within a count and a character budget.
+
+    All entries are kept when there are at most ``limit`` and their clipped
+    bodies fit :data:`_CONVERSATION_BUDGET_CHARS`. Otherwise the first
+    :data:`_CONVERSATION_HEAD` are kept, then one unbroken run of the newest;
+    the head and the newest entry stay even when they pass the budget. Stored
+    order, bodies clipped, ``trusted`` dropped; also returns the characters
+    clipped from the kept bodies.
+    """
+    shown = []
+    for entry in entries:
+        kept, chars = _clipped_entries([entry], 1, max_chars)
+        body = kept[0].get("body") if isinstance(kept[0], dict) else None
+        size = len(body) if isinstance(body, str) else 0
+        shown.append((kept[0], chars, size))
+    total = sum(size for _, _, size in shown)
+    if len(shown) > limit or total > _CONVERSATION_BUDGET_CHARS:
+        head = shown[: min(_CONVERSATION_HEAD, limit)]
+        spent = sum(size for _, _, size in head)
+        tail: list = []
+        for item in reversed(shown[len(head) :]):
+            if len(head) + len(tail) >= limit:
+                break
+            if tail and spent + item[2] > _CONVERSATION_BUDGET_CHARS:
+                break
+            tail.append(item)
+            spent += item[2]
+        shown = head + tail[::-1]
+    return [entry for entry, _, _ in shown], sum(chars for _, chars, _ in shown)
+
+
 def _hydrate_threads(raw: str | None) -> tuple[list[dict], int, int]:
     """A PR's stored review threads for a resource: every file, no ``anchor``.
 
@@ -195,7 +246,12 @@ def _hydrate_threads(raw: str | None) -> tuple[list[dict], int, int]:
     return out, cut, clipped
 
 
-def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
+def _hydrate_pr(
+    pr: PullRequest,
+    *,
+    nested: bool = False,
+    mentions: dict[str, list[dict]] | None = None,
+) -> dict:
     """Serialize a :class:`PullRequest` row to a JSON-ready dict.
 
     Parameters
@@ -208,18 +264,22 @@ def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
         row stays compact inside another resource's payload. Direct reads
         of ``whygraph://pr/{number}`` use ``nested=False`` and include them
         decoded as lists.
+    mentions : dict, optional
+        The ``mentions`` and ``mentioned_by`` lists of :func:`_mentions_for`,
+        for a top-level pull request. They go before ``commit_titles``.
 
     Notes
     -----
     The review summaries and the review threads (on every file, without
     the stored ``anchor``; a resource has no target, so no ``current``)
     come **before** ``comments``, so a reader that cuts the payload short
-    (Chat's result cap) drops old conversation comments first. At most
+    (Chat's result cap) reaches them first. At most
     :data:`PR_COMMENTS_MAX` conversation comments (clipped to
     :data:`PROSE_BODY_MAX_CHARS`), review summaries and thread comments (in
     total) are kept, the review bodies clipped to
     :data:`_DISCUSSION_BODY_MAX_CHARS`; ``omitted`` counts what was cut
-    when anything was.
+    when anything was. A cut conversation keeps its first few and its newest
+    comments (:func:`_conversation_entries`), within a character budget.
     """
     payload: dict = {
         "number": pr.number,
@@ -238,6 +298,7 @@ def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
         "author": pr.author,
         "html_url": pr.html_url,
         "labels": _json_list(pr.labels),
+        **(mentions or {}),
     }
     if not nested:
         payload["commit_titles"] = _json_list(pr.commit_titles)
@@ -249,7 +310,7 @@ def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
             pr.review_threads
         )
         comments = _json_list(pr.comments)
-        payload["comments"], clipped = _clipped_entries(
+        payload["comments"], clipped = _conversation_entries(
             comments, PR_COMMENTS_MAX, PROSE_BODY_MAX_CHARS
         )
         omitted = {
@@ -264,7 +325,12 @@ def _hydrate_pr(pr: PullRequest, *, nested: bool = False) -> dict:
     return payload
 
 
-def _hydrate_issue(issue: Issue, *, nested: bool = False) -> dict:
+def _hydrate_issue(
+    issue: Issue,
+    *,
+    nested: bool = False,
+    mentions: dict[str, list[dict]] | None = None,
+) -> dict:
     """Serialize an :class:`Issue` row to a JSON-ready dict.
 
     Parameters
@@ -277,7 +343,11 @@ def _hydrate_issue(issue: Issue, *, nested: bool = False) -> dict:
         ``nested=False`` and add the stored comments: at most
         :data:`PR_COMMENTS_MAX`, each clipped to
         :data:`_DISCUSSION_BODY_MAX_CHARS`, with ``omitted`` counting what
-        was cut when anything was.
+        was cut when anything was. A cut list keeps the first few and the
+        newest comments (:func:`_conversation_entries`).
+    mentions : dict, optional
+        The ``mentions`` and ``mentioned_by`` lists of :func:`_mentions_for`,
+        for a top-level issue. They go before ``comments``.
     """
     payload: dict = {
         "number": issue.number,
@@ -290,10 +360,11 @@ def _hydrate_issue(issue: Issue, *, nested: bool = False) -> dict:
         "author": issue.author,
         "html_url": issue.html_url,
         "labels": _json_list(issue.labels),
+        **(mentions or {}),
     }
     if not nested:
         comments = _json_list(issue.comments)
-        payload["comments"], clipped = _clipped_entries(
+        payload["comments"], clipped = _conversation_entries(
             comments, PR_COMMENTS_MAX, _DISCUSSION_BODY_MAX_CHARS
         )
         omitted = {
@@ -340,6 +411,87 @@ def _closing_prs_for_issue(session: Session, issue_number: int) -> list[PullRequ
         select(PullRequest).where(col(PullRequest.number).in_(pr_numbers))
     ).all()
     return sorted(prs, key=lambda pr: pr.number)
+
+
+def _mention_items(session: Session, numbers, own: int) -> list[dict]:
+    """The stored PRs and issues among ``numbers``, highest number first.
+
+    ``numbers`` is a subquery, so any count of mentions costs two queries. A
+    number with no stored row, and ``own``, take no place under the cap.
+    """
+    items: dict[int, dict] = {}
+    for kind, model in (("issue", Issue), ("pr", PullRequest)):
+        rows = session.exec(
+            select(model.number, model.title, model.state)
+            .where(col(model.number).in_(numbers))
+            .where(model.number != own)
+            .order_by(col(model.number).desc())
+            .limit(_MENTIONS_MAX)
+        ).all()
+        for number, title, state in rows:
+            items[number] = {
+                "kind": kind,
+                "number": number,
+                "title": title,
+                "state": state,
+            }
+    return [items[number] for number in sorted(items, reverse=True)][:_MENTIONS_MAX]
+
+
+def _mentions_for(session: Session, number: int, *, kind: str) -> dict[str, list[dict]]:
+    """What one pull request or issue names, and what names it.
+
+    Parameters
+    ----------
+    session : Session
+        An open session on the project database.
+    number : int
+        The pull request's or issue's number.
+    kind : str
+        ``"pr"`` or ``"issue"``, the item's own kind.
+
+    Returns
+    -------
+    dict[str, list[dict]]
+        ``mentions`` (what the item's own text names) and ``mentioned_by``,
+        each at most :data:`_MENTIONS_MAX` long. Pull requests and issues are
+        ``{kind, number, title, state}``, highest number first; in
+        ``mentioned_by`` the commits follow them as ``{kind, sha, subject}``,
+        newest first. A pull request's ``mentioned_by`` leaves out its own
+        commits.
+    """
+    named = select(ForgeMention.dst_number).where(
+        ForgeMention.src_kind == kind, ForgeMention.src_ref == str(number)
+    )
+    # ``src_ref`` is text, and only a 'pr' or 'issue' row holds a number there.
+    namers = select(cast(ForgeMention.src_ref, Integer)).where(
+        ForgeMention.dst_number == number,
+        col(ForgeMention.src_kind).in_(("pr", "issue")),
+    )
+    mentioned_by = _mention_items(session, namers, number)
+    commits = (
+        select(Commit.sha, Commit.subject)
+        .join(ForgeMention, col(ForgeMention.src_ref) == col(Commit.sha))
+        .where(ForgeMention.src_kind == "commit", ForgeMention.dst_number == number)
+        # ``julianday``: the stored timestamps carry different offsets.
+        .order_by(func.julianday(Commit.committed_at).desc(), col(Commit.sha))
+        .limit(_MENTIONS_MAX - len(mentioned_by))
+    )
+    if kind == "pr":
+        own = select(PrCommit.sha).where(PrCommit.pr_number == number)
+        commits = commits.where(col(Commit.sha).not_in(own))
+    mentioned_by += [
+        {
+            "kind": "commit",
+            "sha": sha,
+            "subject": _clip(subject, _MENTION_SUBJECT_MAX_CHARS),
+        }
+        for sha, subject in session.exec(commits).all()
+    ]
+    return {
+        "mentions": _mention_items(session, named, number),
+        "mentioned_by": mentioned_by,
+    }
 
 
 # ---- linked projects -----------------------------------------------------
@@ -479,7 +631,9 @@ def _pr_resource(number: int) -> dict:
                 return {"error": "not_found", "number": number}
             issues = _closing_issues_for_pr(session, number)
             return {
-                "pull_request": _hydrate_pr(pr),
+                "pull_request": _hydrate_pr(
+                    pr, mentions=_mentions_for(session, number, kind="pr")
+                ),
                 "closing_issues": [
                     _hydrate_issue(issue, nested=True) for issue in issues
                 ],
@@ -509,7 +663,9 @@ def _issue_resource(number: int) -> dict:
                 return {"error": "not_found", "number": number}
             prs = _closing_prs_for_issue(session, number)
             return {
-                "issue": _hydrate_issue(issue),
+                "issue": _hydrate_issue(
+                    issue, mentions=_mentions_for(session, number, kind="issue")
+                ),
                 "closing_prs": [_hydrate_pr(pr, nested=True) for pr in prs],
             }
     except OperationalError as exc:
@@ -544,6 +700,40 @@ is a cheap index the model can scan in one round, and a dozen full paragraphs
 would cost more context than the drill-down calls it replaces."""
 
 
+_RECENT_RELEASES = 5
+"""Releases listed by the recent-activity index, newest first."""
+
+_RECENT_RELEASE_BODY_CHARS = 1_000
+"""Release notes are clipped to this in the recent-activity listing."""
+
+
+def _recent_releases(session: Session, since_days: int | None) -> list[dict]:
+    """The newest releases, those published inside the window when there is one."""
+    rows = session.exec(
+        select(Release).order_by(
+            col(Release.published_at).desc(), col(Release.tag_name)
+        )
+    ).all()
+    if since_days is not None:
+        floor = datetime.now(timezone.utc) - timedelta(days=since_days)
+        # Parsed, not compared as text: GitHub writes "Z", the cutoff "+00:00".
+        rows = [
+            r
+            for r in rows
+            if (published := _parse_ts(r.published_at)) and published >= floor
+        ]
+    return [
+        {
+            "tag": r.tag_name,
+            "name": r.name,
+            "published_at": r.published_at,
+            "prerelease": r.prerelease,
+            "body": _clip(r.body, _RECENT_RELEASE_BODY_CHARS),
+        }
+        for r in rows[:_RECENT_RELEASES]
+    ]
+
+
 def _recent_activity_resource(limit: int = 10, since_days: int | None = None) -> dict:
     """Most recent commits, pull requests, and issues — a scannable index.
 
@@ -574,9 +764,10 @@ def _recent_activity_resource(limit: int = 10, since_days: int | None = None) ->
     Returns
     -------
     dict
-        ``{"limit", "commits", "pull_requests", "issues",
+        ``{"limit", "releases", "commits", "pull_requests", "issues",
         "forge_data_as_of"}``, plus ``"since_days"`` when a window was
-        applied. A category with nothing scanned comes back as an empty
+        applied. ``releases`` holds at most :data:`_RECENT_RELEASES`,
+        whatever ``limit`` is. A category with nothing scanned comes back as an empty
         list rather than being omitted, so the model can tell "none" from
         "not asked". ``forge_data_as_of`` dates the pull request and issue
         lists (see :func:`_forge_data_as_of`).
@@ -620,6 +811,8 @@ def _recent_activity_resource(limit: int = 10, since_days: int | None = None) ->
             return {
                 "limit": limit,
                 **({"since_days": since_days} if since_days is not None else {}),
+                # Before the long lists: a result cut takes the end first.
+                "releases": _recent_releases(session, since_days),
                 "commits": [
                     {
                         "sha": c.sha,
@@ -719,9 +912,9 @@ def _pr_commit_shas(pr: PullRequest) -> set[str]:
 
     The inverse of :func:`whygraph.mcp.evidence._linked_prs`: that function
     asks "which PRs contain this commit", this one asks "which commits does
-    this PR contain". Same three sources — the merge commit, the head commit,
-    and the ``commit_titles`` blob — and the same discipline of comparing
-    ``oid`` exactly rather than scanning the JSON as text.
+    this PR contain", from the PR row itself. Same three sources the
+    ``pr_commit`` table holds — the merge commit, the head commit, and the
+    ``commit_titles`` blob.
     """
     shas = {pr.merge_commit_sha, pr.head_sha}
     shas.update(
@@ -737,17 +930,16 @@ _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 """A full SHA-1 commit id: the only revision text that may reach ``git`` argv."""
 
 _LINK_CHUNK = 100
-"""SHAs per query in :func:`_linked_prs_many` (three bound values each)."""
+"""SHAs (and then PR numbers) per query in :func:`_linked_prs_many`."""
 
 
 def _linked_prs_many(session: Session, shas: set[str]) -> dict[str, list[PullRequest]]:
     """Pull requests per commit, for many commits in a few queries.
 
-    The batched form of :func:`whygraph.mcp.evidence._linked_prs`, with the
-    same three sources (merge commit, head commit, ``commit_titles``): one
-    query per :data:`_LINK_CHUNK` SHAs instead of one per commit, each match
-    confirmed by :func:`_pr_commit_shas` rather than by the ``LIKE`` alone.
-    Only full hex SHAs are looked up, so none needs ``LIKE`` escaping.
+    The batched form of :func:`whygraph.mcp.evidence._linked_prs`, over the
+    same ``pr_commit`` rows: a query per :data:`_LINK_CHUNK` SHAs instead of
+    one per commit, then the PR rows by number. Only full hex SHAs are looked
+    up.
 
     Returns
     -------
@@ -756,24 +948,24 @@ def _linked_prs_many(session: Session, shas: set[str]) -> dict[str, list[PullReq
         contains are absent.
     """
     wanted = sorted(sha for sha in shas if _FULL_SHA.fullmatch(sha))
-    found: dict[int, PullRequest] = {}
+    links: set[tuple[int, str]] = set()
     for start in range(0, len(wanted), _LINK_CHUNK):
         chunk = wanted[start : start + _LINK_CHUNK]
-        stmt = select(PullRequest).where(
-            or_(
-                col(PullRequest.merge_commit_sha).in_(chunk),
-                col(PullRequest.head_sha).in_(chunk),
-                *(col(PullRequest.commit_titles).like(f"%{sha}%") for sha in chunk),
-            )
+        stmt = select(PrCommit.pr_number, PrCommit.sha).where(
+            col(PrCommit.sha).in_(chunk)
         )
+        links.update((number, sha) for number, sha in session.exec(stmt).all())
+    numbers = sorted({number for number, _ in links})
+    found: dict[int, PullRequest] = {}
+    for start in range(0, len(numbers), _LINK_CHUNK):
+        chunk_numbers = numbers[start : start + _LINK_CHUNK]
+        stmt = select(PullRequest).where(col(PullRequest.number).in_(chunk_numbers))
         for pr in session.exec(stmt).all():
             found[pr.number] = pr
-    wanted_set = set(wanted)
     linked: dict[str, list[PullRequest]] = {}
-    for number in sorted(found):
-        pr = found[number]
-        for sha in _pr_commit_shas(pr) & wanted_set:
-            linked.setdefault(sha, []).append(pr)
+    for number, sha in sorted(links):
+        if number in found:
+            linked.setdefault(sha, []).append(found[number])
     return linked
 
 
@@ -1309,11 +1501,11 @@ _WIP_MAX_LIMIT = 50
 """Upper clamp on the per-category ``limit`` of ``get_work_in_flight``."""
 
 _WIP_COMMENT_PAGE = 100
-"""The crawl fetches ``comments(first: 100)``, oldest first: a PR with more
-than this many comments on GitHub (its stored ``comments_total``) may have
-newer comments the crawl never saw, so its last activity falls back to
-``updated_at``. On a row without a total (not re-crawled since plan 62), a
-full page of stored comments is the same signal."""
+"""Comments up to which the crawl stores the whole conversation. A PR with
+more on GitHub (its stored ``comments_total``) keeps only some of them, and a
+row from before forge fields version 4 lacks its newest ones, so its last
+activity falls back to ``updated_at``. On a row without a total (not re-crawled
+since plan 62), a full page of stored comments is the same signal."""
 
 _WIP_NOT_TRACKED = (
     "team_review_requests",
@@ -1323,7 +1515,9 @@ _WIP_NOT_TRACKED = (
 """Fields a lead would ask about that the crawl does not store.
 
 Team review requests are left out of the crawl on purpose: an installation
-token cannot read teams, so only user and bot requests are stored."""
+token cannot read teams, so only user and bot requests are stored. CI state
+joins the list when GitHub did not let the crawl read it
+(:func:`_ci_state_known`)."""
 
 _SQL_IN_CHUNK = 500
 """Batch size for ``IN (...)`` lists, well under SQLite's variable limit."""
@@ -1334,6 +1528,18 @@ def _clamp(value: int | None, default: int, high: int) -> int:
     if value is None:
         return default
     return max(1, min(int(value), high))
+
+
+def _ci_state_known(session: Session) -> bool:
+    """Whether a missing ``ci_state`` means "no checks", not "could not be read".
+
+    The last crawl that read a pull request records the fields GitHub refused
+    to its token; before any crawl of forge fields version 4 there is no list.
+    """
+    state = session.get(ForgeCrawlState, "pull_request")
+    if state is None or state.refused is None:
+        return False
+    return "statusCheckRollup" not in _json_list(state.refused)
 
 
 def _pr_last_activity(pr: PullRequest) -> str:
@@ -1480,8 +1686,10 @@ def _work_in_flight_resource(
     qualify). Issues are attributed by labels only.
 
     Each PR carries its review decision, requested reviewers (users and bots;
-    team requests are not crawled), first review time, assignees, milestone
-    and diff size; each issue its assignees and milestone.
+    team requests are not crawled), first review time, merge and CI state as
+    the last crawl or sweep that read the PR found them, assignees, milestone and diff size; each issue
+    its assignees and milestone. ``not_tracked`` holds ``ci_state`` when the
+    crawl could not read it.
 
     A PR's ``last_activity_at`` is its newest human comment (bot and hidden
     comments are not stored), else ``updated_at``; a PR with more than 100
@@ -1499,6 +1707,9 @@ def _work_in_flight_resource(
     try:
         with get_session() as session:
             forge_as_of = _forge_data_as_of(session)
+            not_tracked = list(_WIP_NOT_TRACKED)
+            if not _ci_state_known(session):
+                not_tracked.append("ci_state")
             prs = session.exec(
                 select(PullRequest).where(col(PullRequest.state) == "open")
             ).all()
@@ -1560,6 +1771,8 @@ def _work_in_flight_resource(
                         "review_decision": pr.review_decision,
                         "review_requests": _str_list(pr.review_requests),
                         "first_review_at": pr.first_review_at,
+                        "mergeable": pr.mergeable,
+                        "ci_state": pr.ci_state,
                         "assignees": _str_list(pr.assignees),
                         "milestone": _milestone_ref(pr.milestone, milestone_titles),
                         "additions": pr.additions,
@@ -1628,7 +1841,7 @@ def _work_in_flight_resource(
             "summary": summary,
             "pull_requests": pr_rows[:limit],
             "issues": issue_rows[:limit],
-            "not_tracked": list(_WIP_NOT_TRACKED),
+            "not_tracked": not_tracked,
             "omitted": omitted,
         }
     )
@@ -1759,6 +1972,23 @@ def _resolve_ref(session: Session, ref: str | None, *, role: str) -> dict:
     )
 
 
+_COMPARE_RELEASE_BODY_CHARS = 2_000
+"""Release notes are clipped to this on a ``compare_refs`` endpoint."""
+
+
+def _attach_release(session: Session, endpoint: dict) -> None:
+    """Add ``release`` to a tag endpoint that has a published release."""
+    if endpoint["kind"] != "tag":
+        return
+    release = session.get(Release, endpoint["ref"])
+    if release is not None:
+        endpoint["release"] = {
+            "name": release.name,
+            "date": release.published_at,
+            "body": _clip(release.body, _COMPARE_RELEASE_BODY_CHARS),
+        }
+
+
 def _compare_refs_resource(
     from_ref: str | None,
     to_ref: str | None = None,
@@ -1795,6 +2025,8 @@ def _compare_refs_resource(
         ``{"from", "to", "total_commits", "not_scanned", "by_area",
         "pull_requests", "issues_closed", "commits", "forge_data_as_of",
         "limit", "omitted"}``, plus a ``"note"`` when something needs saying.
+        ``from`` / ``to`` of a tag with a release also hold ``release``
+        (``name``, ``date``, ``body``).
 
     Raises
     ------
@@ -1818,6 +2050,8 @@ def _compare_refs_resource(
         with get_session() as session:
             start = _resolve_ref(session, from_ref, role="from_ref")
             end = _resolve_ref(session, to_ref, role="to_ref")
+            _attach_release(session, start)
+            _attach_release(session, end)
             if not (
                 _FULL_SHA.fullmatch(start["sha"]) and _FULL_SHA.fullmatch(end["sha"])
             ):
@@ -2632,7 +2866,8 @@ def register(mcp: FastMCP) -> None:
         description=(
             "A pull request and the issues it closes. Includes "
             "`commit_titles`, review summaries, review threads on every "
-            "file, and `comments` (capped, `omitted` counts cuts)."
+            "file, `comments` (capped, `omitted` counts cuts), and "
+            "`mentions` / `mentioned_by` (the numbers it names and what names it)."
         ),
         mime_type="application/json",
     )(_pr_resource)
@@ -2640,8 +2875,9 @@ def register(mcp: FastMCP) -> None:
         "whygraph://issue/{number}",
         name="whygraph_issue",
         description=(
-            "An issue, its comments (capped, `omitted` counts cuts) and the "
-            "pull requests that close it."
+            "An issue, its comments (capped, `omitted` counts cuts), the "
+            "pull requests that close it, and `mentions` / `mentioned_by` "
+            "(the numbers it names and what names it)."
         ),
         mime_type="application/json",
     )(_issue_resource)

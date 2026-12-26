@@ -15,8 +15,9 @@ area, and where the risk is.
   GitHub was last crawled, from `forge_data_as_of`, and pass on any
   `freshness_warning`.
 - **Say what is not tracked.** For anything a tool lists in `not_tracked`
-  (review requests to a team, deployments, incidents), write "not tracked"
-  rather than guessing it from other fields.
+  (review requests to a team, deployments, incidents, CI state), write
+  "not tracked" rather than guessing it from other fields.
+- **A null `mergeable` means unknown**, not mergeable.
 - **Never rank people.** Ownership and workload are facts about the code:
   "two people made 80 % of the commits to `chat`", not "X is the most
   productive". The same holds for `run_project_stats` grouped by author:

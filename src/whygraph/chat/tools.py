@@ -383,7 +383,10 @@ _SPECS: tuple[ToolSpec, ...] = (
         description=(
             "Get one pull request by number — title, body, labels, review "
             "comments, and the issues it closes. PR discussion is usually "
-            "where design intent was actually argued out."
+            "where design intent was actually argued out. "
+            "`mentions` lists the numbers its text names. `mentioned_by` lists "
+            "what names it, commits included. Cut comments keep the first few "
+            "and the newest (`omitted` counts the rest)."
         ),
         parameters={
             "type": "object",
@@ -396,7 +399,10 @@ _SPECS: tuple[ToolSpec, ...] = (
         description=(
             "Get one issue by number — title, body, labels, its discussion, "
             "and the PRs that closed it. Issues carry the original problem "
-            "statement."
+            "statement. "
+            "`mentions` lists the numbers its text names. `mentioned_by` lists "
+            "what names it, commits included. Cut comments keep the first few "
+            "and the newest (`omitted` counts the rest)."
         ),
         parameters={
             "type": "object",
@@ -480,7 +486,9 @@ _SPECS: tuple[ToolSpec, ...] = (
             "shipped / was worked on lately', 'summarize recent progress', "
             "or 'what has the team been doing' — every other history tool "
             "needs an identifier you would have to already know (a SHA, a PR "
-            "number, an exact file path). Returns a compact index — subject "
+            "number, an exact file path). `releases` holds the newest GitHub "
+            "releases (in the window when `since_days` is given). Returns a "
+            "compact index — subject "
             "or title, author, date, a truncated description — then use "
             "get_commit / get_pr / get_issue on the entries that matter. "
             "For what is still OPEN or stuck right now, use get_work_in_flight; "
@@ -513,7 +521,9 @@ _SPECS: tuple[ToolSpec, ...] = (
             "(bot and hidden comments are not stored), else its last update; a "
             "PR with more than 100 comments on GitHub uses the update time. "
             "Drafts are never stale. Each PR carries its review decision, requested "
-            "reviewers, first review time, assignees, milestone and diff size; "
+            "reviewers, first review time, `mergeable` ('conflicting' = merge "
+            "conflict; null = unknown), `ci_state` ('failure' = a failing check; "
+            "null = no checks), assignees, milestone and diff size; "
             "each issue its assignees and milestone. `area` keeps items placed "
             "in a configured area: a PR by its labels, else its changed files "
             "(the first 100), else its commits when they are scanned locally "
@@ -690,7 +700,9 @@ _SPECS: tuple[ToolSpec, ...] = (
             "tried as a tag name, then a commit SHA (7-40 hex), then an ISO "
             "date (YYYY-MM-DD: the last default-branch commit on or before "
             "that day); omit `to_ref` for the newest scanned commit. An "
-            "unknown ref's error lists the newest tags. Not for open work "
+            "unknown ref's error lists the newest tags. A tag end with a "
+            "GitHub release carries `release` (name, date, notes). Not for "
+            "open work "
             "(get_work_in_flight), a recent-activity index without endpoints "
             "(list_recent_activity), or a keyword / path search "
             "(find_changes). Rows past `limit` are counted in `omitted`; "

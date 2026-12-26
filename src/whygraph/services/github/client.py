@@ -27,6 +27,7 @@ from .exceptions import GitHubError
 from .issues import Issues
 from .milestones import Milestones
 from .pull_requests import PullRequests
+from .releases import Releases
 from .token import GH_TOKEN_ENV, token_env
 
 _GITHUB_URL_PATTERNS = (
@@ -119,6 +120,9 @@ class GitHubClient:
     milestones : Milestones
         Reusable listing of every milestone in the repository (cached on
         first access; constructed lazily).
+    releases : Releases
+        Reusable listing of the newest releases in the repository (cached
+        on first access; constructed lazily).
     """
 
     owner: str
@@ -254,3 +258,14 @@ class GitHubClient:
             Iterating it re-lists all milestones, open and closed.
         """
         return Milestones(self.owner, self.name, shell=self.shell)
+
+    @cached_property
+    def releases(self) -> Releases:
+        """Reusable listing of the newest releases in the repository.
+
+        Returns
+        -------
+        Releases
+            Iterating it re-reads them in one request, drafts left out.
+        """
+        return Releases(self.owner, self.name, shell=self.shell)

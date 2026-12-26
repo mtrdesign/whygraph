@@ -248,15 +248,54 @@ def test_the_allowlist_is_a_literal_not_derived() -> None:
         "pull_request",
         "issue",
         "pr_issue_link",
+        "pr_commit",
+        "forge_mention",
         "author",
         "milestone",
         "tag",
+        "release",
     }
     # The two that must never be readable, named explicitly.
     assert "chat_message" not in _ALLOWED_TABLES
     assert "rationale_cache" not in _ALLOWED_TABLES
     assert "project_note" not in _ALLOWED_TABLES
     assert "project_purpose_run" not in _ALLOWED_TABLES
+
+
+def test_commits_can_be_counted_for_each_pull_request(stats_db: Path) -> None:
+    """Plan 85 criterion 3: ``pr_commit`` is readable through ``role``."""
+    conn = sqlite3.connect(stats_db)
+    conn.executemany(
+        "INSERT INTO pr_commit VALUES (?, ?, ?)",
+        [(1, "a1", "commit"), (1, "a2", "commit"), (1, "a2", "head")],
+    )
+    conn.commit()
+    conn.close()
+    result = run_stats_query(
+        "SELECT pr_number, count(*) FROM pr_commit WHERE role = 'commit' "
+        "GROUP BY pr_number",
+        db_path=stats_db,
+    )
+    assert "error" not in result, result
+    assert result["rows"] == [[1, 2]]
+
+
+def test_mentions_are_readable_and_described(stats_db: Path) -> None:
+    conn = sqlite3.connect(stats_db)
+    conn.executemany(
+        "INSERT INTO forge_mention VALUES (?, ?, ?)",
+        [("pr", "1", 5), ("commit", "a1", 5)],
+    )
+    conn.commit()
+    conn.close()
+    result = run_stats_query(
+        "SELECT src_kind, count(*) FROM forge_mention WHERE dst_number = 5 "
+        "GROUP BY src_kind ORDER BY src_kind",
+        db_path=stats_db,
+    )
+    assert "error" not in result, result
+    assert result["rows"] == [["commit", 1], ["pr", 1]]
+    assert "forge_mention - src_kind ('pr'|'issue'|'commit')" in stats_sql._SCHEMA_DOC
 
 
 def test_the_database_is_byte_identical_after_every_hostile_query(
@@ -530,3 +569,8 @@ def test_schema_doc_describes_flag_zero_as_both_populations() -> None:
     assert "already on the main walk" not in rule_one.lower()
     # The discriminator is documented in the commit schema block.
     assert "first_seen_ref" in doc
+
+
+def test_the_schema_names_the_merge_and_ci_columns() -> None:
+    assert "mergeable TEXT NULL" in stats_sql._SCHEMA_DOC
+    assert "ci_state TEXT NULL" in stats_sql._SCHEMA_DOC

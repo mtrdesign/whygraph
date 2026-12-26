@@ -60,22 +60,33 @@ actually run this time, so a Quick rescan counts 3 to 5 phases ("Phase 1 of 4", 
    created or updated since the previous crawl (with a 10-minute overlap) and updates the changed
    ones in place.
 
-    The crawl stores a pull request's description, its first 100 conversation comments (oldest
-    first), the last 30 review summaries and its review threads, and an issue's description and
-    first 100 comments, plus GitHub's totals. Review threads come from a separate **thread pass**
-    that reads the first 20 threads of each pull request and stops when the GitHub rate limit is
-    down to a reserve of 1,000 points, then resumes on the next scan, so a large repository can take
-    several scans to finish. Bot comments and minimized (hidden) comments are not stored, except a
+    It also records the commits of each pull request, and the numbers that pull requests, issues and
+    commit messages [name](chat.md#reading-one-item).
+
+    The crawl stores a pull request's description, its conversation comments, the last 30 review
+    summaries and its review threads, and an issue's description and comments, plus GitHub's totals.
+    A conversation of up to 100 comments is stored whole. A longer one keeps the first 20 and those of
+    the newest 80; what lies between is not stored. For an open pull request the crawl also stores
+    whether it has a merge conflict and, when the token may read it, the state of the checks on its
+    last commit. It stores the newest 100 published
+    [GitHub releases](#releases) too. Review threads come from a separate **thread pass**
+    that reads up to 100 threads of each pull request, 10 comments of each. A pull request's threads
+    are stored only when all of them are read. The pass stops when the GitHub rate limit is down to a
+    reserve of 1,000 points, then resumes on the next scan, so a large repository can take several
+    scans to finish. Bot comments and minimized (hidden) comments are not stored, except a
     bot's or hidden opening comment of a thread a human answered. The first GitHub scan after
-    upgrading to a release that added this re-reads every pull request and issue once. Git-hook
+    upgrading to a release that stores new fields reads every pull request and issue once more.
+    Git-hook
     scans do not run the GitHub crawl, so none of this refreshes from a hook; the portal
     [refreshes it about once an hour](#github-data) instead.
 
     !!! note "Freshness lags"
         GitHub does not move a pull request's update time when a review thread is resolved or
-        unresolved, or when a review-thread comment is edited or hidden, so those changes appear
-        only after the pull request next changes for another reason. Edits to review summaries,
-        new and deleted review comments, and issue comment changes do refresh it.
+        unresolved, when a review-thread comment is edited or hidden, when a check finishes or when a
+        new merge conflict appears. For **open** pull requests the [sweep](#open-pr-sweep) picks those
+        changes up, at most once an hour. For closed and merged ones they appear only after the pull
+        request next changes for another reason. Edits to review summaries, new and deleted review
+        comments, and issue comment changes do move the update time.
 2. **PR-origin recovery** *(optional)* - squash-merge recovery. When a PR was squash-merged, one
    targeted `git fetch` of the PR's original head brings its feature-branch commits into the evidence
    without polluting area history. Needs the network and a GitHub token, so it is skipped without a token and in a git hook scan.
@@ -230,7 +241,8 @@ whose pull requests and issues were last fetched more than **60 minutes** ago. S
 runs, the GitHub data of a project is at most about an hour old.
 
 A GitHub activity run fetches only what changed on GitHub since the last fetch (pull requests,
-issues, their comments and review threads, milestones) and the tags. It never reads the commits or the
+issues, their comments and review threads, milestones, releases) and the tags, and runs the
+[sweep of open pull requests](#open-pr-sweep) when it is due. It never reads the commits or the
 code index and never calls a model, so it is not "the last scan" of the project: the Overview's
 *Scanned N ago* and health state do not follow it.
 
@@ -256,6 +268,37 @@ same kind of run, and nothing is removed.
     The helper exits quietly when it can't find `curl`, so nothing breaks - but nothing rescans
     until the portal's next catch-up. That bites GUI clients (Sourcetree, Tower, JetBrains, VS Code),
     which often launch with a minimal environment. They do not need `whygraph` on the PATH - only `curl`.
+
+#### The sweep of open pull requests { #open-pr-sweep }
+
+A crawl normally reads only what GitHub dates as changed. A resolved review thread, a finished check
+and a new merge conflict change no date. So at the end of a GitHub crawl, when the last sweep is at
+least an hour old, WhyGraph reads the stored open pull requests again that the crawl did not read.
+One sweep reads at most **300**, the longest unread first, so a project with more takes several
+sweeps. The run's summary counts them (`sweep: N open PRs`). A sweep that fails does not fail the
+run; the next crawl tries again.
+
+How fresh an open pull request is:
+
+- **Local portal:** the hourly refresh starts the sweep, so a change is normally visible within about
+  an hour. A **Rescan** inside that hour moves the next refresh, so a change can then take up to about
+  2 hours 15 minutes.
+- **Production:** there is no timer for GitHub data. The sweep runs with the first GitHub run that
+  starts an hour or more after the last sweep, for example from a webhook. A quiet repository waits
+  until then.
+
+A repository with more than 300 open pull requests takes longer.
+
+GitHub works out the merge state only after somebody asks for it, and again after a push to the base
+branch. So right after the first sweep it is unknown for many open pull requests, and a later crawl
+or sweep fills it in. A known value stays while the pull request's last commit is the same.
+
+#### GitHub releases { #releases }
+
+Each crawl reads the newest 100 published releases with their notes. Drafts are left out. A release
+that is deleted on GitHub stays in the project. A release read that fails does not fail the scan: the
+run's summary says `releases: failed`. A new release arrives with the next GitHub run. Chat uses
+releases when you ask about [recent activity or two refs](chat.md#areas-open-work-and-owners).
 
 ### Choosing which hooks to install
 

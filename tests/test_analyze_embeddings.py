@@ -41,6 +41,7 @@ from whygraph.core.config import Config
 from whygraph.core.usage import UsageRecord, UsageScope, use_usage_sink
 from whygraph.db import get_session
 from whygraph.db.bootstrap import alembic_config
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.db.models import Commit, CommitEmbedding, PullRequest
 from whygraph.services.llm import LlmAuthError, LlmError, LlmKeyMissing
 from whygraph.services.llm.embedding import (
@@ -365,6 +366,7 @@ def test_embed_text_puts_the_parts_in_order(project: Project) -> None:
         session.add(commit)
         session.add(_pull_request(7, "Session fixes", merge_commit_sha=_sha(1)))
         session.flush()
+        rebuild_pr_commits(session.connection())
         text = embed_text(session, commit)
     assert text == (
         "Fix the session refresh\n"
@@ -385,6 +387,7 @@ def test_embed_text_names_at_most_three_pull_requests(project: Project) -> None:
         session.add(_pull_request(12, "a fourth", head_sha=_sha(1)))
         session.add(_pull_request(2, "another commit", head_sha=_sha(2)))
         session.flush()
+        rebuild_pr_commits(session.connection())
         text = embed_text(session, commit)
         index = linked_pr_titles(session)
         assert embed_text(session, commit, linked=index) == text

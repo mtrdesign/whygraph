@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -17,12 +19,15 @@ from whygraph.db.models import (
     Milestone,
     PRIssueLink,
     PullRequest,
+    Release,
 )
 from whygraph.scan import github_crawler
 from whygraph.scan.github_crawler import GitHubCrawler
+from whygraph.services.git import CommitSummary
 from whygraph.services.github import GitHubError
 from whygraph.services.github.issue import Issue as IssueDC
 from whygraph.services.github.milestones import Milestone as MilestoneDC
+from whygraph.services.github.releases import Release as ReleaseDC
 from whygraph.core.code_anchor import Anchor
 from whygraph.services.github.pull_request import Comment, Review, ReviewThread
 from whygraph.services.github.pull_request import PullRequest as PullRequestDC
@@ -130,10 +135,13 @@ class FakeThreadPass:
 class FakePRs:
     def __init__(self, prs: list[PullRequestDC]) -> None:
         self.prs = prs  # newest-first
+        self.refused: set[str] = set()
         self.len_calls = 0
         self.iter_calls = 0
         self.since_marks: list[str] = []
         self.by_numbers_calls: list[list[int]] = []
+        self.sweep_calls: list[list[int]] = []
+        self.sweep_fails_after: int | None = None
         self.listing_override: list[tuple[int, str]] | None = None
         self.on_by_numbers = None
         self.threads: dict[int, tuple[ReviewThread, ...] | None] = {}
@@ -154,11 +162,23 @@ class FakePRs:
             return iter(self.listing_override)
         return iter([(p.number, p.updated_at) for p in self.prs])
 
-    def by_numbers(self, numbers):
+    def by_numbers(self, numbers, *, skip_missing=False):
+        if skip_missing:
+            return self._sweep(list(numbers))
         self.by_numbers_calls.append(list(numbers))
         if self.on_by_numbers is not None:
             return self.on_by_numbers(self, list(numbers))
         return iter([p for p in self.prs if p.number in numbers])
+
+    def _sweep(self, numbers):
+        if numbers:  # an empty list sends no request
+            self.sweep_calls.append(numbers)
+        by_number = {p.number: p for p in self.prs}
+        for i, n in enumerate(numbers):
+            if self.sweep_fails_after is not None and i >= self.sweep_fails_after:
+                raise GitHubError("sweep failed")
+            if n in by_number:
+                yield by_number[n]
 
     def review_threads(self, numbers, *, point_floor):
         self.thread_calls.append((list(numbers), point_floor))
@@ -198,6 +218,17 @@ class FakeMilestones:
         return iter(list(self.milestones))
 
 
+class FakeReleases:
+    def __init__(self, releases: list[ReleaseDC]) -> None:
+        self.releases = releases
+        self.error: GitHubError | None = None
+
+    def __iter__(self):
+        if self.error is not None:
+            raise self.error
+        return iter(list(self.releases))
+
+
 class FakeClient:
     def __init__(
         self,
@@ -207,7 +238,9 @@ class FakeClient:
         name="Widgets",
         milestones=(),
         private=False,
+        releases=(),
     ) -> None:
+        self.releases = FakeReleases(list(releases))
         self.private = private
         self.milestones = FakeMilestones(list(milestones))
         self.owner = owner
@@ -655,7 +688,7 @@ def test_forge_fields_round_trip(whygraph_db_initialized: Path) -> None:
         assert (issue.milestone, issue.state_reason) == (4, "COMPLETED")
         assert json.loads(issue.assignees) == ["ann"]
         assert json.loads(issue.comments) == [
-            {"author": "cy", "body": "repro steps", "created_at": T1}
+            {"author": "cy", "body": "repro steps", "created_at": T1, "trusted": False}
         ]
         assert issue.comments_total == 3
 
@@ -734,6 +767,60 @@ def test_milestones_are_relisted_and_absent_ones_deleted(
         assert session.exec(select(Milestone)).all() == []
 
 
+def rel_dc(tag: str, **kw) -> ReleaseDC:
+    base = dict(
+        tag_name=tag,
+        name=f"Release {tag}",
+        body="notes",
+        published_at=T1,
+        prerelease=False,
+        author="ann",
+        html_url=f"https://example.test/releases/{tag}",
+    )
+    base.update(kw)
+    return ReleaseDC(**base)
+
+
+def release_rows() -> dict[str, dict]:
+    with get_session() as session:
+        return {r.tag_name: r.model_dump() for r in session.exec(select(Release)).all()}
+
+
+def test_releases_are_added_and_updated_but_never_deleted(
+    whygraph_db_initialized: Path,
+) -> None:
+    long = "x" * (github_crawler.RELEASE_BODY_STORE_CHARS + 1)
+    client = FakeClient(releases=[rel_dc("v1", body=long), rel_dc("v2", body=None)])
+    c = crawl(client)
+    assert c.error is None
+    assert c.summary == "0 PRs · 0 issues · 0 milestones"
+    rows = release_rows()
+    assert len(rows["v1"]["body"]) == github_crawler.RELEASE_BODY_STORE_CHARS
+    assert rows["v2"]["body"] is None and rows["v2"]["prerelease"] == 0
+    assert states()["release"].repo == "acme/widgets"
+
+    client.releases.releases = [rel_dc("v2", name="renamed", prerelease=True)]
+    assert crawl(client).error is None
+    rows = release_rows()
+    assert set(rows) == {"v1", "v2"}
+    assert rows["v2"]["name"] == "renamed" and rows["v2"]["prerelease"] == 1
+
+
+def test_a_failed_release_read_leaves_the_crawl_ok(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient([pr_dc(1)], releases=[rel_dc("v1")])
+    crawl(client)
+    before, state = release_rows(), states()["release"].model_dump()
+
+    client.releases.error = GitHubError("boom")
+    c = crawl(client)
+    assert c.error is None
+    assert c.summary.endswith("0 milestones · releases: failed")
+    assert release_rows() == before
+    assert states()["release"].model_dump() == state
+
+
 # ---------------------------------------------------------------------------
 # Plan 62: forge fields version 2, ingest rules (R19), the thread pass
 # ---------------------------------------------------------------------------
@@ -758,6 +845,50 @@ def thread(*comments: Comment, path: str = "a.py", anchor=None, total=None):
 def pr_row(number: int) -> PullRequest:
     with get_session() as session:
         return PullRequest(**session.get(PullRequest, number).model_dump())
+
+
+def _listed(oid: str) -> CommitSummary:
+    return CommitSummary(oid, "x", None, None, None)
+
+
+def pr_commit_table() -> list[tuple[int, str, str]]:
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT pr_number, sha, role FROM pr_commit ORDER BY pr_number, sha, role"
+        )
+        return [tuple(row) for row in rows.all()]
+
+
+def test_the_crawl_writes_pr_commit_for_new_and_updated_prs(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(
+        [pr_dc(1, T0, commits=(_listed("a"),), head_sha="a"), pr_dc(2, T0)]
+    )
+    crawl(client)
+    assert pr_commit_table() == [
+        (1, "a", "commit"),
+        (1, "a", "head"),
+        (2, "head2", "head"),
+    ]
+
+    client.pull_requests.prs = [
+        pr_dc(
+            1,
+            T1,
+            commits=(_listed("b"),),
+            head_sha="b",
+            merge_commit_sha="m",
+        ),
+        pr_dc(2, T0),
+    ]
+    crawl(client)
+    assert pr_commit_table() == [
+        (1, "b", "commit"),
+        (1, "b", "head"),
+        (1, "m", "merge"),
+        (2, "head2", "head"),
+    ]
 
 
 def test_v1_state_forces_full_walk_and_rewrite(whygraph_db_initialized: Path) -> None:
@@ -790,7 +921,7 @@ def test_v1_state_forces_full_walk_and_rewrite(whygraph_db_initialized: Path) ->
         assert [x["author"] for x in json.loads(pr_row(n).comments)] == ["ann"]
     with get_session() as session:
         assert json.loads(session.get(Issue, 3).comments)[0]["author"] == "cy"
-    assert {s.fields_version for s in states().values()} == {3}
+    assert {s.fields_version for s in states().values()} == {4}
 
     client.pull_requests.len_calls = 0
     crawl(client)  # v2: incremental again
@@ -856,7 +987,7 @@ def test_ingest_rules_conversation_comments_and_summaries(
     with get_session() as session:
         issue = session.get(Issue, 8)
         assert json.loads(issue.comments) == [
-            {"author": "ann", "body": "same here", "created_at": T1}
+            {"author": "ann", "body": "same here", "created_at": T1, "trusted": False}
         ]
         assert issue.comments_total == 3
 
@@ -1004,7 +1135,7 @@ def test_thread_pass_newest_first_resumes_after_a_stop(
     assert client.pull_requests.thread_calls == [([7, 6, 5, 4, 3, 2, 1], 1000)]
     assert c.summary.endswith(" · threads: 3 PRs synced · 4 PRs pending (rate limit)")
     assert {n for n in stamps if pr_row(n).review_threads_synced} == {7, 6, 5}
-    assert states()["pull_request"].fields_version == 3  # the main crawl is saved
+    assert states()["pull_request"].fields_version == 4  # the main crawl is saved
 
     # next crawl: nothing re-listed, the pass resumes with the pending PRs only
     client.pull_requests.listing_override = []
@@ -1096,7 +1227,7 @@ def trust_client(private: bool, association: str | None, **pr_kw) -> FakeClient:
                 **pr_kw,
             )
         ],
-        issues=[issue_dc(8, comments=(c,), comments_total=1)],
+        issues=[issue_dc(8, comments=(c,), comments_total=1, association=association)],
         private=private,
     )
 
@@ -1174,14 +1305,36 @@ def test_a_bot_pr_is_never_trusted(
     assert pr_row(4).author_trusted == 0
 
 
-def test_issue_rows_get_no_trusted_key(whygraph_db_initialized: Path) -> None:
-    client = trust_client(True, "MEMBER")
-
-    crawl(client)
-
+def issue_row(number: int) -> Issue:
     with get_session() as session:
-        comments = json.loads(session.get(Issue, 8).comments)
-    assert comments == [{"author": "ann", "body": "a human reply", "created_at": T1}]
+        return Issue(**session.get(Issue, number).model_dump())
+
+
+@pytest.mark.parametrize(
+    ("private", "association", "trusted"),
+    [(True, "NONE", True), (False, "NONE", False), (False, "MEMBER", True)],
+)
+def test_issue_rows_follow_the_same_trust_rule(
+    whygraph_db_initialized: Path, private: bool, association: str, trusted: bool
+) -> None:
+    crawl(trust_client(private, association))
+
+    row = issue_row(8)
+    assert row.author_trusted == int(trusted)
+    assert json.loads(row.comments) == [
+        {
+            "author": "ann",
+            "body": "a human reply",
+            "created_at": T1,
+            "trusted": trusted,
+        }
+    ]
+
+
+def test_a_bot_issue_is_never_trusted(whygraph_db_initialized: Path) -> None:
+    crawl(FakeClient(issues=[issue_dc(8, author="ci", author_bot=True)], private=True))
+
+    assert issue_row(8).author_trusted == 0
 
 
 def test_fields_version_2_forces_the_full_walk_and_rewrites_old_rows(
@@ -1206,7 +1359,7 @@ def test_fields_version_2_forces_the_full_walk_and_rewrites_old_rows(
     row = pr_row(3)
     assert row.author_trusted == 1
     assert trusted_flags(row) == [[True], [True]]
-    assert {s.fields_version for s in states().values()} == {3}
+    assert {s.fields_version for s in states().values()} == {4}
 
 
 def test_a_failed_visibility_query_changes_nothing(
@@ -1225,6 +1378,322 @@ def test_a_failed_visibility_query_changes_nothing(
     assert snapshot() == before
     assert client.pull_requests.by_numbers_calls == []
     assert client.pull_requests.thread_calls == []
+
+
+# ---------------------------------------------------------------------------
+# Plan 85: forge fields version 4
+# ---------------------------------------------------------------------------
+
+
+def conversation(total: int, *, bots: tuple[int, ...] = ()) -> dict:
+    """``comments`` / ``newest_comments`` / ``comments_total`` as GitHub answers."""
+    every = [
+        Comment("ann", f"c{i}", T1, bot=i in bots, id=f"id{i}") for i in range(total)
+    ]
+    return {
+        "comments": tuple(every[:100]),
+        "newest_comments": tuple(every[-80:]),
+        "comments_total": total,
+    }
+
+
+def stored_numbers(row) -> list[int]:
+    return [int(c["body"][1:]) for c in json.loads(row.comments)]
+
+
+@pytest.mark.parametrize(
+    ("total", "expected"),
+    [
+        (100, list(range(100))),
+        (101, [*range(20), *range(21, 101)]),
+        (150, [*range(20), *range(70, 150)]),
+    ],
+)
+def test_a_long_conversation_keeps_the_first_20_and_the_newest_80(
+    whygraph_db_initialized: Path, total: int, expected: list[int]
+) -> None:
+    kw = conversation(total)
+    crawl(FakeClient(prs=[pr_dc(1, **kw)], issues=[issue_dc(2, **kw)]))
+
+    assert stored_numbers(pr_row(1)) == expected
+    assert stored_numbers(issue_row(2)) == expected
+    # What a rationale card reads is the same as before.
+    assert stored_numbers(pr_row(1))[:20] == list(range(20))
+    assert set(json.loads(pr_row(1).comments)[0]) == {
+        "author",
+        "body",
+        "created_at",
+        "trusted",
+    }
+
+
+def test_the_first_20_are_human_comments_without_duplicates(
+    whygraph_db_initialized: Path,
+) -> None:
+    """Bots push the head into the range the newest page also holds."""
+    bots = tuple(range(0, 60))
+    crawl(FakeClient(prs=[pr_dc(1, **conversation(130, bots=bots))]))
+
+    # The head is 60..79; the newest page starts at 50.
+    assert stored_numbers(pr_row(1)) == list(range(60, 130))
+
+
+@pytest.mark.parametrize(
+    ("answer", "stored"),
+    [
+        ("MERGEABLE", "mergeable"),
+        ("CONFLICTING", "conflicting"),
+        ("UNKNOWN", None),
+        (None, None),
+    ],
+)
+def test_the_merge_state_of_an_open_pr(
+    whygraph_db_initialized: Path, answer: str | None, stored: str | None
+) -> None:
+    crawl(FakeClient(prs=[pr_dc(1, mergeable=answer)]))
+    assert pr_row(1).mergeable == stored
+
+
+def test_an_unknown_merge_state_keeps_the_value_of_the_same_head(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(1, mergeable="CONFLICTING", head_sha="a")])
+    crawl(client)
+
+    client.pull_requests.prs = [pr_dc(1, T1, mergeable="UNKNOWN", head_sha="a")]
+    crawl(client)
+    assert pr_row(1).mergeable == "conflicting"
+
+    client.pull_requests.prs = [pr_dc(1, T2, mergeable="UNKNOWN", head_sha="b")]
+    crawl(client)
+    assert pr_row(1).mergeable is None
+
+
+def test_a_closed_pr_has_no_merge_state(whygraph_db_initialized: Path) -> None:
+    client = FakeClient(prs=[pr_dc(1, mergeable="MERGEABLE", head_sha="a")])
+    crawl(client)
+    for answer in ("MERGEABLE", "UNKNOWN"):
+        client.pull_requests.prs = [
+            pr_dc(1, T1, state="closed", mergeable=answer, head_sha="a")
+        ]
+        crawl(client)
+        assert pr_row(1).mergeable is None
+
+
+def test_the_ci_state_and_its_refusal_are_stored(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(1, ci_state="FAILURE"), pr_dc(2)])
+    crawl(client)
+    assert (pr_row(1).ci_state, pr_row(2).ci_state) == ("failure", None)
+    assert states()["pull_request"].refused == "[]"
+    assert states()["issue"].refused is None
+
+    client.pull_requests.refused = {"statusCheckRollup"}
+    client.pull_requests.prs = [pr_dc(1, T1), pr_dc(2)]
+    crawl(client)
+    assert pr_row(1).ci_state is None
+    assert states()["pull_request"].refused == '["statusCheckRollup"]'
+
+    # A crawl that read no pull request learned nothing: the list stays.
+    client.pull_requests.refused = set()
+    client.pull_requests.listing_override = []
+    crawl(client)
+    assert states()["pull_request"].refused == '["statusCheckRollup"]'
+
+
+def test_every_thread_the_pass_yields_is_stored(whygraph_db_initialized: Path) -> None:
+    client = FakeClient(prs=[pr_dc(1, review_threads_total=150)])
+    client.pull_requests.threads = {
+        1: tuple(thread(cm("bob", f"t{i}")) for i in range(100))
+    }
+    crawl(client)
+    row = pr_row(1)
+    assert len(json.loads(row.review_threads)) == 100
+    assert (row.review_threads_total, row.review_threads_synced) == (150, 1)
+
+
+# ---------------------------------------------------------------------------
+# Plan 85: the sweep of the open pull requests
+# ---------------------------------------------------------------------------
+
+
+def age_sweep(minutes: int, repo: str | None = None) -> None:
+    """Move the last sweep ``minutes`` into the past."""
+    past = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    with get_session() as session:
+        state = session.get(ForgeCrawlState, "open_sweep")
+        state.crawled_at = past.isoformat()
+        state.repo = repo or state.repo
+        session.add(state)
+
+
+def sweep_client(*prs: PullRequestDC) -> FakeClient:
+    """A crawled client whose next listing returns no pull request."""
+    client = FakeClient(prs=list(prs))
+    crawl(client)
+    assert client.pull_requests.sweep_calls == []
+    client.pull_requests.listing_override = []
+    return client
+
+
+def test_a_sweep_sees_what_does_not_move_updated_at(
+    whygraph_db_initialized: Path,
+) -> None:
+    open_thread = thread(cm("bob", "please change"))
+    client = FakeClient(
+        prs=[
+            pr_dc(1, review_threads_total=1, ci_state="PENDING"),
+            pr_dc(2, state="closed"),
+        ]
+    )
+    client.pull_requests.threads = {1: (open_thread,)}
+    crawl(client)
+    assert json.loads(pr_row(1).review_threads)[0]["resolved"] is False
+
+    client.pull_requests.listing_override = []
+    client.pull_requests.prs = [
+        pr_dc(1, review_threads_total=1, ci_state="FAILURE", mergeable="CONFLICTING")
+    ]
+    client.pull_requests.threads = {1: (replace(open_thread, resolved=True),)}
+    # Not due inside the hour: neither the sweep nor the threads.
+    c = crawl(client)
+    assert client.pull_requests.sweep_calls == []
+    assert "sweep" not in c.summary
+
+    age_sweep(61)
+    c = crawl(client)
+
+    assert c.error is None
+    assert client.pull_requests.sweep_calls == [[1]]
+    assert " · sweep: 1 open PRs" in c.summary
+    row = pr_row(1)
+    assert (row.ci_state, row.mergeable) == ("failure", "conflicting")
+    assert json.loads(row.review_threads)[0]["resolved"] is True
+
+    # Stamped: the next crawl is not due again.
+    crawl(client)
+    assert client.pull_requests.sweep_calls == [[1]]
+
+
+def test_a_full_walk_stamps_the_sweep_without_running_it(
+    whygraph_db_initialized: Path,
+) -> None:
+    crawl(FakeClient(prs=[pr_dc(1)]))
+    stamps = states()
+    assert stamps["open_sweep"].crawled_at == stamps["pull_request"].crawled_at
+    assert stamps["open_sweep"].repo == "acme/widgets"
+
+
+def test_the_sweep_leaves_out_what_the_crawl_has_read(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = sweep_client(pr_dc(3), pr_dc(2), pr_dc(1))
+    client.pull_requests.listing_override = [(2, T0)]
+    age_sweep(61)
+    crawl(client)
+    assert client.pull_requests.by_numbers_calls == [[2]]
+    assert client.pull_requests.sweep_calls == [[1, 3]]
+
+
+def test_a_capped_sweep_rotates(
+    whygraph_db_initialized: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github_crawler, "OPEN_SWEEP_MAX", 2)
+    client = sweep_client(pr_dc(3), pr_dc(2), pr_dc(1))
+    age_sweep(61)
+    c = crawl(client)
+    assert " · sweep: 2 open PRs · 1 not swept (cap)" in c.summary
+    age_sweep(61)
+    crawl(client)
+    assert client.pull_requests.sweep_calls == [[1, 2], [3, 1]]
+
+
+def test_a_failed_sweep_keeps_what_it_read_and_is_tried_again(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = sweep_client(pr_dc(2), pr_dc(1))
+    client.pull_requests.prs = [
+        pr_dc(2, ci_state="SUCCESS"),
+        pr_dc(1, ci_state="SUCCESS"),
+    ]
+    age_sweep(61)
+    before = states()["open_sweep"].crawled_at
+    client.pull_requests.sweep_fails_after = 1
+
+    c = crawl(client)
+
+    assert c.error is None
+    assert "sweep: 1 open PRs · sweep stopped: sweep failed" in c.summary
+    assert (pr_row(1).ci_state, pr_row(2).ci_state) == ("success", None)
+    assert states()["open_sweep"].crawled_at == before
+
+    client.pull_requests.sweep_fails_after = None
+    crawl(client)
+    assert pr_row(2).ci_state == "success"
+    assert states()["open_sweep"].crawled_at > before
+
+
+def test_a_failed_write_of_the_sweep_does_not_fail_the_crawl(
+    whygraph_db_initialized: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = sweep_client(pr_dc(1))
+    age_sweep(61)
+    before = states()["open_sweep"].crawled_at
+
+    def broken(*args, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(github_crawler, "_upsert_prs", broken)
+    c = crawl(client)
+
+    assert c.error is None
+    assert "sweep stopped: database is locked" in c.summary
+    assert states()["open_sweep"].crawled_at == before
+
+
+def test_a_deleted_pr_and_an_empty_sweep_are_complete(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = sweep_client(pr_dc(1))
+    client.pull_requests.prs = []
+    age_sweep(61)
+    before = states()["open_sweep"].crawled_at
+
+    c = crawl(client)
+
+    assert client.pull_requests.sweep_calls == [[1]]
+    assert "sweep" not in c.summary
+    assert states()["open_sweep"].crawled_at > before
+    assert pr_row(1).state == "open"
+
+
+def test_the_sweep_holds_no_session_across_the_network(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = sweep_client(pr_dc(1))
+    age_sweep(61)
+    plain = client.pull_requests._sweep
+
+    def writes_beside(numbers):
+        # Another writer gets through at once while the network is read.
+        conn = sqlite3.connect(whygraph_db_initialized, timeout=0)
+        conn.execute("BEGIN IMMEDIATE")
+        conn.rollback()
+        conn.close()
+        yield from plain(numbers)
+
+    client.pull_requests._sweep = writes_beside
+    assert " · sweep: 1 open PRs" in crawl(client).summary
+
+
+def test_the_sweep_records_a_refusal(whygraph_db_initialized: Path) -> None:
+    client = sweep_client(pr_dc(1))
+    assert states()["pull_request"].refused == "[]"
+    age_sweep(61)
+    client.pull_requests.refused = {"statusCheckRollup"}
+    crawl(client)
+    assert states()["pull_request"].refused == '["statusCheckRollup"]'
 
 
 # ---------------------------------------------------------------------------
@@ -1392,3 +1861,78 @@ def test_a_dropped_index_does_not_fail_the_crawl(
     assert caplog.text.count("could not write the discussion index") == 1
     # Neither the statement nor a parameter: they hold the discussion's text.
     assert "secretword" not in caplog.text and "INSERT" not in caplog.text
+
+
+# ---- forge_mention (plan 85, 5.2) -----------------------------------------
+
+
+def mention_table() -> list[tuple[str, str, int]]:
+    with get_session() as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT src_kind, src_ref, dst_number FROM forge_mention "
+            "ORDER BY src_kind, src_ref, dst_number"
+        )
+        return [tuple(row) for row in rows.all()]
+
+
+def clear_mentions() -> None:
+    with get_session() as session:
+        session.connection().exec_driver_sql("DELETE FROM forge_mention")
+
+
+# The fake client is Acme/Widgets; the URL's letter case differs.
+_URL = "https://github.com/acme/widgets/issues/"
+_OTHER = "https://github.com/acme/other/issues/99"
+
+
+def test_the_crawl_writes_mentions_for_new_and_updated_prs(
+    whygraph_db_initialized: Path,
+) -> None:
+    pr = pr_dc(
+        1,
+        T0,
+        title="not read #90",
+        body=f"#1 is me, see #2 and {_URL}3 not {_OTHER}",
+        comments=(cm("dev", "#4"), cm("ci[bot]", "#91", bot=True)),
+        review_summaries=(Review("dev", "APPROVED", T0, body="#5"),),
+    )
+    client = FakeClient(prs=[pr])
+    crawl(client)
+    assert mention_table() == [("pr", "1", n) for n in (2, 3, 4, 5)]
+
+    client.pull_requests.prs = [pr_dc(1, T1, body="now #6")]
+    crawl(client)
+    assert mention_table() == [("pr", "1", 6)]
+
+
+def test_the_thread_pass_adds_thread_mentions_and_keeps_the_others(
+    whygraph_db_initialized: Path,
+) -> None:
+    client = FakeClient(prs=[pr_dc(1, T0, body="#2", review_threads_total=1)])
+    client.pull_requests.threads = {1: (thread(cm("dev", f"#3 {_URL}4")),)}
+    crawl(client)
+    assert mention_table() == [("pr", "1", n) for n in (2, 3, 4)]
+
+    # A re-read keeps the stored threads, so their mentions stay too.
+    client.pull_requests.prs = [pr_dc(1, T1, body="#5", review_threads_total=1)]
+    client.pull_requests.thread_pass_kw = {"stop_after": 0}
+    crawl(client)
+    assert mention_table() == [("pr", "1", n) for n in (3, 4, 5)]
+
+
+def test_the_crawl_writes_issue_mentions_and_skips_an_unchanged_issue(
+    whygraph_db_initialized: Path,
+) -> None:
+    body = f"#7 is me, {_URL}8 not {_OTHER}"
+    issue = issue_dc(7, T0, title="#90", body=body, comments=(cm("dev", "#9"),))
+    client = FakeClient(issues=[issue])
+    crawl(client)
+    assert mention_table() == [("issue", "7", 8), ("issue", "7", 9)]
+
+    clear_mentions()
+    crawl(client)
+    assert mention_table() == []
+
+    client.issues.issues = [issue_dc(7, T1, body="#10")]
+    crawl(client)
+    assert mention_table() == [("issue", "7", 10)]

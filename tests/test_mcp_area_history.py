@@ -14,6 +14,7 @@ import pytest
 from sqlmodel import select
 
 from whygraph.db import get_session
+from whygraph.db.forge_links import rebuild_pr_commits
 from whygraph.db.models import Commit, CommitFileChange
 from whygraph.mcp.area_history import whygraph_area_history
 from whygraph.mcp.errors import WhyGraphError
@@ -458,6 +459,8 @@ def test_area_history_full_emits_a_shared_pr_once(
                 fetched_at="2025-05-02T00:00:00+00:00",
             )
         )
+        session.flush()
+        rebuild_pr_commits(session.connection())
         session.commit()
 
     result = whygraph_area_history("final.py", limit=2, detail="full")

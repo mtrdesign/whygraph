@@ -12,9 +12,9 @@ refactor-walk).
 Only the squashes that actually lost history are enriched (the *balanced
 gate*, see :func:`_select_candidates`), and the fetch is one targeted
 batched ``git fetch`` carrying only the gated candidates' refspecs — never
-the ``refs/pull/*`` wildcard. No PR↔commit link row is written: the
-association is already carried by the PR's ``commit_titles`` and resolved
-at query time by ``mcp/evidence.py:_linked_prs``.
+the ``refs/pull/*`` wildcard. No PR↔commit link row is written here: the
+association is already in ``pr_commit`` (from the PR's ``commit_titles``) and
+resolved at query time by ``mcp/evidence.py:_linked_prs``.
 
 The recovered commits' diffs and LLM descriptions stay lazy — this crawler
 writes only the ``commit`` row (full message + stats from ``git log``),
@@ -38,6 +38,11 @@ from rich.progress import Progress
 from sqlmodel import col, select
 
 from whygraph.db import get_session
+from whygraph.db.forge_links import (
+    add_mentions,
+    commit_mention_texts,
+    mentioned_numbers,
+)
 from whygraph.db.models.commit import Commit as CommitRow
 from whygraph.db.models.pr_origin_skip import PROriginSkip
 from whygraph.db.models.pull_request import PullRequest
@@ -255,6 +260,9 @@ class PROriginEnricher(Crawler):
         Commit-rich half of the gate (``analyze.pr_origin_min_commits``).
     large_commit_file_count : int
         File-bulk half of the gate (``analyze.large_commit_file_count``).
+    forge_repo : tuple of (str, str) or None, optional
+        The GitHub ``(owner, name)`` of the repository, for the issue and pull
+        URLs a recovered commit's message mentions; ``None`` reads only ``#N``.
     """
 
     def __init__(
@@ -264,11 +272,13 @@ class PROriginEnricher(Crawler):
         repository: Repository,
         min_commits: int,
         large_commit_file_count: int,
+        forge_repo: tuple[str, str] | None = None,
     ) -> None:
         super().__init__("pr-origins", progress, total=None)
         self._repository = repository
         self._min_commits = min_commits
         self._large_commit_file_count = large_commit_file_count
+        self._forge_repo = forge_repo
         self.warning: str | None = None
 
     def work(self) -> None:
@@ -332,6 +342,7 @@ class PROriginEnricher(Crawler):
             scanned_at = datetime.now(timezone.utc).isoformat()
             inserted: set[str] = set()
             unreadable = 0
+            mentions: list[tuple[str, list[int]]] = []
             for cand in candidates:
                 readable = True
                 for oid in cand.new_oids:
@@ -349,6 +360,9 @@ class PROriginEnricher(Crawler):
                         _to_origin_row(dc, scanned_at=scanned_at, number=cand.number)
                     )
                     inserted.add(oid)
+                    texts = commit_mention_texts(subject=dc.subject, body=dc.body)
+                    numbers = mentioned_numbers(texts, repo=self._forge_repo)
+                    mentions.append((oid, numbers))
                 if not readable:
                     unreadable += 1
                     skips.append(_skip(cand, "unreadable_commit"))
@@ -356,6 +370,8 @@ class PROriginEnricher(Crawler):
 
             # Last statements of the session: the write lock is not held
             # across the commit_metadata subprocess calls above.
+            for sha, numbers in mentions:
+                add_mentions(session, "commit", sha, numbers)
             for skip in skips:
                 session.merge(skip)
 

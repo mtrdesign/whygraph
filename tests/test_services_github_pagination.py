@@ -327,6 +327,147 @@ def test_by_numbers_tolerates_forbidden_review_requests() -> None:
     ]
 
 
+_CI = ["repository", "pullRequests", "nodes", 0, "statusCheckRollup"]
+
+
+def test_one_answer_can_carry_both_refusals() -> None:
+    prs = PullRequests("o", "r", shell=_Flaky([_forbidden(_RR, _CI)]))
+    assert [pr.number for pr in prs] == [1, 2]
+    assert prs.refused == {"reviewRequests", "statusCheckRollup"}
+
+
+def test_the_ci_state_is_not_asked_for_again_after_a_refusal() -> None:
+    first = _page("pullRequests", [_node(1)], more=True)
+    errors = [{"type": "FORBIDDEN", "path": _CI, "message": "x"}]
+    refused = ShellError(["gh"], 1, json.dumps({"data": first, "errors": errors}), "")
+    shell = _Flaky(
+        [
+            refused,
+            _page("pullRequests", [_node(2)]),
+            {"repository": {"pr3": _node(3)}},
+        ]
+    )
+    prs = PullRequests("o", "r", shell=shell)
+    assert [pr.number for pr in prs] == [1, 2]
+    assert [pr.number for pr in prs.by_numbers([3])] == [3]
+    asked = ["statusCheckRollup" in shell.query(i) for i in range(3)]
+    assert asked == [True, False, False]
+    assert "mergeable" in shell.query(2)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_an_unexpected_answer_about_the_ci_state_does_not_fail_the_crawl(
+    known: bool,
+) -> None:
+    """Another error shape than the known refusal: asked again, once, without it."""
+    odd = {"type": "FORBIDDEN" if known else None, "message": "statusCheckRollup: no"}
+    failed = ShellError(["gh"], 1, json.dumps({"data": None, "errors": [odd]}), "")
+    shell = _Flaky([failed, _page("pullRequests", [_node(1)])])
+    prs = PullRequests("o", "r", shell=shell)
+    assert [pr.number for pr in prs] == [1]
+    assert prs.refused == {"statusCheckRollup"}
+    assert "statusCheckRollup" not in shell.query(1)
+
+    shell = _Flaky([failed, {"repository": {"pr1": _node(1)}}])
+    prs = PullRequests("o", "r", shell=shell)
+    assert [pr.number for pr in prs.by_numbers([1])] == [1]
+
+    shell = _Flaky([failed, failed])
+    with pytest.raises(GitHubError):
+        [*iter(PullRequests("o", "r", shell=shell))]
+
+
+def test_another_error_beside_ci_data_is_not_blamed_on_the_ci_state() -> None:
+    node = {**_node(1), "statusCheckRollup": {"state": "SUCCESS"}}
+    out = json.dumps(
+        {
+            "data": _page("pullRequests", [node]),
+            "errors": [{"type": "INTERNAL", "path": ["repository"], "message": "x"}],
+        }
+    )
+    shell = _Flaky([ShellError(["gh"], 1, out, "gh: x")])
+    prs = PullRequests("o", "r", shell=shell)
+    with pytest.raises(GitHubError):
+        [*iter(prs)]
+    assert prs.refused == set() and len(shell.cmds) == 1
+
+
+def test_the_version_4_fields_are_asked_for_and_parsed() -> None:
+    for query in (prs_mod._list_query(50), issues_mod._list_query(100)):
+        assert "comments(first: 100)" in query
+        assert "newestComments: comments(last: 80)" in query
+    comment = {
+        "id": "x1",
+        "author": {"__typename": "User", "login": "ann"},
+        "authorAssociation": "MEMBER",
+        "body": "b",
+        "createdAt": MARK,
+    }
+    node = {
+        **_node(7),
+        "newestComments": {"nodes": [comment, None]},
+        "mergeable": "CONFLICTING",
+        "statusCheckRollup": {"state": "PENDING"},
+    }
+    pr = PullRequest.from_graphql_node(node)
+    assert (pr.mergeable, pr.ci_state) == ("CONFLICTING", "PENDING")
+    assert [(c.id, c.association) for c in pr.newest_comments] == [("x1", "MEMBER")]
+    bare = PullRequest.from_graphql_node({**_node(8), "statusCheckRollup": None})
+    assert (bare.mergeable, bare.ci_state, bare.newest_comments) == (None, None, ())
+
+    issue = Issue.from_graphql_node(
+        {
+            **_node(9),
+            "author": {"__typename": "Bot", "login": "ci"},
+            "authorAssociation": "NONE",
+            "newestComments": {"nodes": [comment]},
+        }
+    )
+    assert (issue.author_bot, issue.association) == (True, "NONE")
+    assert [c.id for c in issue.newest_comments] == ["x1"]
+
+
+def _missing(*numbers: int, data: dict, extra: tuple[dict, ...] = ()) -> ShellError:
+    errors = [
+        {"type": "NOT_FOUND", "path": ["repository", f"pr{n}"], "message": "x"}
+        for n in numbers
+    ]
+    out = json.dumps({"data": {"repository": data}, "errors": [*errors, *extra]})
+    return ShellError(["gh"], 1, out, "gh: Could not resolve")
+
+
+def test_by_numbers_skips_a_missing_number_only_when_asked() -> None:
+    data = {"pr1": _node(1), "pr2": None, "pr3": _node(3)}
+
+    def prs(*extra: dict) -> PullRequests:
+        shell = _Flaky([_missing(2, data=data, extra=extra)])
+        return PullRequests("o", "r", shell=shell)
+
+    with pytest.raises(GitHubError):
+        [*prs().by_numbers([1, 2, 3])]
+    got = [p.number for p in prs().by_numbers([1, 2, 3], skip_missing=True)]
+    assert got == [1, 3]
+
+    refused = {
+        "type": "FORBIDDEN",
+        "path": ["repository", "pr1", "statusCheckRollup"],
+        "message": "x",
+    }
+    mixed = prs(refused)
+    assert [p.number for p in mixed.by_numbers([1, 2, 3], skip_missing=True)] == [1, 3]
+    assert mixed.refused == {"statusCheckRollup"}
+
+    other = {"type": "INTERNAL", "path": ["repository"], "message": "x"}
+    with pytest.raises(GitHubError):
+        [*prs(other).by_numbers([1, 2, 3], skip_missing=True)]
+
+
+def test_by_numbers_with_only_missing_numbers_yields_nothing() -> None:
+    shell = _Flaky([_missing(1, 2, data={"pr1": None, "pr2": None})])
+    prs = PullRequests("o", "r", shell=shell)
+    assert [*prs.by_numbers([1, 2], skip_missing=True)] == []
+
+
 def test_issues_never_tolerate_forbidden() -> None:
     shell = _Flaky([_forbidden(_RR)])
     with pytest.raises(GitHubError):
@@ -520,7 +661,7 @@ def test_pr_fields_ask_for_the_new_selections_and_keep_reviews_first_5() -> None
     assert "reviewSummaries: reviews(last: 30" in f
     assert "reviewThreads { totalCount }" in f
     assert (
-        "nodes { author { __typename login } authorAssociation body createdAt "
+        "nodes { id author { __typename login } authorAssociation body createdAt "
         "isMinimized }" in f
     )
     assert (
@@ -833,3 +974,124 @@ def test_thread_pass_parses_anchor_from_the_first_comment_only() -> None:
     assert t.comments_total == 2
     assert (f.path, f.original_line, f.anchor) == ("b.py", None, None)
     assert (lt.path, lt.anchor) == ("c.py", None)
+
+
+# ---------------------------------------------------------------------------
+# Plan 85, 5.8: more than one page of review threads
+# ---------------------------------------------------------------------------
+
+
+def _long(
+    number: int, ids, *, cursor: str | None = None, remaining: int = 5000, others=()
+) -> dict:
+    """One answer: ``number`` with the threads ``ids``, and complete ``others``."""
+    page = _threads_page(list(others), remaining=remaining)
+    page["repository"][f"pr{number}"] = {
+        "number": number,
+        "reviewThreads": {
+            "totalCount": 999,
+            "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+            "nodes": [_thread(f"f{i}.py", id=f"t{i}") for i in ids],
+        },
+    }
+    return page
+
+
+def _thread_run(responses: list, numbers=(7,), floor: int = 0):
+    shell = _Flaky(responses)
+    prs = PullRequests("o", "r", shell=shell)
+    return shell, prs.review_threads(list(numbers), point_floor=floor)
+
+
+def _paths(threads) -> list[str]:
+    return [t.path for t in threads]
+
+
+def test_a_long_pr_is_paged_to_its_end() -> None:
+    shell, run = _thread_run(
+        [
+            _long(7, range(20), cursor="c1"),
+            _long(7, range(20, 40), cursor="c2"),
+            _long(7, range(40, 45)),
+        ]
+    )
+    [(number, threads)] = list(run)
+    assert number == 7
+    assert _paths(threads) == [f"f{i}.py" for i in range(45)]
+    assert len(shell.cmds) == 3
+    assert "pageInfo { hasNextPage endCursor }" in shell.query(0)
+    assert [shell.args(i)["cursor"] for i in (1, 2)] == ["c1", "c2"]
+    assert "reviewThreads(first: 20, after: $cursor)" in shell.query(1)
+    assert "rateLimit" in shell.query(1)
+
+
+def test_a_pr_is_read_up_to_100_threads() -> None:
+    pages = [_long(7, range(i, i + 20), cursor=f"c{i}") for i in range(0, 200, 20)]
+    shell, run = _thread_run(pages)
+    [(_, threads)] = list(run)
+    assert len(threads) == prs_mod.THREAD_MAX_PER_PR == 100
+    assert len(shell.cmds) == 5
+
+
+def test_a_thread_on_two_pages_is_kept_once() -> None:
+    _, run = _thread_run([_long(7, range(20), cursor="c1"), _long(7, range(18, 25))])
+    [(_, threads)] = list(run)
+    assert _paths(threads) == [f"f{i}.py" for i in range(25)]
+
+
+def test_the_short_prs_of_a_batch_come_before_the_long_one() -> None:
+    _, run = _thread_run(
+        [
+            _long(1, range(20), cursor="c1", others=(2, 3)),
+            ShellError(["gh"], 1, "", "gh: bad credentials"),
+        ],
+        numbers=(1, 2, 3),
+    )
+    assert next(run)[0] == 2
+    assert next(run)[0] == 3
+    with pytest.raises(GitHubError, match="bad credentials"):
+        next(run)
+
+
+def test_a_floor_stop_in_the_middle_of_a_pr_leaves_it_pending() -> None:
+    first = _long(1, range(20), cursor="c1", others=(2, 4, 5))
+    first["repository"]["pr3"] = _long(3, range(20), cursor="d1")["repository"]["pr3"]
+    shell, run = _thread_run(
+        [first, _long(1, range(20, 40), cursor="c2", remaining=9)],
+        numbers=(1, 2, 3, 4, 5, 6),
+        floor=10,
+    )
+    assert [n for n, _ in run] == [2, 4, 5]
+    assert run.stopped is True
+    assert run.pending == (1, 3, 6)
+    assert len(shell.cmds) == 2
+
+
+def test_a_follow_up_page_shrinks_on_a_timeout_and_then_skips_the_pr() -> None:
+    shell, run = _thread_run(
+        [_long(7, range(20), cursor="c1"), _gateway(), _long(7, range(20, 30))]
+    )
+    [(_, threads)] = list(run)
+    assert len(threads) == 30
+    assert "first: 10, after: $cursor" in shell.query(2)
+
+    shell, run = _thread_run(
+        [
+            _long(7, range(20), cursor="c1"),
+            _gateway(),
+            _gateway(504),
+            _gateway(),
+            _threads_page([8]),
+        ],
+        numbers=(7,),
+    )
+    assert list(run) == []
+    assert run.skipped == (7,) and run.stopped is False
+    assert "first: 5, after: $cursor" in shell.query(3)
+
+
+def test_a_pr_deleted_between_two_pages_is_not_found() -> None:
+    _, run = _thread_run(
+        [_long(7, range(20), cursor="c1"), _missing(7, data={"pr7": None})]
+    )
+    assert list(run) == [(7, None)]

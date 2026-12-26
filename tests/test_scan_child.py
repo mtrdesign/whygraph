@@ -1152,6 +1152,7 @@ class _ForgeClient:
     class _PRs:
         def __init__(self, prs: list) -> None:
             self._prs = prs
+            self.refused: set[str] = set()
 
         def __len__(self) -> int:
             return len(self._prs)
@@ -1176,6 +1177,7 @@ class _ForgeClient:
         self.pull_requests = self._PRs(prs)
         self.issues = self._Issues()
         self.milestones = ()
+        self.releases = ()
 
     def is_private(self) -> bool:
         return False
@@ -2025,3 +2027,84 @@ def test_a_full_scan_streams_the_code_index_stages_and_the_core_task_waits(
     assert waiting < events.index(cg[-1])
     assert events[-1]["codegraph"]["status"] == "ok"
     assert (repo / ".codegraph" / "codegraph.db").is_file()
+
+
+# --------------------------------------------------------------------------- #
+# The repository the commit writers read mention URLs for (plan 85, 5.2)
+# --------------------------------------------------------------------------- #
+
+
+def test_the_commit_writers_get_the_github_repo_without_a_github_client(
+    isolated_db: Path,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``[scan].forge = off`` and ``--no-remote``: the URL is still parsed."""
+    _git(repo, "remote", "add", "origin", "git@github.com:Acme/Rocket.git")
+    monkeypatch.setenv(
+        "WHYGRAPH_CONFIG_JSON",
+        json.dumps({"whygraph_db": str(isolated_db), "scan": {"forge": "off"}}),
+    )
+    monkeypatch.setattr(core, "_config", None)
+    stubs = _patch_crawlers(monkeypatch)
+
+    status, _, _ = _run(capsys, "--skip-analyze", "--no-remote", "--no-codegraph")
+
+    assert status == 0
+    assert stubs["github"].constructed == 0
+    assert stubs["git"].last_kwargs["forge_repo"] == ("Acme", "Rocket")
+
+
+def test_pr_origin_recovery_gets_the_same_repo(
+    isolated_db: Path,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _git(repo, "remote", "add", "origin", "https://github.com/acme/rocket")
+    stubs = _patch_crawlers(monkeypatch)
+    _with_github(monkeypatch)
+
+    status, _, _ = _run(capsys, "--skip-analyze", "--no-codegraph")
+
+    assert status == 0
+    for name in ("git", "pr-origins"):
+        assert stubs[name].last_kwargs["forge_repo"] == ("acme", "rocket")
+
+
+def test_a_failed_remote_lookup_does_not_fail_the_scan(
+    isolated_db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def _boom(cls, _repo):  # noqa: ANN001
+        raise RuntimeError("no git")
+
+    monkeypatch.setattr(
+        "whygraph.services.github.GitHubClient.for_repository", classmethod(_boom)
+    )
+    stubs = _patch_crawlers(monkeypatch)
+
+    status, _, _ = _run(capsys, "--skip-analyze", "--no-remote", "--no-codegraph")
+
+    assert status == 0
+    assert stubs["git"].last_kwargs["forge_repo"] is None
+
+
+def test_a_hook_like_scan_writes_url_mentions_of_new_commits(
+    isolated_db: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _git(repo, "remote", "add", "origin", "git@github.com:acme/rocket.git")
+    (repo / "b.txt").write_text("b\n")
+    _git(repo, "add", "b.txt")
+    _git(repo, "commit", "-q", "-m", "https://github.com/acme/rocket/pull/7")
+
+    status, _, _ = _run(capsys, "--skip-analyze", "--no-remote", "--no-codegraph")
+
+    assert status == 0
+    with _raw(isolated_db) as conn:
+        rows = conn.execute("SELECT src_kind, dst_number FROM forge_mention").fetchall()
+    assert rows == [("commit", 7)]

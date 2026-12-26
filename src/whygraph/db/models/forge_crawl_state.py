@@ -11,14 +11,16 @@ from whygraph.db.base import WhygraphTable
 class ForgeCrawlState(WhygraphTable, table=True):
     """Where the last complete GitHub crawl of one kind left off.
 
-    One row per kind (``"pull_request"`` or ``"issue"``). The crawler
+    One row per kind. The crawler
     reads it to decide between a full walk and an incremental one, and
     writes it only after every row of that crawl is stored.
 
     Attributes
     ----------
     kind : str
-        ``"pull_request"`` or ``"issue"``. Primary key.
+        ``"pull_request"``, ``"issue"``, ``"milestone"``, ``"release"``, or
+        ``"open_sweep"`` for the last sweep of the open pull requests.
+        Primary key.
     repo : str
         ``owner/name``, case-folded. A different repo forces a full walk.
     watermark : str or None
@@ -32,6 +34,11 @@ class ForgeCrawlState(WhygraphTable, table=True):
     fields_version : int
         The crawler's ``FORGE_FIELDS_VERSION`` when this crawl ran; ``0``
         for a crawl that predates the phase 2 fields.
+    refused : str or None
+        On the ``"pull_request"`` row: JSON list of the optional fields
+        GitHub refused to the token (``"statusCheckRollup"``: CI state is
+        not tracked), as of the last crawl that read a pull request.
+        ``None`` before any did.
     """
 
     kind: str = Field(primary_key=True, sa_type=Text)
@@ -41,3 +48,4 @@ class ForgeCrawlState(WhygraphTable, table=True):
     fields_version: int = Field(
         default=0, sa_column_kwargs={"server_default": text("0")}
     )
+    refused: str | None = Field(default=None, sa_type=Text)

@@ -72,20 +72,21 @@ Tolerate = Callable[[dict], bool]
 """Decides, from a failed call's decoded JSON answer, that it is not a failure."""
 
 
-def forbidden_under(field: str) -> Tolerate:
+def forbidden_under(*fields: str) -> Tolerate:
     """Build a ``tolerate`` predicate for a scoped ``FORBIDDEN`` answer.
 
     Parameters
     ----------
-    field : str
-        A GraphQL field name, e.g. ``"reviewRequests"``.
+    *fields : str
+        GraphQL field names, e.g. ``"reviewRequests"``.
 
     Returns
     -------
     Callable[[dict], bool]
         ``True`` when the answer carries ``data`` and **every** entry of
         its ``errors`` has ``type: FORBIDDEN`` and a ``path`` through
-        ``field``. Any other error, or a mix, is not tolerated.
+        one of ``fields`` (one answer can carry refusals of several). Any
+        other error, or a mix with one, is not tolerated.
     """
 
     def tolerate(payload: dict) -> bool:
@@ -97,7 +98,9 @@ def forbidden_under(field: str) -> Tolerate:
             and all(
                 isinstance(e, dict)
                 and e.get("type") == "FORBIDDEN"
-                and field in (e.get("path") or [])
+                and not set(fields).isdisjoint(
+                    str(part) for part in e.get("path") or []
+                )
                 for e in errors
             )
         )
@@ -233,6 +236,7 @@ def paginate_graphql(
     query_for_size: Callable[[int], str] | None = None,
     tolerate: Tolerate | None = None,
     page_sizes: Sequence[int] = PAGE_SIZES,
+    retry: Callable[[ShellError], bool] | None = None,
 ) -> Iterator[dict]:
     """Yield ``nodes`` from a paginated GraphQL connection.
 
@@ -268,6 +272,10 @@ def paginate_graphql(
     page_sizes : Sequence[int], optional
         Page sizes tried in turn by ``query_for_size``; defaults to
         :data:`PAGE_SIZES` (50, 25, 10).
+    retry : Callable[[ShellError], bool], optional
+        Asked last about a failure that nothing above accepted. ``True``
+        sends the same page again, so the caller must have changed what
+        ``query_for_size`` builds, and must say ``True`` only once.
 
     Notes
     -----
@@ -307,6 +315,8 @@ def paginate_graphql(
                 and size_index + 1 < len(page_sizes)
             ):
                 size_index += 1
+                continue
+            elif retry is not None and retry(exc):
                 continue
             else:
                 detail = exc.stderr.strip() or exc.stdout.strip()

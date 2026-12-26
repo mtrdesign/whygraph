@@ -124,8 +124,10 @@ holds quotes of old rationale cards, so read the current card for those. See the
 Read-only JSON, addressed by URI - handy when you already know the commit, PR, or issue:
 
 - `whygraph://commit/{sha}` - a commit and the PRs that contain it.
-- `whygraph://pr/{number}` - a PR and the issues it closes.
-- `whygraph://issue/{number}` - an issue and the PRs that close it.
+- `whygraph://pr/{number}` - a PR, the issues it closes, and its
+  [mentions](../reference/mcp.md#mentions).
+- `whygraph://issue/{number}` - an issue, the PRs that close it, and its
+  [mentions](../reference/mcp.md#mentions).
 - `whygraph://repo/overview` - repo-level summary: counts, scan freshness, coverage, top contributors.
 - `whygraph://note/{id}` - a confirmed project note.
 - `whygraph://plan/{stem}` and `whygraph://plan/{stem}/section/{n}` - a committed plan's digest and one

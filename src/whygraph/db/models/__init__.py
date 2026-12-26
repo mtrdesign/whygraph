@@ -48,6 +48,7 @@ from whygraph.db.models.core import (
 )
 from whygraph.db.models.discussion_doc import DiscussionDoc
 from whygraph.db.models.forge_crawl_state import ForgeCrawlState
+from whygraph.db.models.forge_mention import ForgeMention
 from whygraph.db.models.imported_actor import ImportedActor
 from whygraph.db.models.imported_chat import ImportedChat
 from whygraph.db.models.issue import Issue
@@ -56,6 +57,7 @@ from whygraph.db.models.note_suggest_run import NoteSuggestRun
 from whygraph.db.models.note_suggestion import NoteSuggestion
 from whygraph.db.models.plan import Plan
 from whygraph.db.models.plan_link import PlanLink
+from whygraph.db.models.pr_commit import PrCommit
 from whygraph.db.models.pr_issue_link import PRIssueLink
 from whygraph.db.models.pr_origin_skip import PROriginSkip
 from whygraph.db.models.project_import import ProjectImport
@@ -63,6 +65,7 @@ from whygraph.db.models.project_note import ProjectNote
 from whygraph.db.models.project_purpose_run import ProjectPurposeRun
 from whygraph.db.models.pull_request import PullRequest
 from whygraph.db.models.rationale_cache import RationaleCache
+from whygraph.db.models.release import Release
 from whygraph.db.models.tag import Tag
 
 __all__ = [
@@ -79,6 +82,7 @@ __all__ = [
     "CoreState",
     "DiscussionDoc",
     "ForgeCrawlState",
+    "ForgeMention",
     "ImportedActor",
     "ImportedChat",
     "Issue",
@@ -87,6 +91,7 @@ __all__ = [
     "NoteSuggestion",
     "Plan",
     "PlanLink",
+    "PrCommit",
     "PRIssueLink",
     "PROriginSkip",
     "ProjectImport",
@@ -94,5 +99,6 @@ __all__ = [
     "ProjectPurposeRun",
     "PullRequest",
     "RationaleCache",
+    "Release",
     "Tag",
 ]

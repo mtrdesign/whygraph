@@ -46,6 +46,15 @@
       "labels": [
         "enhancement"
       ],
+      "mentioned_by": [],
+      "mentions": [
+        {
+          "kind": "issue",
+          "number": 42,
+          "state": "closed",
+          "title": "The sample module is missing"
+        }
+      ],
       "merge_commit_sha": "<sha1>",
       "merged_at": "<time>",
       "number": 7,

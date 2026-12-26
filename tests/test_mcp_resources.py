@@ -18,10 +18,13 @@ from pathlib import Path
 import pytest
 
 from whygraph.db import get_session
+from whygraph.db.forge_links import rebuild_mentions, rebuild_pr_commits
 from whygraph.db.models import Author, Commit, Issue, PRIssueLink, PullRequest
 from whygraph.mcp.errors import WhyGraphError
 from whygraph.mcp.resources import (
+    _clipped_entries,
     _commit_resource,
+    _conversation_entries,
     _issue_resource,
     _pr_resource,
     _repo_overview_resource,
@@ -163,6 +166,8 @@ def test_commit_resource_via_merge_commit_sha(
     with get_session() as session:
         session.add(_db_commit(sha))
         session.add(_db_pr(number=5, merge_commit_sha=sha))
+        session.flush()
+        rebuild_pr_commits(session.connection())
 
     result = _commit_resource(sha)
 
@@ -185,6 +190,8 @@ def test_commit_resource_via_commit_titles_match(
         session.add(_db_commit(sha))
         # No merge_commit_sha / head_sha match — only commit_titles ties them.
         session.add(_db_pr(number=7, commit_titles=commit_titles_blob))
+        session.flush()
+        rebuild_pr_commits(session.connection())
 
     result = _commit_resource(sha)
     assert [pr["number"] for pr in result["linked_prs"]] == [7]
@@ -218,14 +225,16 @@ def test_pr_resource_includes_full_blobs(
 
 
 def test_pr_resource_caps_comments(whygraph_db_initialized: Path) -> None:
-    """80 comments come back as the first 50, long bodies clipped, with ``omitted``."""
+    """80 comments come back as the first 5 and the newest 45, with ``omitted``."""
     comments = [{"author": "a", "body": f"c{i}"} for i in range(80)]
     comments[0]["body"] = "x" * 4100
     with get_session() as session:
         session.add(_db_pr(number=43, comments=json.dumps(comments)))
 
     pr = _pr_resource(43)["pull_request"]
-    assert [c["body"] for c in pr["comments"][1:]] == [f"c{i}" for i in range(1, 50)]
+    assert [c["body"] for c in pr["comments"][1:]] == [
+        f"c{i}" for i in [*range(1, 5), *range(35, 80)]
+    ]
     assert pr["comments"][0]["body"] == "x" * 4000 + "..."
     assert pr["omitted"] == {
         "comments": 30,
@@ -234,6 +243,56 @@ def test_pr_resource_caps_comments(whygraph_db_initialized: Path) -> None:
         "review_comments": 0,
         "review_comment_chars": 0,
     }
+
+
+def _bodies(*sizes: int) -> list[dict]:
+    """Entries whose body starts with its position and has the given length."""
+    return [{"body": f"{i:03d}".ljust(n, "x")} for i, n in enumerate(sizes)]
+
+
+def _positions(entries: list) -> list[int]:
+    return [int(e["body"][:3]) for e in entries]
+
+
+def test_conversation_entries_keeps_all_that_fit() -> None:
+    entries = [{"body": "a", "trusted": True}, "odd", {"body": None}]
+    assert _conversation_entries(entries, 50, 1000) == (
+        [{"body": "a"}, "odd", {"body": None}],
+        0,
+    )
+
+
+def test_conversation_entries_stops_the_newest_run_at_the_budget() -> None:
+    """A big entry ends the walk: no older small one is taken past it."""
+    entries = _bodies(*[100] * 7, 100, 11_000, 900, 900)
+    kept, _ = _conversation_entries(entries, 50, 20_000)
+    assert _positions(kept) == [0, 1, 2, 3, 4, 9, 10]
+    # The budget bounds the count too, even under the count limit.
+    kept, _ = _conversation_entries(_bodies(*[900] * 100), 50, 4000)
+    assert _positions(kept) == [*range(5), *range(92, 100)]
+
+
+def test_conversation_entries_always_keeps_the_head_and_the_newest() -> None:
+    entries = _bodies(*[5000] * 10)
+    kept, clipped = _conversation_entries(entries, 50, 4000)
+    assert _positions(kept) == [0, 1, 2, 3, 4, 9]
+    assert clipped == 6 * 1000
+    assert all(len(e["body"]) == 4003 for e in kept)
+
+
+@pytest.mark.parametrize("limit", [0, 3, 5, 6])
+@pytest.mark.parametrize("count", [2, 5, 6, 30])
+def test_entry_helpers_at_small_limits(limit: int, count: int) -> None:
+    entries = _bodies(*[10] * count)
+
+    first, _ = _clipped_entries(entries, limit, 1000)
+    assert _positions(first) == list(range(min(limit, count)))
+
+    kept, _ = _conversation_entries(entries, limit, 1000)
+    positions = _positions(kept)
+    assert len(positions) == min(limit, count) == len(set(positions))
+    if limit > 5 and count > limit:
+        assert positions == [0, 1, 2, 3, 4, count - 1]
 
 
 def test_pr_resource_no_omitted_when_small(whygraph_db_initialized: Path) -> None:
@@ -426,6 +485,136 @@ def test_issue_resource_carries_comments_and_nested_stays_compact(
     assert direct["omitted"] == {"comments": 10, "comment_chars": 5}
     assert nested["number"] == 56
     assert "comments" not in nested and "omitted" not in nested
+
+
+def _keys_before(payload: dict, key: str) -> list[str]:
+    keys = list(payload)
+    return keys[keys.index(key) - 2 : keys.index(key)]
+
+
+def test_mentions_both_ways_and_key_order(whygraph_db_initialized: Path) -> None:
+    """Plan 85 criterion 5: a PR body, a thread comment and a commit message."""
+    own, other = "a" * 40, "b" * 40
+    with get_session() as session:
+        session.add(_db_issue(number=60))
+        session.add(_db_pr(number=61, body="Part of #60, see #99999."))
+        threaded = _db_pr(
+            number=62,
+            body=None,
+            commit_titles=json.dumps([{"oid": own, "messageHeadline": "h"}]),
+        )
+        threaded.review_threads = json.dumps(
+            [_review_thread("a.py", "is this #60?", "see #61 and #62")]
+        )
+        session.add(threaded)
+        session.add(_db_commit(own, subject="squash (#62)", body="Fixes #60"))
+        session.add(_db_commit(other, subject="follow up", body="Refs #60, #62"))
+        session.flush()
+        rebuild_pr_commits(session.connection())
+        rebuild_mentions(session.connection())
+
+    issue = _issue_resource(60)["issue"]
+    assert issue["mentions"] == []
+    assert issue["mentioned_by"][:2] == [
+        {"kind": "pr", "number": 62, "title": "A pull request", "state": "merged"},
+        {"kind": "pr", "number": 61, "title": "A pull request", "state": "merged"},
+    ]
+    # Commits follow; an issue has no commits of its own to leave out.
+    assert sorted(m["sha"] for m in issue["mentioned_by"][2:]) == [own, other]
+    assert _keys_before(issue, "comments") == ["mentions", "mentioned_by"]
+
+    pr = _pr_resource(62)["pull_request"]
+    assert [(m["kind"], m["number"]) for m in pr["mentions"]] == [
+        ("pr", 61),
+        ("issue", 60),
+    ]
+    # Its own commit names it and is left out.
+    assert pr["mentioned_by"] == [
+        {"kind": "commit", "sha": other, "subject": "follow up"}
+    ]
+    assert _keys_before(pr, "commit_titles") == ["mentions", "mentioned_by"]
+
+    # A number with no stored row is left out.
+    assert [m["number"] for m in _pr_resource(61)["pull_request"]["mentions"]] == [60]
+
+
+def test_mentions_are_empty_lists_and_nested_items_have_none(
+    whygraph_db_initialized: Path,
+) -> None:
+    with get_session() as session:
+        session.add(_db_issue(number=70))
+        session.add(_db_pr(number=71))
+        session.add(PRIssueLink(pr_number=71, issue_number=70, link_kind="closes"))
+
+    pr = _pr_resource(71)
+    issue = _issue_resource(70)
+
+    for item in (pr["pull_request"], issue["issue"]):
+        assert item["mentions"] == [] and item["mentioned_by"] == []
+    for item in (pr["closing_issues"][0], issue["closing_prs"][0]):
+        assert "mentions" not in item and "mentioned_by" not in item
+
+
+def test_mentioned_by_clips_a_long_commit_subject(
+    whygraph_db_initialized: Path,
+) -> None:
+    with get_session() as session:
+        session.add(_db_issue(number=95))
+        session.add(_db_commit("d" * 40, subject="s" * 500, body="#95"))
+        session.flush()
+        rebuild_mentions(session.connection())
+
+    (entry,) = _issue_resource(95)["issue"]["mentioned_by"]
+    assert entry["subject"] == "s" * 200 + "..."
+
+
+def test_mentions_cap_order_and_missing_numbers(
+    whygraph_db_initialized: Path,
+) -> None:
+    """At most 20, highest number first, then commits newest first."""
+    with get_session() as session:
+        # #500-#504 are named and not stored: they take no place under the cap.
+        named = [*range(500, 505), *range(100, 125), 80]
+        session.add(_db_pr(number=80, body=" ".join(f"#{n}" for n in named)))
+        for n in range(100, 125):
+            session.add(_db_issue(number=n))
+        session.add(_db_issue(number=90))
+        for n in range(200, 218):
+            session.add(_db_pr(number=n, body="#90"))
+        # The newest instant is written with an offset that sorts lower as text.
+        for n, when in enumerate(
+            [
+                "2026-01-01T00:00:00+00:00",
+                "2026-03-01T23:00:00+00:00",
+                "2026-03-02T01:00:00+00:00",
+                "2026-03-01T22:00:00-05:00",
+            ]
+        ):
+            session.add(_db_commit(str(n) * 40, committed_at=when, body="#90"))
+        session.flush()
+        rebuild_mentions(session.connection())
+
+    mentions = _pr_resource(80)["pull_request"]["mentions"]
+    assert [m["number"] for m in mentions] == list(range(124, 104, -1))
+
+    mentioned_by = _issue_resource(90)["issue"]["mentioned_by"]
+    assert len(mentioned_by) == 20
+    assert [m["number"] for m in mentioned_by[:18]] == list(range(217, 199, -1))
+    assert [m["sha"][0] for m in mentioned_by[18:]] == ["3", "2"]
+
+
+def test_no_reader_returns_an_issue_trust_flag(whygraph_db_initialized: Path) -> None:
+    from whygraph.mcp.evidence import _issue_dict
+
+    issue = _db_issue(number=97)
+    issue.author_trusted = 1
+    issue.comments = json.dumps(
+        [{"author": "a", "body": "b", "created_at": "t", "trusted": True}]
+    )
+    assert "trusted" not in json.dumps(_issue_dict(issue))
+    with get_session() as session:
+        session.add(issue)
+    assert "trusted" not in json.dumps(_issue_resource(97))
 
 
 def test_issue_resource_not_found(whygraph_db_initialized: Path) -> None:

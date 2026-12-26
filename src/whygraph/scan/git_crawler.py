@@ -38,6 +38,11 @@ from rich.progress import Progress
 from sqlmodel import col, delete, select, update
 
 from whygraph.db import get_session
+from whygraph.db.forge_links import (
+    add_mentions,
+    commit_mention_texts,
+    mentioned_numbers,
+)
 from whygraph.db.models.commit import Commit as CommitRow
 from whygraph.db.models.commit_file_change import CommitFileChange
 from whygraph.db.models.tag import Tag as TagRow
@@ -70,6 +75,9 @@ class GitCrawler(Crawler):
         Shared Progress instance owned by the orchestrator.
     repository : Repository
         The git repository to scan. Walks :attr:`Repository.current_branch`.
+    forge_repo : tuple of (str, str) or None, optional
+        The GitHub ``(owner, name)`` of the repository, for the issue and pull
+        URLs a new commit's message mentions; ``None`` reads only ``#N``.
 
     Attributes
     ----------
@@ -80,9 +88,16 @@ class GitCrawler(Crawler):
         crawl, don't fail it" contract.
     """
 
-    def __init__(self, progress: Progress, *, repository: Repository) -> None:
+    def __init__(
+        self,
+        progress: Progress,
+        *,
+        repository: Repository,
+        forge_repo: tuple[str, str] | None = None,
+    ) -> None:
         super().__init__("git", progress, total=None)
         self._repository = repository
+        self._forge_repo = forge_repo
         self.warning: str | None = None
 
     def work(self) -> None:
@@ -98,6 +113,7 @@ class GitCrawler(Crawler):
             )
             scanned_at = datetime.now(timezone.utc).isoformat()
             inserted = 0
+            mentions: list[tuple[str, list[int]]] = []
             for dc in commits:
                 if dc.sha not in existing_file_changes:
                     file_changes = self._repository.commit_file_changes(dc)
@@ -127,6 +143,9 @@ class GitCrawler(Crawler):
                         )
                     )
                     inserted += 1
+                    texts = commit_mention_texts(subject=dc.subject, body=dc.body)
+                    numbers = mentioned_numbers(texts, repo=self._forge_repo)
+                    mentions.append((dc.sha, numbers))
                 elif file_changes:
                     # Existing commit row but we just computed its file
                     # changes for the first time — backfill the score so
@@ -137,6 +156,11 @@ class GitCrawler(Crawler):
                         existing.refactor_score = score
                         session.add(existing)
                 self.advance(1)
+
+            # After the walk: a write takes the database's write lock, which
+            # must not be held across the per-commit git calls above.
+            for sha, numbers in mentions:
+                add_mentions(session, "commit", sha, numbers)
 
             promoted, demoted = _reconcile_branch_membership(
                 session, default_shas, skip=self._repository.is_shallow

@@ -48,6 +48,9 @@ class Comment:
     association : str or None
         GitHub's ``authorAssociation`` (``OWNER``, ``NONE``, ...); ``None``
         when the query did not ask for it.
+    id : str or None
+        GitHub's node id. Tells the comments of two overlapping pages
+        apart; never stored.
     """
 
     author: str | None
@@ -56,6 +59,7 @@ class Comment:
     bot: bool = False
     minimized: bool = False
     association: str | None = None
+    id: str | None = None
 
     @classmethod
     def from_graphql_node(cls, node: dict) -> "Comment":
@@ -74,6 +78,7 @@ class Comment:
             bot=_is_bot(author),
             minimized=bool(node.get("isMinimized")),
             association=node.get("authorAssociation"),
+            id=node.get("id"),
         )
 
 
@@ -128,6 +133,8 @@ class ReviewThread:
         The thread's comments (first 10), oldest first.
     comments_total : int
         GitHub's comment count for the thread.
+    id : str or None
+        GitHub's node id. Tells the threads of two pages apart; never stored.
     """
 
     path: str
@@ -137,6 +144,7 @@ class ReviewThread:
     anchor: Anchor | None
     comments: tuple[Comment, ...]
     comments_total: int
+    id: str | None = None
 
     @classmethod
     def from_graphql_node(cls, node: dict) -> "ReviewThread":
@@ -166,6 +174,7 @@ class ReviewThread:
         ):
             anchor = anchor_from_diff_hunk(nodes[0].get("diffHunk") or "")
         return cls(
+            id=node.get("id"),
             path=node.get("path") or "",
             original_line=node.get("originalLine"),
             resolved=bool(node.get("isResolved")),
@@ -222,7 +231,10 @@ class PullRequest:
     closing_issue_numbers : tuple[int, ...]
         Issue numbers this PR claims to close.
     comments : tuple[Comment, ...]
-        Issue-style comments on the PR (capped server-side at 100).
+        The first 100 issue-style comments on the PR, oldest first.
+    newest_comments : tuple[Comment, ...]
+        The newest 80 of them, oldest first; for a PR with fewer comments
+        the two overlap.
     milestone : int or None
         Milestone number, ``None`` when the PR has none.
     assignees : tuple[str, ...]
@@ -242,6 +254,13 @@ class PullRequest:
         Paths of the changed files (first 100).
     additions, deletions, changed_files : int or None
         GitHub's size counters.
+    mergeable : str or None
+        GitHub's ``mergeable``: ``MERGEABLE``, ``CONFLICTING`` or
+        ``UNKNOWN`` (GitHub has not computed it yet).
+    ci_state : str or None
+        The combined state of the head commit's checks and statuses
+        (``SUCCESS``, ``FAILURE``, ``PENDING``, ``ERROR``, ``EXPECTED``);
+        ``None`` when it has none, or when the token may not read them.
     """
 
     number: int
@@ -278,6 +297,9 @@ class PullRequest:
     comments_total: int = 0
     association: str | None = None
     author_bot: bool = False
+    newest_comments: tuple[Comment, ...] = ()
+    mergeable: str | None = None
+    ci_state: str | None = None
 
     @classmethod
     def from_graphql_node(cls, node: dict) -> "PullRequest":
@@ -395,4 +417,9 @@ class PullRequest:
             comments_total=int((node.get("comments") or {}).get("totalCount") or 0),
             association=node.get("authorAssociation"),
             author_bot=_is_bot(author),
+            newest_comments=tuple(
+                Comment.from_graphql_node(c) for c in _nodes(node, "newestComments")
+            ),
+            mergeable=node.get("mergeable"),
+            ci_state=(node.get("statusCheckRollup") or {}).get("state"),
         )

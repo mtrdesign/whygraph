@@ -32,6 +32,15 @@
       "labels": [
         "bug"
       ],
+      "mentioned_by": [
+        {
+          "kind": "pr",
+          "number": 7,
+          "state": "merged",
+          "title": "Add the sample module"
+        }
+      ],
+      "mentions": [],
       "number": 42,
       "state": "closed",
       "title": "The sample module is missing",

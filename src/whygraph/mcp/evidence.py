@@ -37,7 +37,14 @@ from whygraph.core.remote import RemoteError, RemoteProject, platform_block
 from whygraph.core.safe_paths import UnsafePathError, check_inside
 from whygraph.core.usage import usage_blocked
 from whygraph.db import get_session
-from whygraph.db.models import Commit, CommitFileChange, Issue, PRIssueLink, PullRequest
+from whygraph.db.models import (
+    Commit,
+    CommitFileChange,
+    Issue,
+    PrCommit,
+    PRIssueLink,
+    PullRequest,
+)
 from whygraph.scan.refactor_score import BORING_THRESHOLD
 from whygraph.services.git import BlameHunk, GitError, Repository
 
@@ -125,8 +132,9 @@ The rest is cut (marked with ``...``) and counted in that entry's
 PR_COMMENTS_MAX = 50
 """Entries of one discussion list an agent-facing PR or issue keeps.
 
-The scan stores GitHub's first 100 conversation comments; the
-``whygraph://pr/{n}`` resource keeps the first 50. The same number bounds
+The scan stores up to 100 conversation comments (the first 20 and the newest
+80 of a longer conversation); the
+``whygraph://pr/{n}`` resource keeps at most 50. The same number bounds
 a PR's review summaries and its review-thread comments (in total), and an
 issue's comments, in :func:`_pr_dict` / :func:`_issue_dict` and the
 resources.
@@ -237,39 +245,24 @@ def _json_list(raw: str | None) -> list:
     return parsed if isinstance(parsed, list) else []
 
 
-def _commit_titles_contain_oid(raw: str, sha: str) -> bool:
-    """Return whether ``raw`` (a PR's ``commit_titles`` JSON) lists ``sha``.
-
-    Compares the ``oid`` of each entry exactly — a substring scan of the
-    JSON blob could false-match a SHA appearing in another field.
-    """
-    for entry in _json_list(raw):
-        if isinstance(entry, dict) and entry.get("oid") == sha:
-            return True
-    return False
-
-
 def _linked_prs(session: Session, sha: str) -> list[PullRequest]:
-    """Pull requests that contain commit ``sha``.
+    """Pull requests that contain commit ``sha``, by number.
 
     A PR contains the commit when its ``merge_commit_sha`` or ``head_sha``
-    matches, or when the commit appears in the PR's ``commit_titles``. The
-    ``LIKE`` only narrows candidates in SQL; ``_commit_titles_contain_oid``
-    confirms the match by parsing the JSON.
+    matches, or when the commit appears in the PR's ``commit_titles``; the
+    ``pr_commit`` table holds all three. The sub-select returns a PR once,
+    also when the commit has more than one role in it.
     """
-    stmt = select(PullRequest).where(
-        (col(PullRequest.merge_commit_sha) == sha)
-        | (col(PullRequest.head_sha) == sha)
-        | (col(PullRequest.commit_titles).like(f"%{sha}%"))
+    stmt = (
+        select(PullRequest)
+        .where(
+            col(PullRequest.number).in_(
+                select(PrCommit.pr_number).where(PrCommit.sha == sha)
+            )
+        )
+        .order_by(col(PullRequest.number))
     )
-    matched = [
-        pr
-        for pr in session.exec(stmt).all()
-        if pr.merge_commit_sha == sha
-        or pr.head_sha == sha
-        or _commit_titles_contain_oid(pr.commit_titles, sha)
-    ]
-    return sorted(matched, key=lambda pr: pr.number)
+    return list(session.exec(stmt).all())
 
 
 def _linked_issues(session: Session, prs: list[PullRequest]) -> list[Issue]:

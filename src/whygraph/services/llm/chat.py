@@ -510,7 +510,9 @@ def make_chat_client(
 ) -> ChatClient:
     """Construct a :class:`ChatClient` for a provider tag.
 
-    ``openai`` / ``deepseek`` / ``openrouter`` all resolve to
+    ``openai`` resolves to
+    :class:`~whygraph.services.llm.openai_responses.OpenAIResponsesAdapter`;
+    ``deepseek`` and ``openrouter`` resolve to
     :class:`~whygraph.services.llm.openai_chat.OpenAIChatAdapter` with the
     matching ``base_url`` + key; ``anthropic`` resolves to
     :class:`~whygraph.services.llm.anthropic_chat.AnthropicChatAdapter`.
@@ -547,6 +549,7 @@ def make_chat_client(
     # a module-level import would be circular.
     from .anthropic_chat import AnthropicChatAdapter
     from .openai_chat import OpenAIChatAdapter
+    from .openai_responses import OpenAIResponsesAdapter
 
     wiring = _CHAT_WIRING.get(provider)
     if wiring is None:
@@ -570,7 +573,8 @@ def make_chat_client(
     # OpenAI's own config carries a user-settable base_url; the two
     # compat providers pin theirs in the wiring table.
     base_url = wiring.base_url or getattr(section, "base_url", None)
-    return OpenAIChatAdapter(
+    adapter = OpenAIResponsesAdapter if provider == "openai" else OpenAIChatAdapter
+    return adapter(
         provider=provider,
         model=resolved_model,
         api_key=section.api_key,

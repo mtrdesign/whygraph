@@ -205,3 +205,32 @@ __all__ = [
     "anthropic_usage_fields",
     "openai_usage_fields",
 ]
+
+
+def openai_responses_usage_fields(usage: Any) -> UsageFields:
+    """Normalize a Responses API ``usage`` block to the ledger meaning.
+
+    ``input_tokens`` already includes cached tokens, so it is taken as is.
+
+    Parameters
+    ----------
+    usage : Any
+        A ``ResponseUsage`` from the ``openai`` SDK (or a stand-in);
+        ``None`` yields all-``None`` fields.
+
+    Returns
+    -------
+    UsageFields
+        The normalized usage; OpenAI reports no cost.
+    """
+    details = _field(usage, "input_tokens_details")
+    return {
+        "input_tokens": _int(_field(usage, "input_tokens")),
+        "output_tokens": _int(_field(usage, "output_tokens")),
+        "cache_read_tokens": _int(_field(details, "cached_tokens")),
+        "cache_write_tokens": _int(_field(details, "cache_write_tokens")),
+        "reasoning_tokens": _int(
+            _field(_field(usage, "output_tokens_details"), "reasoning_tokens")
+        ),
+        "cost_usd": None,
+    }

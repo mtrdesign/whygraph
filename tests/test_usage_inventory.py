@@ -9,7 +9,8 @@ would miss:
     ``record_usage(`` call before the next provider call and before anything
     parses the answer;
 (b) raw provider SDK calls (``messages.create`` / ``messages.stream`` /
-    ``chat.completions.create`` / ``embeddings.create`` / Ollama's
+    ``chat.completions.create`` / ``responses.create`` /
+    ``embeddings.create`` / Ollama's
     ``_client.chat`` and ``_client.embed``) appear only in the adapters
     under ``services/llm/``;
 (c) the client ports expose no public method beyond the three metered ones
@@ -148,7 +149,7 @@ def _is_raw_sdk_call(call: ast.Call) -> bool:
         return False
     inner = func.value
     if func.attr in ("create", "stream") and isinstance(inner, ast.Attribute):
-        return inner.attr in ("messages", "completions", "embeddings")
+        return inner.attr in ("messages", "completions", "embeddings", "responses")
     if func.attr == "chat" and isinstance(inner, ast.Attribute):
         return inner.attr == "_client"  # Ollama's client.chat(...)
     if func.attr == "embed":  # Ollama's client.embed(...), held as `_client`

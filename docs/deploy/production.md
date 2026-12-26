@@ -134,16 +134,9 @@ Developer settings, GitHub Apps, New GitHub App.
 | Request user authorization (OAuth) during installation | On |
 | Redirect on update | On, so configuring the installation returns to the portal too |
 | Webhook | Active, URL `<your base URL>/github/webhook`, with a secret of **at least 32 characters** (`openssl rand -hex 32`) |
-| Repository permissions | **Contents**, **Metadata**, **Pull requests** and **Issues**, all **read-only**. Nothing else, and no account permissions |
+| Repository permissions | **Contents**, **Metadata**, **Pull requests** and **Issues**, plus **Checks** and **Commit statuses** for the [CI state](#ci-state) of pull requests, all **read-only**. Nothing else, and no account permissions |
 | Subscribe to events | **Push**, **Repository**, **Pull request**, **Pull request review**, **Issue comment**, **Pull request review comment**, **Issues** and **Milestone**. GitHub always sends the installation events, which the portal uses too. All but the first two refresh pull request, issue, review, comment and milestone data, and a tag push refreshes tags, with at most one run per project every five minutes |
 | Where can this GitHub App be installed? | **Any account**, so that people can install it on their own GitHub organizations |
-
-!!! note "CI state is not tracked in production"
-    Reading the checks of a pull request needs the **Checks** and **Commit statuses** permissions.
-    Granting them on GitHub alone changes nothing: the portal asks for each installation token with the
-    four permissions above, so a change to WhyGraph's code is needed too. Until then
-    [`get_work_in_flight`](../guide/chat.md#areas-open-work-and-owners) lists `ci_state` as not
-    tracked. Do not add the permissions for this. There is also no new webhook event to subscribe to.
 
 Then, on the app's page, **generate a client secret** and **generate a private key** (GitHub downloads
 a `.pem` file). The portal needs five values, and **all five are required in production**: without
@@ -163,6 +156,22 @@ read once at start; the private key must be an unencrypted RSA key, and a webhoo
 installation token **scoped to the one repository** and to read-only access, valid for at most an
 hour. A scan gets that token through a file only it can read, and nothing else in the instance
 holds it. See the [security model](../portal/security.md#production-mode).
+
+### CI state of pull requests { #ci-state }
+
+Reading the checks of a pull request needs the **Checks** and **Commit statuses** permissions. Both are
+optional: without them everything else works, and
+[`get_work_in_flight`](../guide/chat.md#areas-open-work-and-owners) lists `ci_state` as not tracked.
+
+To add them to an app that you created for an earlier release:
+
+1. On the app's page on GitHub, open **Permissions & events**, set both to **Read-only** and save.
+2. The owner of each account that installed the app approves the new permissions on GitHub. Until then
+   the projects of that account work as before, without the CI state.
+3. The next scan that reads GitHub data picks the CI state up. You do not import the project again.
+
+There is no webhook event to subscribe to for this, so a finished check becomes visible with the next
+[sweep of open pull requests](../guide/scanning.md#open-pr-sweep).
 
 ## The compose bundle
 

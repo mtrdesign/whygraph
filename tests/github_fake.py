@@ -96,6 +96,8 @@ APP_PERMISSIONS: dict[str, str] = {
     "metadata": "read",
     "pull_requests": "read",
     "issues": "read",
+    "checks": "read",
+    "statuses": "read",
 }
 """What the fake app is granted; a token may ask for a subset."""
 
@@ -143,6 +145,7 @@ class FakeInstallation:
     account_type: str = "User"
     suspended: bool = False
     repository_selection: str = "selected"
+    permissions: dict[str, str] = field(default_factory=lambda: dict(APP_PERMISSIONS))
 
 
 @dataclass
@@ -503,7 +506,7 @@ class FakeGitHub:
             self.installation_tokens[token] = _InstallationToken(
                 inst.id,
                 ids,
-                dict(APP_PERMISSIONS),
+                dict(inst.permissions),
                 self.now() + (self.installation_token_ttl if ttl is None else ttl),
             )
             return token
@@ -1060,9 +1063,9 @@ class FakeGitHub:
                         "exist or is not accessible to the parent installation."
                     },
                 )
-        permissions = data.get("permissions") or dict(APP_PERMISSIONS)
+        permissions = data.get("permissions") or dict(inst.permissions)
         if not isinstance(permissions, dict) or any(
-            APP_PERMISSIONS.get(k) != v for k, v in permissions.items()
+            inst.permissions.get(k) != v for k, v in permissions.items()
         ):
             return httpx.Response(
                 422,

@@ -51,6 +51,7 @@ from whygraph.services.git.credentials import GITHUB_URL_ENV
 from whygraph.portal.github_app import (
     APP_ENV_VARS,
     INSTALLATION_PERMISSIONS,
+    OPTIONAL_PERMISSIONS,
     GitHubAccessLost,
     GitHubApp,
     GitHubAppConfig,
@@ -335,11 +336,11 @@ def test_installation_token_is_scoped_and_cached(world: SimpleNamespace) -> None
     (call,) = world.fake.calls("POST", "/api/v3/app/installations/7/access_tokens")
     assert json.loads(call.content) == {
         "repository_ids": [2**31 + 1],
-        "permissions": dict(INSTALLATION_PERMISSIONS),
+        "permissions": {**INSTALLATION_PERMISSIONS, **OPTIONAL_PERMISSIONS},
     }
     issued = world.fake.installation_tokens[token.token]
     assert issued.repo_ids == (2**31 + 1,)
-    assert issued.permissions == dict(INSTALLATION_PERMISSIONS)
+    assert issued.permissions == {**INSTALLATION_PERMISSIONS, **OPTIONAL_PERMISSIONS}
 
     # Cached per (installation, repo) ...
     assert world.app.installation_token(7, 2**31 + 1) == token
@@ -354,6 +355,32 @@ def test_installation_token_is_scoped_and_cached(world: SimpleNamespace) -> None
     fresh = world.app.installation_token(7, 2**31 + 1)
     assert fresh.token not in (token.token, other.token)
     assert len(world.fake.calls("POST", "/api/v3/app/installations/")) == 3
+
+
+@pytest.mark.parametrize("missing", [("checks", "statuses"), ("statuses",)])
+def test_an_installation_without_the_ci_permissions_still_gets_a_token(
+    world: SimpleNamespace, missing: tuple[str, ...]
+) -> None:
+    granted = world.fake.installations[7].permissions
+    for name in missing:
+        del granted[name]
+    token = world.app.installation_token(7, 2**31 + 1)
+    issued = world.fake.installation_tokens[token.token]
+    assert issued.permissions == dict(INSTALLATION_PERMISSIONS)
+
+    # Once the owner approves them, the next forced mint (every scan) has them.
+    granted.update(OPTIONAL_PERMISSIONS)
+    token = world.app.installation_token(7, 2**31 + 1, force=True)
+    issued = world.fake.installation_tokens[token.token]
+    assert issued.permissions == {**INSTALLATION_PERMISSIONS, **OPTIONAL_PERMISSIONS}
+
+
+def test_an_installation_without_a_required_permission_is_access_lost(
+    world: SimpleNamespace,
+) -> None:
+    del world.fake.installations[7].permissions["issues"]
+    with pytest.raises(GitHubAccessLost):
+        world.app.installation_token(7, 2**31 + 1)
 
 
 def test_installation_token_access_lost(world: SimpleNamespace) -> None:

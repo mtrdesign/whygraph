@@ -107,6 +107,12 @@ INSTALLATION_PERMISSIONS: Mapping[str, str] = {
 }
 """What every installation token is scoped to: the app's four read permissions."""
 
+OPTIONAL_PERMISSIONS: Mapping[str, str] = {"checks": "read", "statuses": "read"}
+"""Asked for beside :data:`INSTALLATION_PERMISSIONS`: the CI state of a pull request.
+
+An app or an installation may lack them, and then GitHub refuses the whole
+token, so :meth:`GitHubApp.installation_token` asks again without them."""
+
 _ACCESS_LOST = frozenset({403, 404, 422})
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
 _FULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -521,7 +527,9 @@ class GitHubApp(GitHubHttp):
         """Return a read-only token scoped to one repository, minting when needed.
 
         ``POST /app/installations/{id}/access_tokens`` with
-        ``repository_ids=[repo_id]`` and :data:`INSTALLATION_PERMISSIONS`.
+        ``repository_ids=[repo_id]``, :data:`INSTALLATION_PERMISSIONS` and
+        :data:`OPTIONAL_PERMISSIONS`; after a ``422`` once more without the
+        optional ones, which the installation may not have approved.
         A token is cached per ``(installation_id, repo_id)`` and reused
         until :data:`TOKEN_REFRESH_MARGIN_SEC` before it expires.
 
@@ -559,17 +567,23 @@ class GitHubApp(GitHubHttp):
             ):
                 return cached
             self._tokens.pop(key, None)
-        response = self._send(
-            "POST",
-            f"{self.config.api_url}/app/installations/{int(installation_id)}"
-            "/access_tokens",
-            "installation token",
-            headers=self._app_headers(),
-            json={
-                "repository_ids": [int(repo_id)],
-                "permissions": dict(INSTALLATION_PERMISSIONS),
-            },
+        response = self._request_token(
+            installation_id,
+            repo_id,
+            {**INSTALLATION_PERMISSIONS, **OPTIONAL_PERMISSIONS},
         )
+        if response.status_code == 422:
+            # Also the answer for a repository that is not covered: then the
+            # second request is refused too, and that one decides.
+            response = self._request_token(
+                installation_id, repo_id, INSTALLATION_PERMISSIONS
+            )
+            if response.status_code == 201:
+                logger.info(
+                    "installation %s has not granted %s; its CI state is not tracked",
+                    installation_id,
+                    " and ".join(OPTIONAL_PERMISSIONS),
+                )
         if response.status_code in _ACCESS_LOST:
             logger.info(
                 "GitHub refused an installation token (installation %s, repo %s): %s",
@@ -597,6 +611,22 @@ class GitHubApp(GitHubHttp):
         with self._tokens_lock:
             self._tokens[key] = minted
         return minted
+
+    def _request_token(
+        self, installation_id: int, repo_id: int, permissions: Mapping[str, str]
+    ) -> httpx.Response:
+        """Ask GitHub for a token of one repository with ``permissions``."""
+        return self._send(
+            "POST",
+            f"{self.config.api_url}/app/installations/{int(installation_id)}"
+            "/access_tokens",
+            "installation token",
+            headers=self._app_headers(),
+            json={
+                "repository_ids": [int(repo_id)],
+                "permissions": dict(permissions),
+            },
+        )
 
     def repository_installation(self, full_name: str) -> int | None:
         """Find the installation that covers a repository, by name (JWT).
@@ -1232,6 +1262,7 @@ class UserTokens:
 __all__ = [
     "APP_ENV_VARS",
     "INSTALLATION_PERMISSIONS",
+    "OPTIONAL_PERMISSIONS",
     "GitHubAccessLost",
     "GitHubApp",
     "GitHubAppConfig",

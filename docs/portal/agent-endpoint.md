@@ -167,7 +167,7 @@ or `render_chart`.
 | `find_notes` | Confirmed team notes: decisions, constraints and gotchas, with their anchors. |
 | `get_repo_overview` | Repository totals, the date range of the history and the top contributors. |
 | `list_recent_activity` | The latest commits, pull requests and issues, and the newest GitHub releases. |
-| `get_work_in_flight` | Open pull requests and issues, with their idle time; each pull request's merge state. CI state is [not tracked in production](../deploy/production.md#the-github-app) today. |
+| `get_work_in_flight` | Open pull requests and issues, with their idle time; each pull request's merge state. CI state needs [two permissions of the GitHub App](../deploy/production.md#ci-state). |
 | `get_area_owners` | Who knows the code of an area or a path, by share of commits. |
 | `compare_refs` | What lies between two releases, commits or dates, with the notes of a tag's GitHub release. |
 | `get_milestones` | Milestones, how each is tracking, and a burndown for one. |

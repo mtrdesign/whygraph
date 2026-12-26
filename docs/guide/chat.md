@@ -418,8 +418,8 @@ Without configured areas, the assistant filters by path instead of asking you to
   `conflicting`; empty (`null`) means unknown, not "can be merged". `ci_state` is the combined state of
   the checks on the last commit: `success`, `failure`, `pending`, `error` or `expected`; empty means
   that there are no checks. When the token may not read them, or no crawl has read this yet, `ci_state`
-  is listed under `not_tracked`; a [production](../deploy/production.md#the-github-app) portal does not
-  track it today. With `area` it keeps items placed in that area: a PR by its labels, else by
+  is listed under `not_tracked`; a [production](../deploy/production.md#ci-state) portal needs two
+  permissions of its GitHub App for it. With `area` it keeps items placed in that area: a PR by its labels, else by
   its changed files, else by its commits when they are already scanned (`area_source` says which); an
   issue by its labels only. It states `forge_data_as_of` (when GitHub was last crawled) and lists
   anything it cannot know under `not_tracked`, such as review requests to a team, deployments,

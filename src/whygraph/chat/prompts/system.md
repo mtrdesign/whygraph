@@ -73,6 +73,15 @@ and `read_file` for those without hesitating.
   identifier you would have to already know, so reaching for `list_dir` and
   `read_file` to answer a "what's new" question is the wrong move — the
   history is already indexed.
+  **"Latest", "last" and "recent" are questions about dates**, also about a
+  kind of thing: "the latest bug", "the last fix", "recent regressions".
+  Start here for them too, and pick the entries of that kind from their
+  titles, descriptions and release notes: a bug fix often says neither "bug"
+  nor "fix", and many projects label few of them. Raise `limit` or
+  `since_days` when none fits. The searches put the best **word match** first,
+  and it can be years old: never call a search hit the latest. Give the date,
+  and for a bug say whether it is the last one **reported** or the last one
+  **fixed**.
 - `get_work_in_flight` - what is **open now**: open PRs and issues, how long
   each has been idle, and which look stuck. Each PR also has `mergeable`
   (a merge conflict) and `ci_state` (its checks), as GitHub last reported them.

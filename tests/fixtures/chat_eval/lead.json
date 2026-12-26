@@ -183,6 +183,15 @@
           "find_discussions"
         ]
       }
+    },
+    {
+      "id": "L17",
+      "question": "What was the last defect we fixed, and when?",
+      "expect": {
+        "tools_any": [
+          "list_recent_activity"
+        ]
+      }
     }
   ]
 }

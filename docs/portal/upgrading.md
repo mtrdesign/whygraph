@@ -126,6 +126,8 @@ you come from:
 - **From 2.17.0**, `whygraph update`; nothing else to do. A production portal can now show the CI state of
   pull requests when its GitHub App has two more permissions. See
   [WhyGraph 2.17.1](../releases/2.17.1.md).
+- **From 2.17.1**, `whygraph update`; nothing else to do. See
+  [WhyGraph 2.17.2](../releases/2.17.2.md).
 - **Since 2.1.0, agent files in your repositories** are not rewritten by an upgrade. Open each project's Settings >
   Agents and use **Update agent files**, once per project: it adds the `codegraph` MCP entry, files you
   have not edited update silently and edited ones are listed first (a project set up before the

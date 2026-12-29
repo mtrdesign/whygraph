@@ -460,6 +460,7 @@ def test_descriptions_fill_only_null(project):
         "kept_target": 3,
         "missing_commit": 2,
         "skipped_oversize": 0,
+        "replaced": 0,
     }
     with get_session() as session:
         by = {c.sha: c for c in session.exec(select(Commit)).all()}
@@ -1249,6 +1250,22 @@ def test_backup_retention_low_disk_and_symlinks(target, tmp_path, monkeypatch):
     assert list(elsewhere.iterdir()) == []
 
 
+def test_backup_prefixes_have_their_own_slots(target):
+    from whygraph.portal.transfer_import import backup_project_db
+
+    stamps = [datetime(2026, 11, 1, 10, 0, 0, i, tzinfo=timezone.utc) for i in range(5)]
+    imports = [backup_project_db(target.db, target.data, now=s).path for s in stamps]
+    runs = [
+        backup_project_db(
+            target.db, target.data, now=s, prefix="whygraph-describe."
+        ).path
+        for s in stamps
+    ]
+    kept = {p.name for p in (target.db.parent / "backups").iterdir()}
+    assert runs[-1].name.startswith("whygraph-describe.")
+    assert kept == {p.name for p in imports[-3:] + runs[-3:]}
+
+
 def test_symlinked_backups_refuses_the_apply(target, tmp_path):
     from whygraph.portal.deps import ApiError
 
@@ -1350,6 +1367,7 @@ def test_duplicates_across_a_batch_boundary_keep_dry_run_parity(
         "kept_target": 2,
         "missing_commit": 2,
         "skipped_oversize": 0,
+        "replaced": 0,
     }
     with use_project(target.ctx), get_session() as session:
         from whygraph.db.models import ProjectImport

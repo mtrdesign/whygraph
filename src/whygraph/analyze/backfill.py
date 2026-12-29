@@ -235,6 +235,9 @@ def backfill_file_description(
 # Import from a project-transfer bundle (plan 42 section 5.5)
 # ---------------------------------------------------------------------------
 
+CLAUDE_CODE_PREFIX = "claude-code:"
+"""Model-label prefix of a description made in the user's Claude Code session."""
+
 _IMPORT_DESCRIPTION_MAX = 64_000
 _IMPORT_MODEL_MAX = 200
 _IMPORT_PATH_MAX = 4_096
@@ -251,19 +254,22 @@ class DescriptionImportResult:
     filled : int
         Commit and file descriptions written (rows that were ``NULL``).
     kept_target : int
-        Records whose target row already had a description (a target stub
+        Records whose target row keeps its description (a target stub
         included), or that repeat an earlier record of the bundle.
     missing_commit : int
         Records whose commit (or, for a file record, commit and path) is not
         a row on the target.
     skipped_oversize : int
         Records skipped for a description over 64,000 characters.
+    replaced : int
+        Commit and file descriptions overwritten.
     """
 
     filled: int = 0
     kept_target: int = 0
     missing_commit: int = 0
     skipped_oversize: int = 0
+    replaced: int = 0
 
     def as_dict(self) -> dict[str, int]:
         """The counts block as a plain dict."""
@@ -272,6 +278,7 @@ class DescriptionImportResult:
             "kept_target": self.kept_target,
             "missing_commit": self.missing_commit,
             "skipped_oversize": self.skipped_oversize,
+            "replaced": self.replaced,
         }
 
 
@@ -358,11 +365,18 @@ class DescriptionImport:
     the same key and a rolled-back dry run counts exactly what the apply
     writes.
 
-    Only ``NULL`` descriptions are written (plan 42 D3), so a target stub
-    (``llm_description_model`` ``NULL``) and any description the target made
-    itself stay. Commits match by SHA; file descriptions by
+    Without ``replace`` only ``NULL`` descriptions are written (plan 42 D3).
+    A target stub (text with ``llm_description_model`` ``NULL``) is never
+    overwritten. Commits match by SHA; file descriptions by
     ``(commit_sha, path)``. Nothing is created: a record without a target
     row only counts.
+
+    Parameters
+    ----------
+    replace : callable, optional
+        Called with a record's model label; ``True`` lets that record
+        overwrite a model's description. A record with the target's own
+        text and label counts as kept.
 
     Attributes
     ----------
@@ -370,8 +384,12 @@ class DescriptionImport:
         The counts so far; commit and file records share them.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, replace: Callable[[str], bool] | None = None) -> None:
         self.result = DescriptionImportResult()
+        self._replace = replace
+
+    def _may_replace(self, label: str) -> bool:
+        return self._replace is not None and self._replace(label)
 
     def _check(
         self, records: Iterable[Any], check: Callable[[Mapping[str, Any]], Any], key
@@ -479,7 +497,7 @@ class DescriptionImport:
                 yield checked
 
     def fill_commits(self, session: Session, batch: Sequence[CommitFill]) -> None:
-        """Fill the target's ``NULL`` commit descriptions for one batch.
+        """Write one batch of commit descriptions.
 
         Runs in the caller's session (inside its write transaction) and never
         commits.
@@ -493,32 +511,44 @@ class DescriptionImport:
         """
         result = self.result
         fills: list[tuple[str, str, str]] = []
+        replacing: list[tuple[str, str, str]] = []
         for start in range(0, len(batch), _IN_CHUNK):
             chunk = batch[start : start + _IN_CHUNK]
-            state = dict(
-                session.exec(  # type: ignore[call-overload]
+            state = {
+                sha: (text, model)
+                for sha, text, model in session.exec(  # type: ignore[call-overload]
                     select(
-                        CommitRow.sha, col(CommitRow.llm_description).is_(None)
+                        CommitRow.sha,
+                        CommitRow.llm_description,
+                        CommitRow.llm_description_model,
                     ).where(col(CommitRow.sha).in_([c[0] for c in chunk]))
                 ).all()
-            )
+            }
             for sha, text, model in chunk:
                 if sha not in state:
                     result.missing_commit += 1
-                elif not state[sha]:
-                    result.kept_target += 1
+                    continue
+                old_text, old_model = state[sha]
+                may = self._may_replace(model)
+                if old_text is None:
+                    result.filled += 1
+                elif may and old_model is not None and (text, model) != state[sha]:
+                    result.replaced += 1
                 else:
-                    fills.append((text, model, sha))
+                    result.kept_target += 1
+                    continue
+                (replacing if may else fills).append((text, model, sha))
         if fills:
             _run_fill(session, _COMMIT_FILL, fills)
-            result.filled += len(fills)
+        if replacing:
+            _run_fill(session, _COMMIT_REPLACE, replacing)
 
     def fill_files(self, session: Session, batch: Sequence[FileFill]) -> None:
-        """Fill the target's ``NULL`` file descriptions for one batch.
+        """Write one batch of file descriptions.
 
-        Every ``commit_file_change`` row of the ``(commit_sha, path)`` with a
-        ``NULL`` description is filled; the record counts once. Runs in the
-        caller's session and never commits.
+        Every ``commit_file_change`` row of the ``(commit_sha, path)`` that
+        may be written is; the record counts once. Runs in the caller's
+        session and never commits.
 
         Parameters
         ----------
@@ -532,49 +562,62 @@ class DescriptionImport:
         for sha, path, text, model in batch:
             by_sha.setdefault(sha, []).append((path, text, model))
         shas = sorted(by_sha)
-        file_fills: list[tuple[str, str, int]] = []
+        fills: list[tuple[str, str, int]] = []
+        replacing: list[tuple[str, str, int]] = []
         for start in range(0, len(shas), _IN_CHUNK):
             chunk = shas[start : start + _IN_CHUNK]
-            rows: dict[tuple[str, str], list[tuple[int, bool]]] = {}
-            for rid, sha, path, empty in session.exec(  # type: ignore[call-overload]
+            rows: dict[tuple[str, str], list[tuple[int, str | None, str | None]]] = {}
+            for rid, sha, path, old_text, old_model in session.exec(  # type: ignore[call-overload]
                 select(
                     CommitFileChange.id,
                     CommitFileChange.commit_sha,
                     CommitFileChange.path,
-                    col(CommitFileChange.llm_description).is_(None),
+                    CommitFileChange.llm_description,
+                    CommitFileChange.llm_description_model,
                 ).where(col(CommitFileChange.commit_sha).in_(chunk))
             ).all():
-                rows.setdefault((sha, path), []).append((rid, bool(empty)))
+                rows.setdefault((sha, path), []).append((rid, old_text, old_model))
             for sha in chunk:
                 for path, text, model in by_sha[sha]:
                     found = rows.get((sha, path))
                     if not found:
                         result.missing_commit += 1
                         continue
-                    empties = [rid for rid, empty in found if empty]
-                    if not empties:
+                    may = self._may_replace(model)
+                    empties = [rid for rid, old, _ in found if old is None]
+                    changed = [
+                        rid
+                        for rid, old, old_model in found
+                        if may
+                        and old_model is not None
+                        and (old, old_model) != (text, model)
+                    ]
+                    if empties:
+                        result.filled += 1
+                    elif changed:
+                        result.replaced += 1
+                    else:
                         result.kept_target += 1
                         continue
-                    file_fills.extend((text, model, rid) for rid in empties)
-                    result.filled += 1
-        if file_fills:
-            _run_fill(session, _FILE_FILL, file_fills)
+                    target = replacing if may else fills
+                    target.extend((text, model, rid) for rid in (*empties, *changed))
+        if fills:
+            _run_fill(session, _FILE_FILL, fills)
+        if replacing:
+            _run_fill(session, _FILE_REPLACE, replacing)
 
 
 def import_descriptions(
     session: Session,
     commits: Iterable[Any],
     files: Iterable[Any],
+    *,
+    replace: Callable[[str], bool] | None = None,
 ) -> DescriptionImportResult:
-    """Fill the target's missing LLM descriptions from a transfer bundle, in one call.
+    """Write the LLM descriptions of a transfer bundle or a run, in one call.
 
-    Only ``NULL`` descriptions are written (plan 42 D3), so a target stub
-    (``llm_description_model`` ``NULL``) and any description the target made
-    itself stay. Commits match by SHA; file descriptions by
-    ``(commit_sha, path)``. Nothing is created: a record without a target row
-    only counts. Runs in the caller's session and never commits. The
-    transfer import runs the same steps in batches through
-    :class:`DescriptionImport`.
+    The rules are :class:`DescriptionImport`'s. Runs in the caller's session
+    and never commits. The transfer import runs the same steps in batches.
 
     Parameters
     ----------
@@ -584,6 +627,8 @@ def import_descriptions(
         ``CommitDescriptionRecord`` models or equivalent mappings.
     files : Iterable
         ``FileDescriptionRecord`` models or equivalent mappings.
+    replace : callable, optional
+        As for :class:`DescriptionImport`.
 
     Returns
     -------
@@ -599,7 +644,7 @@ def import_descriptions(
         file record. Both members are checked before anything is written.
     """
     commits, files = list(commits), list(files)
-    job = DescriptionImport()
+    job = DescriptionImport(replace)
     commit_drop = job.check_commits(commits)
     file_drop = job.check_files(files)
     job.fill_commits(session, list(job.commit_rows(commits, commit_drop)))
@@ -615,6 +660,69 @@ _FILE_FILL = (
     "UPDATE commit_file_change SET llm_description = ?, llm_description_model = ? "
     "WHERE id = ? AND llm_description IS NULL"
 )
+# A stub (text without a label) stays, even one written after the check.
+_REPLACEABLE = "(llm_description IS NULL OR llm_description_model IS NOT NULL)"
+_COMMIT_REPLACE = (
+    'UPDATE "commit" SET llm_description = ?, llm_description_model = ? '
+    f"WHERE sha = ? AND {_REPLACEABLE}"
+)
+_FILE_REPLACE = (
+    "UPDATE commit_file_change SET llm_description = ?, llm_description_model = ? "
+    f"WHERE id = ? AND {_REPLACEABLE}"
+)
+
+# substr, not LIKE: LIKE ignores letter case.
+_CLAUDE_CODE_ROWS = f"substr(llm_description_model, 1, {len(CLAUDE_CODE_PREFIX)}) = ?"
+_DESCRIBED_TABLES = ('"commit"', "commit_file_change")
+
+
+def count_claude_descriptions(session: Session) -> int:
+    """How many commit and file descriptions a Claude Code session made.
+
+    Parameters
+    ----------
+    session : Session
+        A session on the project's WhyGraph DB.
+
+    Returns
+    -------
+    int
+        Rows whose label starts with :data:`CLAUDE_CODE_PREFIX`.
+    """
+    connection = session.connection()
+    return sum(
+        connection.exec_driver_sql(
+            f"SELECT count(*) FROM {table} WHERE {_CLAUDE_CODE_ROWS}",
+            (CLAUDE_CODE_PREFIX,),
+        ).scalar_one()
+        for table in _DESCRIBED_TABLES
+    )
+
+
+def remove_claude_descriptions(session: Session) -> int:
+    """Clear the text and label of every Claude Code description.
+
+    Runs in the caller's session and never commits.
+
+    Parameters
+    ----------
+    session : Session
+        A session on the project's WhyGraph DB.
+
+    Returns
+    -------
+    int
+        Commit and file rows cleared.
+    """
+    connection = session.connection()
+    return sum(
+        connection.exec_driver_sql(
+            f"UPDATE {table} SET llm_description = NULL, "
+            f"llm_description_model = NULL WHERE {_CLAUDE_CODE_ROWS}",
+            (CLAUDE_CODE_PREFIX,),
+        ).rowcount
+        for table in _DESCRIBED_TABLES
+    )
 
 
 def _run_fill(session: Session, statement: str, rows: list[tuple]) -> None:

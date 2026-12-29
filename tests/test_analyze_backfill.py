@@ -20,8 +20,15 @@ from whygraph import core
 from whygraph.analyze import (
     AnalyzeError,
     Description,
+    backfill,
     backfill_commit_description,
     backfill_file_description,
+)
+from whygraph.analyze.backfill import (
+    CLAUDE_CODE_PREFIX,
+    count_claude_descriptions,
+    import_descriptions,
+    remove_claude_descriptions,
 )
 from whygraph.core.config import Config
 from whygraph.db import engine as db_engine
@@ -289,3 +296,195 @@ def test_file_description_noop_on_untouched_path(
 
     assert text is None
     assert descriptor.seen == []
+
+
+# -- replacing imports and removing Claude Code descriptions -----------------
+
+_SHAS = [ch * 40 for ch in "abcd"]
+
+
+def _any_label(_label: str) -> bool:
+    return True
+
+
+def _claude_only(label: str) -> bool:
+    return label.startswith(CLAUDE_CODE_PREFIX)
+
+
+def _seed(*rows: tuple[str, str | None, str | None]) -> None:
+    """One commit and one ``f.py`` file row per ``(sha, text, label)``."""
+    with get_session() as session:
+        for sha, text, label in rows:
+            session.add(
+                CommitRow(
+                    sha=sha,
+                    parent_shas="",
+                    author_name="t",
+                    author_email="t@x",
+                    authored_at="2026-01-01",
+                    committed_at="2026-01-01",
+                    subject="s",
+                    body="",
+                    files_changed=1,
+                    insertions=0,
+                    deletions=0,
+                    scanned_at="2026-01-01",
+                    llm_description=text,
+                    llm_description_model=label,
+                )
+            )
+            session.add(
+                CommitFileChange(
+                    commit_sha=sha,
+                    path="f.py",
+                    change_type="M",
+                    llm_description=text,
+                    llm_description_model=label,
+                )
+            )
+
+
+def _records(*rows: tuple[str, str, str]) -> tuple[list[dict], list[dict]]:
+    commits = [
+        {"sha": s, "llm_description": t, "llm_description_model": m} for s, t, m in rows
+    ]
+    files = [
+        {
+            "commit_sha": s,
+            "path": "f.py",
+            "llm_description": t,
+            "llm_description_model": m,
+        }
+        for s, t, m in rows
+    ]
+    return commits, files
+
+
+def _stored() -> dict[str, tuple]:
+    with get_session() as session:
+        commits = {
+            r.sha: (r.llm_description, r.llm_description_model)
+            for r in session.exec(select(CommitRow)).all()
+        }
+        files = {
+            r.commit_sha: (r.llm_description, r.llm_description_model)
+            for r in session.exec(select(CommitFileChange)).all()
+        }
+    assert commits == files
+    return commits
+
+
+def _import(commits, files, **kwargs) -> dict:
+    with get_session() as session:
+        return import_descriptions(session, commits, files, **kwargs).as_dict()
+
+
+def test_import_without_replace_keeps_what_the_target_has(isolated_db: Path) -> None:
+    a, b = _SHAS[:2]
+    _seed((a, "old", "api:x"), (b, None, None))
+
+    counts = _import(*_records((a, "new", "claude-code:m"), (b, "new", "api:y")))
+
+    assert (counts["filled"], counts["replaced"], counts["kept_target"]) == (2, 0, 2)
+    assert _stored() == {a: ("old", "api:x"), b: ("new", "api:y")}
+
+
+def test_import_replaces_but_not_an_identical_text_and_label(
+    isolated_db: Path,
+) -> None:
+    a, b, c, d = _SHAS
+    _seed(
+        (a, "old", "api:x"), (b, "same", "api:x"), (c, "same", "api:x"), (d, None, None)
+    )
+    records = _records(
+        (a, "new", "api:y"),
+        (b, "same", "api:x"),
+        (c, "same", "api:y"),
+        (d, "new", "api:y"),
+    )
+
+    counts = _import(*records, replace=_any_label)
+
+    assert (counts["filled"], counts["replaced"], counts["kept_target"]) == (2, 4, 2)
+    assert _stored() == {
+        a: ("new", "api:y"),
+        b: ("same", "api:x"),
+        c: ("same", "api:y"),
+        d: ("new", "api:y"),
+    }
+
+
+def test_import_replaces_only_with_records_the_predicate_allows(
+    isolated_db: Path,
+) -> None:
+    a, b = _SHAS[:2]
+    _seed((a, "old", "api:x"), (b, "old", "api:x"))
+    records = _records((a, "new", "claude-code:m"), (b, "new", "api:y"))
+
+    counts = _import(*records, replace=_claude_only)
+
+    assert (counts["replaced"], counts["kept_target"]) == (2, 2)
+    assert _stored() == {a: ("new", "claude-code:m"), b: ("old", "api:x")}
+
+
+def test_import_never_replaces_a_bulk_stub(isolated_db: Path) -> None:
+    a = _SHAS[0]
+    _seed((a, "stub", None))
+
+    counts = _import(*_records((a, "new", "claude-code:m")), replace=_any_label)
+
+    assert (counts["replaced"], counts["kept_target"]) == (0, 2)
+    assert _stored() == {a: ("stub", None)}
+
+
+@pytest.mark.parametrize(
+    ("replace", "written", "expected"),
+    [
+        (None, "api:x", ("theirs", "api:x")),
+        (_any_label, None, ("theirs", None)),
+    ],
+)
+def test_import_update_guards_a_row_written_after_the_check(
+    isolated_db: Path, monkeypatch, replace, written, expected
+) -> None:
+    a = _SHAS[0]
+    _seed((a, None, None))
+    real = backfill._run_fill
+
+    def racing(session, statement, rows):
+        for table in ("commit", "commit_file_change"):
+            session.connection().exec_driver_sql(
+                f'UPDATE "{table}" SET llm_description = ?, llm_description_model = ?',
+                ("theirs", written),
+            )
+        real(session, statement, rows)
+
+    monkeypatch.setattr(backfill, "_run_fill", racing)
+
+    _import(*_records((a, "new", "claude-code:m")), replace=replace)
+
+    assert _stored() == {a: expected}
+
+
+def test_remove_claude_descriptions_clears_only_that_prefix(
+    isolated_db: Path,
+) -> None:
+    a, b, c, d = _SHAS
+    _seed(
+        (a, "one", "claude-code:m"),
+        (b, "two", "api:claude-code:m"),
+        (c, "three", "Claude-Code:m"),
+        (d, "stub", None),
+    )
+
+    with get_session() as session:
+        assert count_claude_descriptions(session) == 2
+        assert remove_claude_descriptions(session) == 2
+        assert count_claude_descriptions(session) == 0
+
+    assert _stored() == {
+        a: (None, None),
+        b: ("two", "api:claude-code:m"),
+        c: ("three", "Claude-Code:m"),
+        d: ("stub", None),
+    }

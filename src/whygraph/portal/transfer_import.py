@@ -554,12 +554,12 @@ def _backup_stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
 
 
-def _prune_backups(backups: Path, keep: int) -> None:
-    """Delete all but the newest ``keep`` pre-import backups (regular files only)."""
+def _prune_backups(backups: Path, keep: int, prefix: str) -> None:
+    """Delete all but the newest ``keep`` ``prefix`` backups (regular files only)."""
     found = sorted(
         entry
         for entry in backups.iterdir()
-        if entry.name.startswith(BACKUP_PREFIX)
+        if entry.name.startswith(prefix)
         and entry.name.endswith(".db")
         and entry.is_file()
         and not entry.is_symlink()
@@ -568,7 +568,7 @@ def _prune_backups(backups: Path, keep: int) -> None:
         try:
             entry.unlink()
         except OSError:
-            _log.warning("could not delete the old import backup %s", entry.name)
+            _log.warning("could not delete the old backup %s", entry.name)
 
 
 def backup_project_db(
@@ -577,13 +577,14 @@ def backup_project_db(
     *,
     write: bool = True,
     now: datetime | None = None,
+    prefix: str = BACKUP_PREFIX,
 ) -> BackupResult:
     """Copy a project's WhyGraph DB aside before an import (plan 42 D9).
 
-    The copy is ``<project data dir>/backups/whygraph-import.<UTC stamp to
+    The copy is ``<project data dir>/backups/<prefix><UTC stamp to
     the microsecond>.db``, created ``0600`` and never through a symlink,
     with SQLite's online backup API (a consistent copy, WAL included). The
-    newest :data:`BACKUPS_KEPT` are kept. It mirrors
+    newest :data:`BACKUPS_KEPT` of the same ``prefix`` are kept. It mirrors
     :func:`whygraph.portal.migrate._backup`, which keeps every backup under
     another name.
 
@@ -598,6 +599,8 @@ def backup_project_db(
         disk space (the dry run's preview), writing nothing.
     now : datetime, optional
         The stamp's time (default: now).
+    prefix : str, optional
+        The file name prefix; each prefix has its own slots.
 
     Returns
     -------
@@ -626,10 +629,7 @@ def backup_project_db(
     if not write:
         return BackupResult()
     backups.mkdir(mode=0o700, exist_ok=True)
-    dest = (
-        backups
-        / f"{BACKUP_PREFIX}{_backup_stamp(now or datetime.now(timezone.utc))}.db"
-    )
+    dest = backups / f"{prefix}{_backup_stamp(now or datetime.now(timezone.utc))}.db"
     check_inside(data_dir, dest)
     fd = os.open(
         dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
@@ -649,7 +649,7 @@ def backup_project_db(
     except BaseException:
         dest.unlink(missing_ok=True)
         raise
-    _prune_backups(backups, BACKUPS_KEPT)
+    _prune_backups(backups, BACKUPS_KEPT, prefix)
     return BackupResult(written=True, path=dest)
 
 

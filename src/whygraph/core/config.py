@@ -88,6 +88,9 @@ EMBED_PROVIDERS: tuple[str, ...] = ("openai", "openrouter", "ollama")
 SEARCH_MODES: tuple[str, ...] = ("keyword", "semantic")
 """The search modes a project can run (``[search].mode``)."""
 
+BETA_SKILLS: tuple[str, ...] = ("wg-describe",)
+"""The beta skills a local project can switch on (``[agents].beta_skills``)."""
+
 TASKS: tuple[str, ...] = ("analyze", "rationale", "chat")
 """The tasks :meth:`Config.model_for` resolves a ``(provider, model)`` for."""
 
@@ -339,6 +342,20 @@ def is_agent_limit(value: object) -> bool:
         and not isinstance(value, bool)
         and 0 <= value <= MAX_AGENT_LIMIT
     )
+
+
+@dataclass(frozen=True, slots=True)
+class AgentsConfig:
+    """The ``[agents]`` table: per-project switches for the agent files.
+
+    Attributes
+    ----------
+    beta_skills : tuple of str
+        The beta skills switched on, from :data:`BETA_SKILLS`. Set in the
+        portal for a local project only; never imported from a repository.
+    """
+
+    beta_skills: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1094,6 +1111,25 @@ def _build_llm_config(raw: dict, base: Path) -> LlmConfig:
     return LlmConfig(**{k: v for k, v in sections.items() if k in known_attrs})
 
 
+def _build_agents_config(raw: object) -> AgentsConfig:
+    """Parse a raw ``[agents]`` table; an unknown skill name is ignored."""
+    if not isinstance(raw, Mapping):
+        _log.warning("ignoring [agents]: not a table")
+        return AgentsConfig()
+    for unknown in set(raw) - {"beta_skills"}:
+        _log.warning("ignoring unknown key in [agents]: %r", unknown)
+    value = raw.get("beta_skills")
+    if value is None:
+        return AgentsConfig()
+    if not isinstance(value, (list, tuple)):
+        _log.warning("ignoring [agents].beta_skills: not a list")
+        return AgentsConfig()
+    for name in value:
+        if name not in BETA_SKILLS:
+            _log.warning("ignoring unknown [agents].beta_skills name %r", name)
+    return AgentsConfig(beta_skills=tuple(n for n in BETA_SKILLS if n in value))
+
+
 def _build_plans_config(raw: dict) -> PlansConfig:
     """Parse a raw ``[plans]`` dict into a typed :class:`PlansConfig`.
 
@@ -1526,6 +1562,8 @@ class Config:
     plans : PlansConfig
         Settings for the committed-plans index. Loaded from the
         ``[plans]`` table.
+    agents : AgentsConfig
+        Agent file switches. Loaded from the ``[agents]`` table.
     areas : tuple of AreaConfig
         Configured product areas, sorted by name. Loaded leniently from
         the ``[areas]`` table: an invalid entry is dropped with a warning.
@@ -1547,6 +1585,7 @@ class Config:
     chat: ChatConfig = field(default_factory=ChatConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     plans: PlansConfig = field(default_factory=PlansConfig)
+    agents: AgentsConfig = field(default_factory=AgentsConfig)
     areas: tuple[AreaConfig, ...] = ()
 
     def __post_init__(self) -> None:
@@ -1799,6 +1838,10 @@ class Config:
         plans_raw = data.pop("plans", {}) or {}
         if plans_raw:
             data["plans"] = _build_plans_config(plans_raw)
+
+        agents_raw = data.pop("agents", None)
+        if agents_raw is not None:
+            data["agents"] = _build_agents_config(agents_raw)
 
         areas_raw = data.pop("areas", None)
         if areas_raw:

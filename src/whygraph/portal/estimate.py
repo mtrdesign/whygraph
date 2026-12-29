@@ -632,6 +632,47 @@ def _pending_pair_sizes(
     return [CommitSize(files_changed=1, file_lines=(lines,)) for lines in rows]
 
 
+def selection_tokens(
+    root: Path,
+    *,
+    shas: Collection[str],
+    pairs: Collection[tuple[str, str]],
+    max_diff_chars: int,
+    large_commit_file_count: int,
+    model: str,
+) -> TokenEstimate:
+    """The tokens of describing exactly these commits and file slices.
+
+    Parameters
+    ----------
+    root : Path
+        The project's repository, read for the merges' first-parent diffs.
+    shas : Collection[str]
+        The commits to describe whole.
+    pairs : Collection[tuple[str, str]]
+        The ``(sha, path)`` file slices to describe.
+    max_diff_chars, large_commit_file_count : int
+        ``[analyze]``'s chunk cap and large-commit threshold.
+    model : str
+        A model id of :data:`MODEL_PROFILES`.
+
+    Returns
+    -------
+    TokenEstimate
+        :func:`estimate_tokens` over the selection, in the bound project.
+    """
+    limits = {
+        "max_diff_chars": max_diff_chars,
+        "large_commit_file_count": large_commit_file_count,
+    }
+    sizes = waiting_commits(root, shas=shas, **limits)
+    return estimate_tokens(
+        [*sizes.values(), *_pending_pair_sizes(pairs)],
+        profile=model_profile(model),
+        **limits,
+    )
+
+
 PURPOSE_INPUT_TOKENS = 8_000
 """A project-purpose generation's input: the 24 KB of gathered text plus the prompt."""
 

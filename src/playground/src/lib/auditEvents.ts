@@ -52,6 +52,8 @@ export const AUDIT_EVENTS: Record<string, EventInfo> = {
   purpose_generated: { label: "Project purpose generated", group: "Projects" },
   notes_suggested: { label: "Notes suggested", group: "Projects" },
   areas_suggested: { label: "Areas suggested", group: "Projects" },
+  describe_run_started: { label: "Describe run started", group: "Projects" },
+  descriptions_posted: { label: "Descriptions saved", group: "Projects" },
   project_bundle_exported: { label: "Project exported", group: "Projects" },
   project_bundle_imported: { label: "Project bundle imported", group: "Projects" },
   imported_rationale_removed: { label: "Imported rationale cards removed", group: "Projects" },

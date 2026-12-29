@@ -770,7 +770,8 @@ def _file_text(
     are then left for the file's next read (nothing is recorded as delivered).
     """
     rel = _relative(root, file_path)
-    if rel is None:
+    # WhyGraph's own working files (a describe run's inputs) get no notes.
+    if rel is None or rel.split("/")[0].casefold() == ".whygraph":
         return None
     ctx = current_project()
     assert ctx is not None

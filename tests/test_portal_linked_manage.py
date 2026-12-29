@@ -164,6 +164,15 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     ("GET", f"/api/projects/{SLUG}/pr/1", None),
     ("GET", f"/api/projects/{SLUG}/issue/1", None),
     ("GET", f"/api/projects/{SLUG}/areas/suggest", None),
+    # /wg-describe needs a local WhyGraph database.
+    (
+        "POST",
+        f"/api/projects/{SLUG}/describe/work",
+        {"scope": "missing", "model": "haiku", "begin": False},
+    ),
+    ("GET", f"/api/projects/{SLUG}/describe/diff?sha=abc", None),
+    ("POST", f"/api/projects/{SLUG}/describe/results", {}),
+    ("POST", f"/api/projects/{SLUG}/init", {"beta_skills": ["wg-describe"]}),
     ("GET", f"/api/projects/{SLUG}/areas/ai/estimate", None),
     ("POST", f"/api/projects/{SLUG}/areas/ai", {"provider": "anthropic", "model": "m"}),
     # Notes live on the platform too (plan 40).

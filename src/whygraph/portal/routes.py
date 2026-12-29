@@ -65,6 +65,7 @@ from whygraph.agents import (
     resolve_agent,
 )
 from whygraph.core.config import (
+    BETA_SKILLS,
     DEPTH_LEVELS,
     Config,
     ConfigError,
@@ -407,6 +408,8 @@ class InitBody(_Strict):
     agent_actions: dict[str, Literal["migrate", "remove"]] = Field(default_factory=dict)
     replace_codegraph: list[str] = Field(default_factory=list)
     acknowledge_upstream: bool = False
+    beta_skills: list[str] | None = None
+    """The beta skills to switch on (``None``: unchanged). Local projects only."""
 
 
 class ScanBody(_Strict):
@@ -3118,7 +3121,8 @@ def checked_project_layer(
 
     Runs the ``PUT`` checks (rule 4, the allowlist, ``normalize_v2`` and the
     value checks, or the linked project's ``[scan].hooks``-only filter) and
-    :func:`save_layer`. Nothing is committed: the caller decides whether to
+    :func:`save_layer`. The stored ``[agents]`` table is always kept, whatever
+    ``raw_layer`` says. Nothing is committed: the caller decides whether to
     commit or roll back.
 
     Parameters
@@ -3144,16 +3148,17 @@ def checked_project_layer(
     ApiError
         ``422`` for a refused key or value, or a layer the store refuses.
     """
+    stored = load_layer(session, project.id, org_id=project.org_id)
     kept = (
         _linked_layer(raw_layer, project, project.root)
         if linked
-        else _checked_layer(
-            raw_layer,
-            put_allowlist(state.mode),
-            project.root,
-            load_layer(session, project.id, org_id=project.org_id),
-        )
+        else _checked_layer(raw_layer, put_allowlist(state.mode), project.root, stored)
     )
+    # [agents] changes through Initialize only: a stale settings page must not
+    # drop or set it.
+    kept.pop("agents", None)
+    if "agents" in stored:
+        kept["agents"] = stored["agents"]
     if not linked:
         _check_depth_ceiling(session, state, project, kept)
     try:
@@ -3341,6 +3346,38 @@ def put_project_config(
     return view
 
 
+def _checked_beta_skills(
+    project: BoundProject, names: list[str] | None
+) -> list[str] | None:
+    """``InitBody.beta_skills``, deduplicated; ``None`` when not given.
+
+    Raises
+    ------
+    ApiError
+        ``403 managed_on_platform`` for a linked project; ``422`` for an
+        unknown name.
+    """
+    if names is None:
+        return None
+    _refuse_linked(project, "switching beta skills")
+    if any(name not in BETA_SKILLS for name in names):
+        raise ApiError(
+            422,
+            f"agents.beta_skills must be a list of: {', '.join(BETA_SKILLS)}",
+            keys=["agents.beta_skills"],
+        )
+    return list(dict.fromkeys(names))
+
+
+def _save_beta_skills(
+    session: Session, project: BoundProject, names: list[str]
+) -> None:
+    """Change ``[agents].beta_skills`` in the project layer, and nothing else."""
+    layer = load_layer(session, project.id, org_id=project.org_id)
+    layer["agents"] = {**(layer.get("agents") or {}), "beta_skills": names}
+    save_layer(session, project.id, layer, org_id=project.org_id)
+
+
 def _agent_actions(raw: dict[str, str]) -> dict[str, str]:
     """Map ``agent_actions`` keys (agent names or config files) to agent names."""
     by_file = {
@@ -3472,6 +3509,7 @@ def init_project(
         agents, actions = _retired_actions(project, body.agents, actions)
     except UnsafePathError as exc:
         raise unsafe_path_error(exc) from exc
+    beta_skills = _checked_beta_skills(project, body.beta_skills)
     checked_db_paths(project)
 
     try:
@@ -3541,6 +3579,10 @@ def init_project(
                     session.add(row)
                     first = True
                 initialized = True
+            if beta_skills is not None:
+                _save_beta_skills(session, project, beta_skills)
+        if beta_skills is not None:
+            state.contexts.invalidate(project.id)
         # After the ProjectAgent commit, which the sync reads (plan 74): a
         # removed agent's file goes, the other agent's is synced (plan 83).
         dropped = removed - set(result.configured_agents)

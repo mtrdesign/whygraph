@@ -131,6 +131,7 @@ from .auth_routes import auth_router
 from .budget_routes import budget_member_router, budget_router
 from .connect_routes import connect_router
 from .authz import Action
+from .describe_routes import describe_router
 from .deps import (
     ApiError,
     IdentityResolver,
@@ -528,6 +529,19 @@ def create_portal_app(
     # own, so production answers 404 before any identity or project check. A
     # linked project is served too, from its platform's notes (plan 63
     # section 4.11): ``require_initialized`` opens no DB for it.
+    # A describe run of the user's own Claude Code session (/wg-describe).
+    app.include_router(
+        describe_router,
+        dependencies=[
+            Depends(require_local),
+            Depends(
+                project_db_access(
+                    Action.PROJECT_CONFIGURE,
+                    guard=linked_guard("Describe with Claude Code"),
+                )
+            ),
+        ],
+    )
     app.include_router(
         agent_hooks_router,
         dependencies=[

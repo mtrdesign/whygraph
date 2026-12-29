@@ -177,6 +177,13 @@ def test_the_gate_denies_a_change_before_the_approval(project: Path) -> None:
     assert try_edit(project, "docs/plans/p.md") == ""
 
 
+def test_the_gate_lets_the_describe_results_pass(project: Path) -> None:
+    """Plan 86: an open plan does not stop the agents of ``/wg-describe``."""
+    see(project, write_plan(project, _plan("PROPOSAL", approved=False)), "Write")
+    assert try_edit(project, ".whygraph/describe/r/b/out/1.wgd", "Write") == ""
+    assert try_edit(project, ".whygraph/describe/../plan-runs/x", "Write")
+
+
 def test_the_gate_opens_after_the_approval(project: Path) -> None:
     path = write_plan(project, _plan("PROPOSAL", approved=False))
     see(project, path)

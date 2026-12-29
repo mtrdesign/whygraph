@@ -8,7 +8,7 @@ alwaysApply: true
 `.claude/CLAUDE.md` holds a copy of the WhyGraph rules for Claude Code.
 Where the rules in `whygraph.mdc` differ, the rules in `whygraph.mdc` win.
 
-- `/wg-plan`, `/wg-plan-deep` and `/wg-claude-md` are for Claude Code. Do not start them in Cursor.
-- The agents `wg-scout`, `wg-worker`, `wg-reviewer` and `wg-auditor` are for Claude Code. Do not start them in Cursor.
+- `/wg-plan`, `/wg-plan-deep`, `/wg-claude-md` and `/wg-describe` are for Claude Code. Do not start them in Cursor.
+- The agents `wg-scout`, `wg-worker`, `wg-reviewer`, `wg-auditor` and `wg-describer` are for Claude Code. Do not start them in Cursor.
 - Offer only the questions path, not a plan. Ask with the `AskQuestion` tool, or in the chat without it.
 - Do not write the plan report lines.

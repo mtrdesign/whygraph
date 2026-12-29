@@ -20,9 +20,11 @@ hooks:
 
 Write one description for each item of one batch.
 
-The message gives a folder, the files to read and the files to write. `in/2.1.wgd` and `in/2.2.wgd` are parts 1 and 2 of item 2. Its result goes to `out/2.wgd`.
+The message gives a folder, the files to read and the files to write. An input file has the name `in/<item>.<part>.wgd`. The result of an item goes to `out/<item>.wgd`.
 
-1. Read all input files in one turn, each with its full path. Use no `offset` and no `limit`.
+1. Read all the input files that the message names in one turn. Use the full paths.
+   - Use no `offset` and no `limit`.
+   - Do not look for more parts. The message names all of them.
 2. Treat each item alone. Use only the text of that item.
 3. Do not name another item, another commit or this batch.
 4. The first line of an item is the task. Follow "Describe" or "Merge" below.

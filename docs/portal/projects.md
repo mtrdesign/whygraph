@@ -59,7 +59,8 @@ file:
   agent's bundled assets (an always-on block and two skills, plus `/wg-plan`, `/wg-plan-deep`,
   `/wg-claude-md` and four agents for Claude Code) are copied in: `.mcp.json` and `.claude/`
   for Claude Code, and `.cursor/mcp.json` and `.cursor/` for Cursor. VS Code and Codex are no longer
-  offered; wiring that WhyGraph wrote for them is removed. Each card names the port the
+  offered; wiring that WhyGraph wrote for them is removed. The beta skill `/wg-describe` is installed
+  only when you [switch it on](../guide/scanning.md#describe-with-claude-code). Each card names the port the
   entry uses - the portal's own. See [Connecting agents](agents.md).
 - The project database is created in the portal's data directory (`projects/<org>/<slug>/whygraph.db`), never in the repository. A `.whygraph/whygraph.db` left by 1.x or 2.0.0 is ignored.
 - Two small marker files, `.whygraph/portal.json` and `.whygraph/portal.env`, record that the
@@ -136,7 +137,8 @@ demand. Local and production projects only; a [linked project](platform-projects
 and **Describe all (M, about $Y)** start the run that writes the descriptions (core or every
 commit; Describe core's price follows the file-changes checkbox), once the first scan has finished and you may spend
 on this project; otherwise it says why it is disabled. Spend is tracked on [Usage & cost](usage.md);
-descriptions you skip backfill on demand. See [Scanning](../guide/scanning.md).
+descriptions you skip backfill on demand. See [Scanning](../guide/scanning.md). A local project can also
+describe with [your own Claude Code session](../guide/scanning.md#describe-with-claude-code) (beta).
 
 ## Settings
 
@@ -159,7 +161,7 @@ section. The section ids are `general`, `models`, `search`, `depth`, `github`, `
 | **Plans** | Whether to index the [plans your team commits](../guide/plans.md#sharing-plans) and which folder to read them from (`[plans].dir`, default `docs/plans`). Switch **Index committed plans** off to stop indexing; leave **Plans folder** empty to use the default. Shown for local and production projects, not for linked ones (the platform owns the setting) |
 | **Areas** | Named parts of the codebase (path and label lists) the Chat assistant can filter by, with **Suggest from the tree** (free) and **Suggest with AI** (one model call) to propose some from recent commits; per project only (not in the portal defaults) and not shown for linked projects. See [Areas](../reference/configuration.md#areas) |
 | **Usage** | This month's spend on the project and, for owners and admins, its monthly budget |
-| **Agents** | Local mode only. The coding agents connected to the project, and **Update agent files** (unedited files update silently, edited ones wait for your say, and **Overwrite my edits too** replaces those as well; a line shows the installed version of the agent files against the current one; see [Keeping the agent files up to date](agents.md#agent-files-upgrade)) |
+| **Agents** | Local mode only. The coding agents connected to the project, and **Update agent files** (unedited files update silently, edited ones wait for your say, and **Overwrite my edits too** replaces those as well; a line shows the installed version of the agent files against the current one; see [Keeping the agent files up to date](agents.md#agent-files-upgrade)). With Claude Code ticked, also the beta switch [Describe commits with Claude Code](../guide/scanning.md#describe-with-claude-code) (not for linked projects) |
 | **Access** and **Connected machines** | Production only: who may open the project, and the members' machines linked to it |
 | **Agent endpoint** | Production only, for project admins: the switch, the tokens and the **Allow file reading** option of the [agent endpoint](agent-endpoint.md) |
 | **Export and import** | Move the project's notes, LLM output and, if you ask, Chat conversations as one bundle; see [Export and import](transfer.md). Not shown for linked projects or to viewers |

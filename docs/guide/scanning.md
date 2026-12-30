@@ -196,7 +196,72 @@ In the portal, **Rescan** offers two kinds of run (a project admin gets a menu w
 
 !!! tip "Lazy backfill"
     Skipping descriptions doesn't lose them. The MCP tools backfill a commit's description on demand
-    when they need it, and a later Full rescan fills in the rest. Start fast, enrich later.
+    when they need it, and a later Full rescan fills in the rest. Start fast, enrich later. To spend
+    Claude plan limits instead of the API key, see
+    [Describe commits with Claude Code](#describe-with-claude-code).
+
+## Describe commits with Claude Code (beta) { #describe-with-claude-code }
+
+Instead of the API key, the commit descriptions can be written by your own Claude Code session. You
+type `/wg-describe`, and parallel agents write them into your local portal. It uses **your own Claude
+plan limits**, so the portal records no usage for it. It is a beta and off by default.
+
+**Switch it on.** Open the project's **Settings > Agents**, keep Claude Code ticked, tick
+`Describe commits with Claude Code (beta)` (*Adds /wg-describe. It uses your own Claude plan limits.*),
+then check the preview and **Save**. This installs `.claude/skills/wg-describe/` and
+`.claude/agents/wg-describer.md`. It works for local projects only: not for a
+[linked project](../portal/platform-projects.md), not on a production portal and not in Cursor.
+Untick it and save again to delete the files, also ones that git tracks (the preview lists them); a
+file that you edited stays until **Overwrite my edits too**.
+
+**Before you run it:**
+
+- The portal is running, and `python3` is on your `PATH`.
+- Claude Code is version 2.1.295 or later.
+- Claude Code **trusts the project folder itself** (trust of a parent folder does not count), you
+  started it in the top folder of the repository (not a linked git worktree), and you are not in plan
+  mode.
+- No scan of the project is queued or running.
+
+**Run it.** Type `/wg-describe`; only you can start it. It first shows, for each scope, how many
+commits and file changes there are, the agents, the waves and an estimate of the tokens. A large run
+uses a lot of your limits, so read the numbers, and take the newest items only to keep a run small.
+Then it asks:
+
+| Question | Choices |
+|---|---|
+| Scope | `missing` (everything without a description), `core` (only core ones without one; without a completed core pass it says to run **Describe core** first), `all` (also describes again what a model already described), `model` (only the texts of one model label) |
+| How many now | All, or only the newest N |
+| Model | `sonnet` (recommended) or `opus` |
+| Agents at the same time | 3, 5 or 8 |
+
+The agents work in waves. After the first wave nothing is saved yet: the skill prints the paths of up
+to three results, you open them, and it saves only after your yes. After that each wave is saved as it
+ends. A result that fails a check is tried once more, then listed as not described. A stopped run (a
+usage limit, `/clear`, a closed session) continues where it was when you type `/wg-describe` again, or
+you discard it; what was saved stays. As in any description run, a commit over the large-commit limit
+is not sent whole.
+
+**What the agents can reach.** Each agent has the Read and Write tools only, and may open only the
+files of its own batch. A hook enforces that, and it is tested before any diff is handed out: when the
+test agent is not refused, the run stops. The diff is the only evidence the skill gives an agent.
+Claude Code can still add your organization's managed `CLAUDE.md`, a `.claude/rules` file whose path
+pattern covers `.whygraph/`, and your own hooks.
+
+**What is stored.** Each text is labelled `claude-code:sonnet` or `claude-code:opus`. Before an `all`
+or `model` run the portal backs up the project database (the newest three of these backups are kept);
+when it cannot, the skill asks before it goes on. Make an [export](../portal/transfer.md#export) first
+as well: replaced texts do not come back by themselves. Rationale cards that exist stay as they are
+after a new description. With [semantic search](search.md#search-modes) on, the next index update
+embeds the changed texts again, with the API key.
+
+**Quality.** In a trial on 50 items of the WhyGraph repository, checked against the diffs, Sonnet had a
+small mistake in 3 texts. Opus was not tried. The texts were not compared with the descriptions that
+the API path writes.
+
+**Move them.** To take the descriptions to production or another portal, export with
+[Descriptions only](../portal/transfer.md#descriptions-only). On a second machine, **import first, then
+describe**, so that you describe only what the bundle does not hold.
 
 ## Keep it fresh
 

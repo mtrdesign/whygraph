@@ -42,8 +42,8 @@ into a project of **the same repository**; any other repository is refused.
 
 ## Who can do it
 
-Export, import and removing imported rationale cards need the `project.configure` permission: a
-project admin in production, and the single local user on a local portal. Contributors and viewers
+Export, import, removing imported rationale cards and removing Claude Code descriptions need the
+`project.configure` permission: a project admin in production, and the single local user on a local portal. Contributors and viewers
 get `403 forbidden`. The project must have finished its **first scan**, on the source for an export
 and on the target for an import (`409 transfer_needs_scan` otherwise).
 
@@ -55,6 +55,14 @@ Open **Settings** for the project and find **Export and import**.
    only the chats **you** own travel; on a local portal, also the chats from before accounts existed.
    Ratings never travel.
 2. Choose **Export**. The browser downloads `whygraph-<slug>-<date>.zip`.
+
+### Descriptions only { #descriptions-only }
+
+Tick **Descriptions only**, beside **Include my chats**, to export nothing but the commit and file
+descriptions, whichever model wrote them: no notes, rationale cards, settings or chats. The file is
+`whygraph-<slug>-descriptions-<date>.zip`, and a project admin imports it like any other bundle. A full
+bundle also carries your notes, rationale cards and settings. This is the way to move
+[descriptions made with Claude Code](../guide/scanning.md#describe-with-claude-code) to production.
 
 Before you remove a project, the **Remove project** dialog links to this section ("Export this
 project first").
@@ -109,7 +117,8 @@ are not affected. Importing the same bundle again adds the rest, since the targe
 
 ### Rules the import follows
 
-- **The target's data always wins.** A description is filled only where the target has none. A rationale
+- **The target's data wins.** A description is filled only where the target has none, unless you tick
+  [replace](#replace-descriptions). A rationale
   card is added only for a place and model that has no card. A note the target already has (same
   text, anchor and kind) is skipped, and a note the target **retired** never comes back.
 - **Re-importing is safe.** The same bundle twice adds nothing the second time, and a round trip back
@@ -140,6 +149,14 @@ are not affected. Importing the same bundle again adds the rest, since the targe
   scanned here (other branches)" and skipped. Scan those branches, then import the bundle again: re-importing
   is safe, and the descriptions are added.
 
+### Replace descriptions { #replace-descriptions }
+
+Tick **Replace descriptions with the ones made by Claude Code** to let the bundle's descriptions
+labelled `claude-code:` overwrite what a model wrote on the target. Every other description still only
+fills an empty one, and the short note that stands in for a commit too large to describe whole is never
+overwritten. The preview shows how many would be replaced. Importing the same bundle again replaces
+nothing.
+
 ### Settings
 
 The settings in a bundle are applied only if you tick **Apply these settings** in the preview. It is
@@ -160,6 +177,14 @@ Imported cards are marked with the import that brought them. **Settings, Export 
 target generated itself. It exists because a rationale card is model output that agents trust: if you
 do not trust a bundle, remove its cards and they are generated again on demand. Descriptions are not
 marked and stay; they are only length-checked. The list under the button shows the latest imports.
+
+## Remove Claude Code descriptions
+
+**Settings, Export and import** shows **Remove Claude Code descriptions (N)** when the project holds
+descriptions made with [`/wg-describe`](../guide/scanning.md#describe-with-claude-code), imported ones
+included. It clears the commit and file descriptions labelled `claude-code:` and no others. It is
+**not an undo**: texts that they replaced do not come back. WhyGraph writes these again with your API
+key when they are needed. It answers `409 busy` while a scan is queued or running.
 
 ## Backups and undoing an import
 
@@ -228,6 +253,7 @@ importer opens it as an archive and never extracts it; entry names, sizes, count
 checked before any line is parsed, and every record is validated before anything is written. A
 hostile bundle is refused with nothing written. See [Security](security.md#project-transfer).
 
-Production logs `project_bundle_exported`, `project_bundle_imported` and `imported_rationale_removed`
+Production logs `project_bundle_exported`, `project_bundle_imported`, `imported_rationale_removed` and
+`claude_descriptions_removed`
 to the [security event log](../deploy/production.md#the-security-event-log): ids, counts, the bundle's
 hash, never any text.

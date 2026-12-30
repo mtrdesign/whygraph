@@ -164,6 +164,15 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     ("GET", f"/api/projects/{SLUG}/pr/1", None),
     ("GET", f"/api/projects/{SLUG}/issue/1", None),
     ("GET", f"/api/projects/{SLUG}/areas/suggest", None),
+    # /wg-describe needs a local WhyGraph database.
+    (
+        "POST",
+        f"/api/projects/{SLUG}/describe/work",
+        {"scope": "missing", "model": "sonnet", "begin": False},
+    ),
+    ("GET", f"/api/projects/{SLUG}/describe/diff?sha=abc", None),
+    ("POST", f"/api/projects/{SLUG}/describe/results", {}),
+    ("POST", f"/api/projects/{SLUG}/init", {"beta_skills": ["wg-describe"]}),
     ("GET", f"/api/projects/{SLUG}/areas/ai/estimate", None),
     ("POST", f"/api/projects/{SLUG}/areas/ai", {"provider": "anthropic", "model": "m"}),
     # Notes live on the platform too (plan 40).
@@ -194,6 +203,7 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     ("GET", f"/api/projects/{SLUG}/transfer/export", None),
     ("POST", f"/api/projects/{SLUG}/transfer/import", None),
     ("DELETE", f"/api/projects/{SLUG}/transfer/rationale", None),
+    ("DELETE", f"/api/projects/{SLUG}/transfer/claude-descriptions", None),
     # The chat router: Chat opens on the platform too.
     ("GET", f"/api/projects/{SLUG}/chat/providers", None),
     ("GET", f"/api/projects/{SLUG}/chat/modes", None),
@@ -276,9 +286,14 @@ def test_linked_init_cancel_and_remove_are_allowed(
     scanner: SimpleNamespace,
 ) -> None:
     """Initialize, a scan cancel and the removal are this machine's to run."""
-    linked_project(portal, fake, env)
-    again = portal.post(f"/api/projects/{SLUG}/init", json={"agents": []})
+    root = linked_project(portal, fake, env, agents=["claude", "cursor"])
+    assert (root / ".claude" / "skills" / "wg-why" / "SKILL.md").is_file()
+    again = portal.post(
+        f"/api/projects/{SLUG}/init", json={"agents": ["claude", "cursor"]}
+    )
     assert again.status_code == 200, again.text
+    assert not list(root.rglob("*wg-describe*"))
+    assert not list(root.rglob("wg-describer.md"))
     # A cancel of an unknown run is a 404, not the platform's refusal.
     cancel = portal.post(f"/api/projects/{SLUG}/scans/9999/cancel")
     assert cancel.status_code == 404, cancel.text

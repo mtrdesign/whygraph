@@ -48,6 +48,7 @@ flowchart LR
 | **0** | Every task | The [block](planning.md#the-block), the skills [`wg-why`](planning.md#wg-why) and [`wg-note`](planning.md#wg-note), and the portal's notes hooks | Claude Code and Cursor |
 | **1** | A defect, or a change that matches a `/wg-plan` condition | Lines in the block: the four defect lines, and the offer of two paths: a plan (`/wg-plan` or `/wg-plan-deep`) or a few questions. Cursor has the defect lines and offers only the questions | Claude Code and Cursor |
 | **-** | Only when you type `/wg-claude-md` | A one-time task, not a tier: it writes or shortens the project's own `CLAUDE.md` and its path rule files ([Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md)). A rule about some folders goes into a path rule file, not a note: Claude Code loads the file whenever it works there, while a note reaches the agent only for its anchor and only after a person confirms it | Claude Code |
+| **-** | Only when you type `/wg-describe` (beta, off by default) | Not a tier: it [writes commit descriptions](scanning.md#describe-with-claude-code) with `wg-describer` agents | Claude Code |
 | **2** | Only when you type `/wg-plan` or `/wg-plan-deep` | A plan file, your approval, the steps, the agents `wg-scout`, `wg-worker` and `wg-reviewer`, and the plan hooks. The deep plan adds an audit by `wg-auditor` and a run without questions | Claude Code |
 
 ## How it behaves { #how-it-behaves }

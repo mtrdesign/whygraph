@@ -928,6 +928,8 @@ export interface InitBody {
   replace_codegraph?: string[];
   // Sent only with "Update agent files": accept WhyGraph's change behind a team override.
   acknowledge_upstream?: boolean;
+  // The beta skills to switch on; omitted leaves them unchanged. Local projects only.
+  beta_skills?: string[];
 }
 
 export interface InitResult {
@@ -2739,6 +2741,8 @@ export interface TransferImportRow {
 export interface TransferStatus {
   scanned: boolean;
   imported_rationale: number;
+  // Commit and file descriptions a Claude Code session made.
+  claude_descriptions: number;
   max_bundle_bytes: number;
   imports: TransferImportRow[];
 }
@@ -2772,7 +2776,7 @@ export interface ImportResult {
   purpose_runs: { inserted: number };
   /** `partial` (with a generic `error`) only when a batch failed after the core commit: the counts are what landed. */
   rationale: { inserted: number; existing: number; inactive_model: number; skipped_oversize: number; partial?: boolean; error?: string };
-  descriptions: { filled: number; kept_target: number; missing_commit: number; skipped_oversize: number; partial?: boolean; error?: string };
+  descriptions: { filled: number; replaced: number; kept_target: number; missing_commit: number; skipped_oversize: number; partial?: boolean; error?: string };
   chats: { sessions: number; matched_existing: number; skipped_oversize: number; messages: number; providers: string[] };
   config: {
     present: boolean;
@@ -3107,19 +3111,21 @@ export function projectApi(slug: string) {
     // ---- project transfer (portal/transfer_routes.py) -----------------------
     transfer: {
       status: () => get<TransferStatus>(`${base}/transfer`),
-      export: async (chats: boolean): Promise<UsageCsv> => {
-        const res = await request(`/api${base}/transfer/export?chats=${chats ? 1 : 0}`, init("GET"));
+      export: async (chats: boolean, descriptionsOnly = false): Promise<UsageCsv> => {
+        const query = `chats=${chats ? 1 : 0}${descriptionsOnly ? "&descriptions_only=1" : ""}`;
+        const res = await request(`/api${base}/transfer/export?${query}`, init("GET"));
         if (!res.ok) throw await failure(res);
         return { blob: await res.blob(), filename: attachmentName(res, `${slug}-bundle.zip`), truncated: false };
       },
-      import: async (file: Blob, opts: { dryRun: boolean; applyConfig: boolean }) =>
+      import: async (file: Blob, opts: { dryRun: boolean; applyConfig: boolean; replaceDescriptions: boolean }) =>
         parse<ImportResult>(
           await request(
-            `/api${base}/transfer/import?dry_run=${opts.dryRun ? 1 : 0}&apply_config=${opts.applyConfig ? 1 : 0}`,
+            `/api${base}/transfer/import?dry_run=${opts.dryRun ? 1 : 0}&apply_config=${opts.applyConfig ? 1 : 0}&replace_descriptions=${opts.replaceDescriptions ? 1 : 0}`,
             rawInit("POST", file, "application/zip"),
           ),
         ),
       removeImportedRationale: () => send<{ removed: number }>("DELETE", `${base}/transfer/rationale`),
+      removeClaudeDescriptions: () => send<{ removed: number }>("DELETE", `${base}/transfer/claude-descriptions`),
     },
     rejectAgentProposals: (proposed_by: string, origin: string) =>
       send<{ rejected: number }>("POST", `${base}/notes/reject-agent-proposals`, { proposed_by, origin }),

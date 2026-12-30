@@ -45,6 +45,7 @@ Each agent also gets its bundled assets, small texts that teach it when to call 
 | **`wg-plan-deep`.** Asks first, has the plan audited, then does it without a question, only when you type it | `.claude/skills/wg-plan-deep/` (`SKILL.md`, `planning.md`, `plan-format.md`, `plan_check.py`) | - |
 | **`wg-claude-md`.** Writes a short project `CLAUDE.md`, or shortens the one you have, only when you type it | `.claude/skills/wg-claude-md/` (`SKILL.md`, `rules.md`, `claude_md_tool.py`) | - |
 | **Agents** for the two plan skills: `wg-scout` reads code, `wg-worker` does one step, `wg-reviewer` reviews the diff, `wg-auditor` checks a deep plan | `.claude/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md`, `wg-auditor.md` | With both agents selected only: four read-only shadows, `.cursor/agents/wg-*.md` |
+| **`wg-describe`** (beta, off by default) and its agent `wg-describer`. [Describes commits](../guide/scanning.md#describe-with-claude-code), only when you type it | `.claude/skills/wg-describe/` (`SKILL.md`, `describe_tool.py`), `.claude/agents/wg-describer.md` | With both agents selected: a fifth shadow, `.cursor/agents/wg-describer.md` |
 
 [Planning a change](../guide/planning.md#working-with-an-agent) says what the block and each skill
 tell the agent to do.
@@ -55,13 +56,14 @@ its copy would show every skill twice. Cursor keeps its own copy when Claude Cod
 The Cursor app does not load `.claude/CLAUDE.md`, so with both agents selected Cursor keeps its full
 block. It also gets `.cursor/rules/whygraph-with-claude.mdc`, a short always-on note. The command-line
 agent does load `.claude/CLAUDE.md`, so it sees the shared rules twice. The note says that the Cursor
-rules win where the copies differ, that `/wg-plan`, `/wg-plan-deep`, `/wg-claude-md` and the `wg-*`
+rules win where the copies differ, that `/wg-plan`, `/wg-plan-deep`, `/wg-claude-md`, `/wg-describe` and
+the `wg-*`
 agents are for Claude Code, and that of the two paths it offers only the questions. The questions use
 the app's `AskQuestion` tool and fall back to asking in the chat. Cursor would also
 start Claude Code's `wg-*` agents by itself, and they fail there on a model that a Grok Build plan does
 not include. So the four files `.cursor/agents/wg-scout.md`, `wg-worker.md`, `wg-reviewer.md` and
 `wg-auditor.md` hide them: Cursor reads `.cursor/agents/` first, and each file is read-only and tells
-the agent to stop. Claude Code does not read them. If you remove Claude Code from the project, Cursor gets its own skills back, and the note and the
+the agent to stop. With the beta skill on, `wg-describer.md` is a fifth such file. Claude Code does not read them. If you remove Claude Code from the project, Cursor gets its own skills back, and the note and the
 shadows go. Your
 own text in `.claude/CLAUDE.md` is kept: the block is added below it, and replaced in place on the next
 update.
@@ -75,7 +77,7 @@ update.
 | `.claude/CLAUDE.md` (the block, between markers) | Claude Code | Initialize and Update agent files |
 | `.cursor/rules/whygraph.mdc` | Cursor | Initialize and Update agent files |
 | `.cursor/rules/whygraph-with-claude.mdc` | Cursor, only when Claude Code is also selected | Initialize and Update agent files |
-| `.cursor/agents/wg-*.md` (4 files) | Cursor, only when Claude Code is also selected | Initialize and Update agent files |
+| `.cursor/agents/wg-*.md` (4 files, 5 with `wg-describe` on) | Cursor, only when Claude Code is also selected | Initialize and Update agent files |
 | `.claude/skills/` and `.claude/agents/` | Claude Code | Initialize and Update agent files |
 | `.cursor/skills/` (`wg-why`, `wg-note`) | Cursor, only when Claude Code is not selected | Initialize and Update agent files |
 | `.claude/settings.json`: 2 [note hooks](#claude-code-hooks) and 5 [plan hooks](../guide/planning.md#wg-plan-hooks) | Claude Code (Cursor runs them too) | Initialize and Update agent files. To switch the plan hooks off, see [Turning a part off](../guide/planning.md#wg-plan-off) |
@@ -366,6 +368,7 @@ files**.
   twice with a write, so an `Edit` of a file over about 4 MiB or a `Write` over about 2 MiB gets no
   notes.
 - A subagent receives a file's notes but not the session-start notes or the freshness line.
+- A file under `.whygraph/`, WhyGraph's own working files, gets no notes.
 - `NotebookEdit` is not matched.
 - The record of what was already delivered is in memory: restarting the portal delivers a file's notes
   again, and so does a `/compact`. After `/clear` the session starts over.
@@ -410,7 +413,8 @@ a `Write` sends the whole new file. Tested with Cursor 3.32.
 ## Skills and the block { #skills }
 
 [Planning a change](../guide/planning.md#working-with-an-agent) describes the block and the skills
-`/wg-why`, `/wg-note`, `/wg-plan` and `/wg-plan-deep`; [`/wg-claude-md`](#whygraph-claude-md) is below.
+`/wg-why`, `/wg-note`, `/wg-plan` and `/wg-plan-deep`; [`/wg-claude-md`](#whygraph-claude-md) is below, and
+the beta `/wg-describe` is in [Scanning](../guide/scanning.md#describe-with-claude-code).
 
 ## Writing a decision down { #whygraph-note }
 

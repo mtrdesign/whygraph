@@ -784,3 +784,46 @@ def test_invalid_area_is_dropped_on_load(
     assert "ignoring [areas.bad]" in caplog.text
     assert "unknown key" not in caplog.text
     assert Config.from_dict({"areas": "junk"}, tmp_path).areas == ()
+
+
+def test_agents_beta_skills_load_and_ignore_unknown_names(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert Config.from_dict({}, tmp_path).agents.beta_skills == ()
+    raw = {"agents": {"beta_skills": ["nope", "wg-describe"]}}
+    assert Config.from_dict(raw, tmp_path).agents.beta_skills == ("wg-describe",)
+    assert "nope" in caplog.text
+    bad = {"agents": {"beta_skills": "wg-describe"}}
+    assert Config.from_dict(bad, tmp_path).agents.beta_skills == ()
+
+
+def test_agents_table_survives_normalize_and_merge(tmp_path: Path) -> None:
+    layer, _ = normalize_v2({"agents": {"beta_skills": ["wg-describe"]}}, tmp_path)
+    merged = merge_v2({"analyze": {"max_workers": 2}}, layer)
+    assert merged["agents"] == {"beta_skills": ["wg-describe"]}
+
+
+def test_agents_beta_skills_are_a_local_project_key_only(tmp_path: Path) -> None:
+    """Not importable from a repo, not a default, not production, linked or transfer."""
+    from whygraph.portal import policy
+    from whygraph.portal.transfer_import import transfer_config_layer
+
+    layer = {"agents": {"beta_skills": ["wg-describe"]}}
+    assert policy.filter_layer(layer, policy.PUT_ALLOWLIST) == (layer, [])
+    for spec in (
+        policy.IMPORT_ALLOWLIST,
+        policy.DEFAULTS_ALLOWLIST,
+        policy.PRODUCTION_PUT_ALLOWLIST,
+        policy.LINKED_PUT_ALLOWLIST,
+    ):
+        assert policy.filter_layer(layer, spec)[0] == {}
+    for mode in ("local", "production"):
+        assert transfer_config_layer(layer, mode) == {}
+    (tmp_path / "whygraph.toml").write_text('[agents]\nbeta_skills = ["wg-describe"]\n')
+    preview = policy.preview_import(tmp_path)
+    assert preview.layer == {}
+    assert [d["key"] for d in preview.dropped] == ["agents"]
+    assert policy.invalid_values(layer) == {}
+    bad = {"agents": {"beta_skills": ["nope"]}}
+    assert list(policy.invalid_values(bad)) == ["agents.beta_skills"]
+    assert policy.invalid_values(bad, bad) == {}

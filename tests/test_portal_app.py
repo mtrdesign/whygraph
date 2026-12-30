@@ -1737,9 +1737,14 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     (f"{_P}/transfer/export", "GET"): _CONFIGURE,
     (f"{_P}/transfer/import", "POST"): _CONFIGURE,
     (f"{_P}/transfer/rationale", "DELETE"): _CONFIGURE,
+    (f"{_P}/transfer/claude-descriptions", "DELETE"): _CONFIGURE,
     # Claude Code hooks (plan 40 section 5.9): local only, project.read
     (f"{_P}/agent-hooks/session-start", "POST"): _READ,
     (f"{_P}/agent-hooks/post-tool", "POST"): _READ,
+    # /wg-describe: local only, project.configure
+    (f"{_P}/describe/work", "POST"): _CONFIGURE,
+    (f"{_P}/describe/diff", "GET"): _CONFIGURE,
+    (f"{_P}/describe/results", "POST"): _CONFIGURE,
     (f"{_P}/areas/suggest", "GET"): _CONFIGURE,
     (f"{_P}/areas/ai/estimate", "GET"): _CONFIGURE,
     (f"{_P}/areas/ai", "POST"): _CONFIGURE,
@@ -1866,6 +1871,10 @@ LOCAL_ONLY_ROUTES = {
     # Claude Code hooks (plan 40 section 5.9): the helper only runs locally
     ("/api/projects/{slug}/agent-hooks/session-start", "POST"),
     ("/api/projects/{slug}/agent-hooks/post-tool", "POST"),
+    # /wg-describe: the user's own session on this machine
+    ("/api/projects/{slug}/describe/work", "POST"),
+    ("/api/projects/{slug}/describe/diff", "GET"),
+    ("/api/projects/{slug}/describe/results", "POST"),
 }
 """Local mode's own routes (M2e plan section 4.8): org-scoped, but gated by
 :func:`~whygraph.portal.deps.require_local`, so production answers ``404`` on

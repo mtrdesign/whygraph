@@ -52,7 +52,12 @@ from test_portal_runner import wait_idle
 from test_transfer_import import _bundle, _dump_hash, _members
 from whygraph.core.context import use_project
 from whygraph.db.engine import get_session as project_session
-from whygraph.db.models import ChatSession, Commit, RationaleCache
+from whygraph.db.models import (
+    ChatSession,
+    Commit,
+    CommitFileChange,
+    RationaleCache,
+)
 from whygraph.portal import db as portal_db
 from whygraph.portal import transfer_bundle as tb
 from whygraph.portal import transfer_routes
@@ -405,6 +410,7 @@ def test_only_project_admins_may_transfer(world: SimpleNamespace) -> None:
             {"content": data, "headers": {"Content-Type": "application/zip"}},
         ),
         ("DELETE", T.format(slug="web") + "/rationale", {}),
+        ("DELETE", T.format(slug="web") + "/claude-descriptions", {}),
     ]
     for who in ("dee", "eve"):  # a contributor and a viewer
         for method, path, kw in routes:
@@ -416,6 +422,175 @@ def test_only_project_admins_may_transfer(world: SimpleNamespace) -> None:
     # An org admin is a project admin.
     assert call(t, "cy", "GET", T.format(slug="web")).status_code == 200
     assert send(t, data, who="cy", dry_run=True).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Descriptions only, replace and removal
+# ---------------------------------------------------------------------------
+
+
+def describe(root: Path, slug: str, org: str, label: str, text: str) -> None:
+    """Give every commit and one new file slice per commit ``text`` under ``label``."""
+    with use_project(manual_ctx(root, slug, org)), project_session() as session:
+        for row in session.exec(select(Commit)).all():
+            row.llm_description = f"{text} {row.sha[:7]}"
+            row.llm_description_model = label
+            session.add(row)
+            session.add(
+                CommitFileChange(
+                    commit_sha=row.sha,
+                    path="sample.py",
+                    change_type="M",
+                    lines_added=1,
+                    llm_description=f"{text} slice {row.sha[:7]}",
+                    llm_description_model=label,
+                )
+            )
+
+
+def labels(root: Path, slug: str, org: str) -> list[tuple[str | None, str | None]]:
+    """``(text, label)`` of every commit row, then every file row."""
+    with use_project(manual_ctx(root, slug, org)), project_session() as session:
+        return [
+            (row.llm_description, row.llm_description_model)
+            for model in (Commit, CommitFileChange)
+            for row in session.exec(select(model)).all()
+        ]
+
+
+def test_a_descriptions_only_bundle_adds_only_descriptions(
+    world: SimpleNamespace,
+) -> None:
+    t = world
+    saved = call(
+        t,
+        "ben",
+        "PUT",
+        "/api/projects/api/config",
+        json={"config": {"rationale": {"model": "gpt-x"}}},
+    )
+    assert saved.status_code == 200, saved.text
+    plain = export(t, chats=1)
+    with zipfile.ZipFile(io.BytesIO(plain.content)) as zf:
+        assert "gpt-x" in zf.read(tb.CONFIG).decode()
+    assert all(
+        members_of(plain.content)[name]
+        for name in (tb.NOTES, tb.RATIONALE, tb.CHAT_SESSIONS)
+    )
+    plain_off = export(t, chats=1, descriptions_only=0)
+    assert members_of(plain_off.content) == members_of(plain.content)
+    assert "descriptions" not in plain.headers["content-disposition"]
+
+    got = export(t, chats=1, descriptions_only=1)
+    assert got.status_code == 200, got.text
+    assert 'filename="whygraph-api-descriptions-' in got.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(got.content)) as zf:
+        assert sorted(zf.namelist()) == sorted(["manifest.json", *tb.CORE_MEMBERS])
+        manifest = json.loads(zf.read("manifest.json"))
+    assert manifest["includes"] == {"chats": False, "config": False}
+    rows = members_of(got.content)
+    assert {name for name, records in rows.items() if records} == {
+        tb.COMMIT_DESCRIPTIONS
+    }
+    event = audits(t.log, "project_bundle_exported")[-1]
+    assert event["descriptions_only"] is True and event["include_chats"] is False
+    assert audits(t.log, "project_bundle_exported")[0]["descriptions_only"] is False
+
+    result = send(t, got.content, apply_config=1).json()
+    assert result["descriptions"]["filled"] == 2
+    assert sum(result["notes"]["inserted"].values()) == 0
+    assert result["purpose_runs"]["inserted"] == 0
+    assert result["rationale"]["inserted"] == 0
+    assert result["chats"]["sessions"] == 0
+    assert result["config"]["present"] is False and result["config"]["applied"] is False
+    assert call(t, "ben", "GET", "/api/projects/web/notes").json() == []
+
+
+def test_only_claude_code_records_replace_and_remove_clears_only_them(
+    world: SimpleNamespace,
+) -> None:
+    t = world
+    describe(t.web_root, "web", "acme", "openai:gpt-x", "Old")
+    before = labels(t.web_root, "web", "acme")
+
+    # An API-labelled record never replaces.
+    describe(t.root, "api", "acme", "openai:other", "Api")
+    api_bundle = export(t, descriptions_only=1).content
+    kept = send(t, api_bundle, replace_descriptions=1).json()["descriptions"]
+    assert kept["replaced"] == 0 and kept["kept_target"] > 0
+    assert labels(t.web_root, "web", "acme") == before
+
+    with use_project(manual_ctx(t.root, "api", "acme")), project_session() as session:
+        for model in (Commit, CommitFileChange):
+            for row in session.exec(select(model)).all():
+                if row.llm_description is not None:
+                    row.llm_description_model = "claude-code:sonnet"
+                    session.add(row)
+    bundle = export(t, descriptions_only=1).content
+
+    # Without the option a Claude Code record replaces nothing either.
+    assert send(t, bundle).json()["descriptions"]["replaced"] == 0
+
+    preview = send(t, bundle, dry_run=True, replace_descriptions=1).json()
+    assert preview["descriptions"]["replaced"] > 0
+    assert labels(t.web_root, "web", "acme") == before
+    applied = send(t, bundle, replace_descriptions=1).json()
+    assert applied["descriptions"] == preview["descriptions"]
+    assert applied["backup"]["written"] is True
+    event = audits(t.log, "project_bundle_imported")[-1]
+    assert event["replace_descriptions"] is True
+    assert event["descriptions_replaced"] == applied["descriptions"]["replaced"]
+    again = send(t, bundle, replace_descriptions=1).json()
+    assert again["descriptions"]["replaced"] == 0
+
+    # Both seeded commits and their slices are Claude Code's now; one is not.
+    with use_project(manual_ctx(t.web_root, "web", "acme")), project_session() as s:
+        row = s.exec(select(Commit)).first()
+        row.llm_description_model = "openai:gpt-x"
+        s.add(row)
+    claude = sum(
+        1
+        for _, label in labels(t.web_root, "web", "acme")
+        if label == "claude-code:sonnet"
+    )
+    assert claude > 1
+    state = call(t, "ben", "GET", T.format(slug="web")).json()
+    assert state["claude_descriptions"] == claude
+
+    url = T.format(slug="web") + "/claude-descriptions"
+    removed = call(t, "ben", "DELETE", url)
+    assert removed.status_code == 200 and removed.json() == {"removed": claude}
+    after = labels(t.web_root, "web", "acme")
+    assert not any(label == "claude-code:sonnet" for _, label in after)
+    assert all((text is None) == (label is None) for text, label in after)
+    assert (
+        sum(1 for _, label in after if label == "openai:gpt-x") == len(after) - claude
+    )
+    (event,) = audits(t.log, "claude_descriptions_removed")
+    assert event["count"] == claude and event["project"] == "web"
+    assert (
+        call(t, "ben", "GET", T.format(slug="web")).json()["claude_descriptions"] == 0
+    )
+    assert call(t, "ben", "DELETE", url).json() == {"removed": 0}
+
+
+def test_removing_claude_descriptions_is_refused_while_busy(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t = world
+    url = T.format(slug="web") + "/claude-descriptions"
+    with monkeypatch.context() as patch:
+        patch.setattr(t.state.runner, "is_busy", lambda project_id: True)
+        busy = call(t, "ben", "DELETE", url)
+        assert busy.status_code == 409 and busy.json()["code"] == "busy"
+    t.state.runner._removing.add(t.web_id)
+    try:
+        removing = call(t, "ben", "DELETE", url)
+        assert removing.status_code == 409 and removing.json()["code"] == "busy"
+    finally:
+        t.state.runner._removing.discard(t.web_id)
+    assert audits(t.log, "claude_descriptions_removed") == []
+    assert not t.state.runner._requesting.get(t.web_id)
 
 
 # ---------------------------------------------------------------------------
@@ -539,6 +714,7 @@ def test_wrong_repository_and_unscanned_projects_are_refused(
     assert state == {
         "scanned": False,
         "imported_rationale": 0,
+        "claude_descriptions": 0,
         "max_bundle_bytes": tb.MAX_BUNDLE_BYTES,
         "imports": [],
     }

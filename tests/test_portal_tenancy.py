@@ -1299,6 +1299,9 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     ("DELETE", "/api/projects/{slug}/transfer/rationale"): Call(
         200, shows=lambda o: ['"removed":0']
     ),
+    ("DELETE", "/api/projects/{slug}/transfer/claude-descriptions"): Call(
+        200, shows=lambda o: ['"removed":0']
+    ),
     # Claude Code hooks (plan 40): local only, left out of the production
     # sweeps; the answer is the same {} for everyone (no path in the body).
     ("POST", "/api/projects/{slug}/agent-hooks/session-start"): Call(
@@ -1306,6 +1309,25 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     ),
     ("POST", "/api/projects/{slug}/agent-hooks/post-tool"): Call(
         200, body=lambda w, o: {"session_id": "s1", "tool_input": {}}
+    ),
+    # /wg-describe (test_portal_describe.py drives it): local only, and no
+    # project here switched the beta skill on.
+    ("POST", "/api/projects/{slug}/describe/work"): Call(
+        409,
+        body=lambda w, o: {"scope": "missing", "model": "sonnet", "begin": False},
+        shows=lambda o: ["beta_off"],
+    ),
+    ("GET", "/api/projects/{slug}/describe/diff"): Call(
+        409, query=lambda o: {"sha": "0" * 40}, shows=lambda o: ["beta_off"]
+    ),
+    ("POST", "/api/projects/{slug}/describe/results"): Call(
+        409,
+        body=lambda w, o: {
+            "model": "claude-code:sonnet",
+            "replace": False,
+            "items": [{}],
+        },
+        shows=lambda o: ["beta_off"],
     ),
     # Each org's seed has one nested canary path; the sweep fails if the
     # other org's mark shows in the answer.
@@ -1839,6 +1861,11 @@ def test_the_admin_routes_are_the_planned_ones() -> None:
         ("GET", "/api/projects/{slug}/transfer/export"),
         ("POST", "/api/projects/{slug}/transfer/import"),
         ("DELETE", "/api/projects/{slug}/transfer/rationale"),
+        ("DELETE", "/api/projects/{slug}/transfer/claude-descriptions"),
+        # /wg-describe (plan 86): local mode only
+        ("POST", "/api/projects/{slug}/describe/work"),
+        ("GET", "/api/projects/{slug}/describe/diff"),
+        ("POST", "/api/projects/{slug}/describe/results"),
     }
     # Everyone reads the price table (it prices their own estimates).
     assert ("GET", "/api/prices") in MEMBER_ROUTES

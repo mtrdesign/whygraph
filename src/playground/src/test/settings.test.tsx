@@ -1807,3 +1807,88 @@ describe("Chat mode", () => {
     expect(within(region("Models and keys")).queryByRole("combobox", { name: "Mode" })).toBeNull();
   });
 });
+
+// ---- the beta switch ----------------------------------------------------------------------------
+
+describe("Agents: the describe beta switch", () => {
+  const NAME = /Describe commits with Claude Code \(beta\)/;
+  const inits = () => calls("POST", "/api/projects/alpha/init");
+  const agents = () => region("Agents");
+  const withConfig = (config: Json) => {
+    handlers["GET /api/projects/alpha/config"] = () => ({ config, secrets: secrets(), import: IMPORT, read_only: false });
+  };
+
+  it("shows for a local project with Claude Code, from the project layer, and goes into preview and apply", async () => {
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    const box = await screen.findByRole("checkbox", { name: NAME });
+    expect(box).not.toBeChecked();
+    expect(box.closest("label")).toHaveTextContent("Adds /wg-describe. It uses your own Claude plan limits.");
+    await waitFor(() => expect(inits().at(-1)?.body).toMatchObject({ dry_run: true, beta_skills: [] }));
+    expect(within(agents()).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.click(box);
+    await waitFor(() => expect(inits().at(-1)?.body).toMatchObject({ dry_run: true, beta_skills: ["wg-describe"] }));
+    const before = calls("GET", "/api/projects/alpha/config").length;
+    withConfig({ agents: { beta_skills: ["wg-describe"] } });
+    await user.click(within(agents()).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(inits().some((c) => c.body?.dry_run !== true)).toBe(true));
+    expect(inits().find((c) => c.body?.dry_run !== true)?.body).toMatchObject({ beta_skills: ["wg-describe"] });
+    await waitFor(() => expect(calls("GET", "/api/projects/alpha/config").length).toBeGreaterThan(before));
+  });
+
+  it("can be switched off, and Discard puts the saved value back", async () => {
+    withConfig({ agents: { beta_skills: ["wg-describe"] } });
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    const box = await screen.findByRole("checkbox", { name: NAME });
+    await user.click(box);
+    expect(box).not.toBeChecked();
+    await user.click(within(agents()).getByRole("button", { name: "Discard" }));
+    expect(box).toBeChecked();
+
+    await user.click(box);
+    await waitFor(() => expect(inits().at(-1)?.body).toMatchObject({ dry_run: true, beta_skills: [] }));
+    await waitFor(() => expect(within(agents()).getByRole("button", { name: "Save" })).toBeEnabled());
+    await user.click(within(agents()).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(inits().some((c) => c.body?.dry_run !== true)).toBe(true));
+    expect(inits().find((c) => c.body?.dry_run !== true)?.body).toMatchObject({ beta_skills: [] });
+  });
+
+  it("is hidden without Claude Code, and nothing is sent", async () => {
+    handlers["GET /api/projects/alpha"] = () => project({ agents: ["cursor"] });
+    mount("/p/alpha/settings");
+    await waitFor(() => expect(inits().length).toBeGreaterThan(0));
+    await screen.findByTestId("config-form");
+    expect(screen.queryByRole("checkbox", { name: NAME })).toBeNull();
+    expect(inits().every((c) => !("beta_skills" in (c.body ?? {})))).toBe(true);
+  });
+
+  it("is hidden for a linked project, and nothing is sent", async () => {
+    handlers["GET /api/projects/alpha"] = () => project({ source: "platform", link: null });
+    mount("/p/alpha/settings");
+    await waitFor(() => expect(inits().length).toBeGreaterThan(0));
+    expect(screen.queryByRole("checkbox", { name: NAME })).toBeNull();
+    expect(inits().every((c) => !("beta_skills" in (c.body ?? {})))).toBe(true);
+  });
+
+  it("stays as it was when another section is saved", async () => {
+    withConfig({ agents: { beta_skills: ["wg-describe"] } });
+    handlers["PUT /api/projects/alpha/config"] = (body) => ({
+      config: { ...(body?.config as Json), agents: { beta_skills: ["wg-describe"] } },
+      secrets: secrets(),
+      import: IMPORT,
+    });
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    const box = await screen.findByRole("checkbox", { name: NAME });
+    expect(box).toBeChecked();
+    const plans = region("Plans");
+    await user.type(within(plans).getByRole("textbox"), "x");
+    await user.click(within(plans).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("PUT", "/api/projects/alpha/config")).toHaveLength(1));
+    await within(plans).findByTestId("section-saved");
+    expect(screen.getByRole("checkbox", { name: NAME })).toBeChecked();
+    expect(within(agents()).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+});

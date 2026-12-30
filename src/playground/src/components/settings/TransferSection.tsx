@@ -20,7 +20,7 @@ export function importSummary(c: TransferImportRow["counts"]): string {
   const parts = [
     plural(notes, "note"),
     plural(c.rationale?.inserted ?? 0, "rationale card"),
-    plural(c.descriptions?.filled ?? 0, "description"),
+    plural((c.descriptions?.filled ?? 0) + (c.descriptions?.replaced ?? 0), "description"),
     plural(c.chats?.sessions ?? 0, "chat"),
   ];
   const partial = c.rationale?.partial || c.descriptions?.partial;
@@ -39,11 +39,14 @@ export function TransferSection({ slug, importing = false }: { slug: string; imp
     queryFn: () => projectApi(slug).transfer.status(),
   });
   const [chats, setChats] = useState(false);
+  const [descriptionsOnly, setDescriptionsOnly] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [confirmingClaude, setConfirmingClaude] = useState(false);
+  const [claudeError, setClaudeError] = useState<string | null>(null);
 
   const exportBundle = useMutation({
-    mutationFn: () => projectApi(slug).transfer.export(chats),
+    mutationFn: () => projectApi(slug).transfer.export(chats, descriptionsOnly),
     onSuccess: ({ blob, filename }) => saveBlob(blob, filename),
   });
   const remove = useMutation({
@@ -55,6 +58,17 @@ export function TransferSection({ slug, importing = false }: { slug: string; imp
       void queryClient.invalidateQueries({ queryKey: [slug] });
     },
     onError: (err) => setRemoveError(errorMessage(err)),
+  });
+
+  const removeClaude = useMutation({
+    mutationFn: () => projectApi(slug).transfer.removeClaudeDescriptions(),
+    onSuccess: ({ removed }) => {
+      setConfirmingClaude(false);
+      setClaudeError(null);
+      toast.success(`Removed ${plural(removed, "Claude Code description")}`);
+      void queryClient.invalidateQueries({ queryKey: [slug] });
+    },
+    onError: (err) => setClaudeError(errorMessage(err)),
   });
 
   const data = status.data;
@@ -79,10 +93,26 @@ export function TransferSection({ slug, importing = false }: { slug: string; imp
       <div className="flex flex-col gap-2" data-testid="transfer-export">
         <h3 className="text-sm font-medium">Export</h3>
         <label className="flex cursor-pointer items-start gap-2 text-sm">
-          <Checkbox checked={chats} onCheckedChange={setChats} className="mt-0.5" />
+          <Checkbox checked={chats} onCheckedChange={setChats} disabled={descriptionsOnly} className="mt-0.5" />
           <span>
             Include my chats
             <span className="block text-xs text-muted-foreground">Only your own conversations. Off by default.</span>
+          </span>
+        </label>
+        <label className="flex cursor-pointer items-start gap-2 text-sm">
+          <Checkbox
+            checked={descriptionsOnly}
+            onCheckedChange={(on) => {
+              setDescriptionsOnly(on);
+              if (on) setChats(false);
+            }}
+            className="mt-0.5"
+          />
+          <span>
+            Descriptions only
+            <span className="block text-xs text-muted-foreground">
+              Only the commit and file descriptions, without notes, rationale cards, settings and chats.
+            </span>
           </span>
         </label>
         <div>
@@ -112,6 +142,17 @@ export function TransferSection({ slug, importing = false }: { slug: string; imp
         </div>
       )}
 
+      {data && data.claude_descriptions > 0 && (
+        <div className="flex flex-col gap-2" data-testid="transfer-remove-claude">
+          <h3 className="text-sm font-medium">Claude Code descriptions</h3>
+          <div>
+            <Button variant="outline" className="text-destructive" onClick={() => setConfirmingClaude(true)}>
+              Remove Claude Code descriptions ({data.claude_descriptions})
+            </Button>
+          </div>
+        </div>
+      )}
+
       {data && data.imports.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="transfer-history">
           <h3 className="text-sm font-medium">Recent imports</h3>
@@ -135,6 +176,16 @@ export function TransferSection({ slug, importing = false }: { slug: string; imp
         pending={remove.isPending}
         error={removeError}
         onConfirm={() => remove.mutate()}
+      />
+      <ConfirmDialog
+        open={confirmingClaude}
+        onOpenChange={setConfirmingClaude}
+        title="Remove Claude Code descriptions?"
+        description="Texts that these replaced come back only when you then import an export that holds them. WhyGraph writes the others again with your API key when they are needed."
+        confirmLabel="Remove"
+        pending={removeClaude.isPending}
+        error={claudeError}
+        onConfirm={() => removeClaude.mutate()}
       />
     </SettingsSection>
   );

@@ -2,16 +2,19 @@
 
 One router, mounted by :mod:`whygraph.portal.app` under
 ``project_db_access(PROJECT_CONFIGURE, guard=linked_guard("Project transfer"))``:
-export, import and removing imported rationale cards are a project admin's
-(D2, Q8), and a linked project answers ``403 managed_on_platform`` before
-any database is opened.
+export, import, removing imported rationale cards and removing Claude Code
+descriptions are a project admin's (D2, Q8), and a linked project answers
+``403 managed_on_platform`` before any database is opened.
 
-- ``GET ""``: the Settings section's state (scanned, imported cards, the
-  last imports);
-- ``GET /export?chats=0|1``: the bundle, as an ``application/zip`` download;
-- ``POST /import?dry_run=0|1&apply_config=0|1``: a raw ``application/zip``
-  body; the dry run is the preview (D4);
-- ``DELETE /rationale``: remove every imported rationale card (Q6).
+- ``GET ""``: the Settings section's state (scanned, imported cards, Claude
+  Code descriptions, the last imports);
+- ``GET /export?chats=0|1&descriptions_only=0|1``: the bundle, as an
+  ``application/zip`` download;
+- ``POST /import?dry_run=0|1&apply_config=0|1&replace_descriptions=0|1``: a
+  raw ``application/zip`` body; the dry run is the preview (D4);
+- ``DELETE /rationale``: remove every imported rationale card (Q6);
+- ``DELETE /claude-descriptions``: clear every description a Claude Code
+  session made.
 
 Export and import are bulk work, so each holds two non-blocking slots, one
 per org (:attr:`~whygraph.portal.deps.PortalState.transfer_org`) and two for
@@ -44,8 +47,13 @@ import anyio
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func
-from sqlmodel import col, select
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, col, select
 
+from whygraph.analyze.backfill import (
+    count_claude_descriptions,
+    remove_claude_descriptions,
+)
 from whygraph.core.safe_paths import UnsafePathError
 from whygraph.db.engine import get_session as project_session
 from whygraph.db.models import ProjectImport, RationaleCache
@@ -72,7 +80,7 @@ from .notes_routes import _can_configure, _names
 from .runner import ProjectBusy
 from .security import Principal
 from .transfer_export import TMP_PREFIX, _tmp_dir, build_export
-from .transfer_import import _is_scanned, apply_import
+from .transfer_import import _is_scanned, _write_batch, apply_import
 
 _log = logging.getLogger(__name__)
 
@@ -216,7 +224,9 @@ def transfer_status(request: Request) -> dict:
         ``scanned`` (an import or export needs a finished first scan:
         ``false`` means both answer ``409 transfer_needs_scan``),
         ``imported_rationale`` (rationale cards an import wrote, what
-        ``DELETE /rationale`` would remove), ``max_bundle_bytes`` and
+        ``DELETE /rationale`` would remove), ``claude_descriptions`` (commit
+        and file descriptions ``DELETE /claude-descriptions`` would clear),
+        ``max_bundle_bytes`` and
         ``imports``: the last :data:`IMPORTS_LISTED` applied imports, newest
         first, each ``{id, imported_at, imported_by, imported_by_name,
         source_label, source_mode, whygraph_version, counts}`` (``counts``
@@ -232,6 +242,7 @@ def transfer_status(request: Request) -> dict:
             .select_from(RationaleCache)
             .where(col(RationaleCache.import_id).is_not(None))
         ).one()
+        claude_descriptions = count_claude_descriptions(session)
         rows = session.exec(
             select(ProjectImport)
             .order_by(col(ProjectImport.id).desc())
@@ -255,6 +266,7 @@ def transfer_status(request: Request) -> dict:
     return {
         "scanned": scanned,
         "imported_rationale": int(imported),
+        "claude_descriptions": claude_descriptions,
         "max_bundle_bytes": tb.MAX_BUNDLE_BYTES,
         "imports": imports,
     }
@@ -287,6 +299,7 @@ def _download(fh: Any) -> Iterator[bytes]:
 def export_bundle(
     request: Request,
     chats: bool = False,
+    descriptions_only: bool = False,
     access: OrgAccess = Depends(current_org),
     principal: Principal = Depends(current_user),
 ) -> StreamingResponse:
@@ -303,12 +316,17 @@ def export_bundle(
     chats : bool, optional
         ``?chats=1`` carries the caller's own chats (in local mode also the
         sessions with no owner). Default off.
+    descriptions_only : bool, optional
+        ``?descriptions_only=1`` carries only the commit and file
+        descriptions, never chats (``chats`` is ignored). Default off.
 
     Returns
     -------
     StreamingResponse
         ``application/zip`` with ``Content-Disposition: attachment;
-        filename="whygraph-<slug>-<YYYY-MM-DD>.zip"`` and ``Content-Length``.
+        filename="whygraph-<slug>-<YYYY-MM-DD>.zip"``
+        (``whygraph-<slug>-descriptions-<YYYY-MM-DD>.zip`` for descriptions
+        only) and ``Content-Length``.
 
     Raises
     ------
@@ -338,6 +356,7 @@ def export_bundle(
                 include_chats=chats,
                 mode=state.mode or "local",
                 data_dir=state.data_dir,
+                descriptions_only=descriptions_only,
             )
         except ConfigPolicyError as exc:
             raise ServeError(422, str(exc), code="bad_config") from exc
@@ -353,7 +372,8 @@ def export_bundle(
         access,
         project,
         principal.uid,
-        include_chats=chats,
+        include_chats=chats and not descriptions_only,
+        descriptions_only=descriptions_only,
         bundle_sha256=export.sha256,
         size=export.size,
         skipped=export.skipped,
@@ -440,6 +460,7 @@ def _apply(
     keep_status: bool,
     apply_config: bool,
     dry_run: bool,
+    replace_descriptions: bool,
 ) -> tuple[dict[str, Any], str]:
     """The guarded import, in the worker thread: slots, claim, ``is_busy``, read, apply."""
     with _slots(state, project.org_id), _claimed(state, project.id):
@@ -463,6 +484,7 @@ def _apply(
                 mode=state.mode,
                 state=state,
                 data_dir=state.data_dir,
+                replace_descriptions=replace_descriptions,
             )
             return result, bundle.sha256
 
@@ -472,6 +494,7 @@ async def import_bundle(
     request: Request,
     dry_run: bool = False,
     apply_config: bool = False,
+    replace_descriptions: bool = False,
     access: OrgAccess = Depends(current_org),
     principal: Principal = Depends(current_user),
 ) -> dict:
@@ -490,6 +513,10 @@ async def import_bundle(
     apply_config : bool, optional
         ``?apply_config=1``: save the bundle's settings after the data
         (the bundle wins for every key it carries, Q9). Default off.
+    replace_descriptions : bool, optional
+        ``?replace_descriptions=1``: descriptions labelled ``claude-code:``
+        overwrite a model's description; all others still fill empty rows
+        only. Default off.
 
     Returns
     -------
@@ -538,6 +565,7 @@ async def import_bundle(
                 keep_status=keep_status,
                 apply_config=apply_config,
                 dry_run=dry_run,
+                replace_descriptions=replace_descriptions,
             )
         )
     finally:
@@ -558,6 +586,8 @@ async def import_bundle(
             purpose_runs=result["purpose_runs"]["inserted"],
             rationale=result["rationale"]["inserted"],
             descriptions=result["descriptions"]["filled"],
+            replace_descriptions=replace_descriptions,
+            descriptions_replaced=result["descriptions"]["replaced"],
             chat_sessions=chats["sessions"],
             chat_messages=chats["messages"],
             partial=bool(
@@ -608,6 +638,69 @@ def remove_imported_rationale(
         count=removed,
     )
     return {"removed": removed}
+
+
+# ---------------------------------------------------------------------------
+# DELETE /claude-descriptions
+# ---------------------------------------------------------------------------
+
+
+@transfer_router.delete("/claude-descriptions")
+def remove_claude_code_descriptions(
+    request: Request,
+    access: OrgAccess = Depends(current_org),
+    principal: Principal = Depends(current_user),
+) -> dict:
+    """Clear every commit and file description a Claude Code session made.
+
+    Descriptions of other models are kept. Runs under the runner's claim, so
+    a removal of the project waits.
+
+    Returns
+    -------
+    dict
+        ``{"removed": n}``, commit and file rows together.
+
+    Raises
+    ------
+    ServeError
+        ``409 busy`` while a scan or sync is queued or running, the database
+        stays locked, or the project is being removed.
+    """
+    project = bound_project(request)
+    state = portal_state(request)
+    removed = [0]
+
+    def write(session: Session) -> None:
+        removed[0] = remove_claude_descriptions(session)
+
+    with _claimed(state, project.id):
+        if state.runner.is_busy(project.id):
+            raise ServeError(
+                409,
+                "a scan or sync is queued or running for this project; "
+                "remove when it finishes",
+                code="busy",
+            )
+        try:
+            _write_batch(write, dry_run=False)
+        except OperationalError as exc:
+            if "locked" not in str(exc.orig):
+                raise
+            raise ServeError(
+                409,
+                "the project database is busy; try again shortly",
+                code="busy",
+            ) from exc
+    _audit(
+        "claude_descriptions_removed",
+        request,
+        access,
+        project,
+        principal.uid,
+        count=removed[0],
+    )
+    return {"removed": removed[0]}
 
 
 __all__ = [

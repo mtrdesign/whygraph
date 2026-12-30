@@ -55,7 +55,12 @@ export function ImportPreviewDialog({
   result,
   pending,
   error,
+  onRetry,
   onImport,
+  replace = false,
+  onReplaceChange,
+  checking = false,
+  stale = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -64,7 +69,16 @@ export function ImportPreviewDialog({
   result: ImportResult | null;
   pending: boolean;
   error: unknown;
+  /** Runs the preview again; given only while `error` is the preview's. */
+  onRetry?: () => void;
   onImport: (applyConfig: boolean) => void;
+  /** Whether Claude Code's descriptions in the bundle may replace the ones here. */
+  replace?: boolean;
+  onReplaceChange?: (on: boolean) => void;
+  /** The preview is running again. */
+  checking?: boolean;
+  /** The preview shown was run with another `replace` value, so Import is off. */
+  stale?: boolean;
 }) {
   const [applyConfig, setApplyConfig] = useState(false);
   const r = result ?? preview;
@@ -72,6 +86,7 @@ export function ImportPreviewDialog({
   const configUsable = cfg.present && cfg.invalid.length === 0 && cfg.changes.length > 0;
   const counts = countLines(r);
   const skipped = skippedLines(r);
+  const replaced = r.descriptions.replaced;
   const done = result?.applied === true;
   const partial = [r.rationale.partial && "rationale cards", r.descriptions.partial && "descriptions"].filter(Boolean);
 
@@ -102,7 +117,7 @@ export function ImportPreviewDialog({
               </ul>
             ) : (
               <p className="text-muted-foreground" data-testid="import-counts">
-                Nothing new: this project already has everything in the bundle.
+                {replaced > 0 ? "Nothing new." : "Nothing new: this project already has everything in the bundle."}
               </p>
             )}
             {skipped.length > 0 && (
@@ -114,9 +129,34 @@ export function ImportPreviewDialog({
             )}
           </div>
 
+          {replaced > 0 && (
+            <div data-testid="import-replaced">
+              <p className="font-medium">{done ? "Replaced" : "Will replace"}</p>
+              <ul className="list-disc pl-5">
+                <li>{plural(replaced, "description")}</li>
+              </ul>
+            </div>
+          )}
+
+          {!done && onReplaceChange && (
+            <label className="flex cursor-pointer items-start gap-2">
+              <Checkbox
+                checked={replace}
+                onCheckedChange={onReplaceChange}
+                disabled={checking || pending}
+                className="mt-0.5"
+              />
+              <span>
+                Replace descriptions with the ones made by Claude Code
+                <span className="block text-xs text-muted-foreground">To get replaced descriptions back you need a backup or an earlier export.</span>
+              </span>
+            </label>
+          )}
+
           {partial.length > 0 && (
             <p className="text-xs text-destructive" data-testid="import-partial">
-              Partially imported: not all {partial.join(" and ")} landed. Import the bundle again to add the rest.
+              Partially imported: not all {partial.join(" and ")} landed. Import the bundle again to add the rest
+              {replace ? ", and tick the replace option again" : ""}.
             </p>
           )}
 
@@ -212,7 +252,7 @@ export function ImportPreviewDialog({
           )}
         </div>
 
-        {error != null && <ErrorState error={error} size="inline" />}
+        {error != null && <ErrorState error={error} onRetry={onRetry} size="inline" />}
 
         <DialogFooter>
           {done ? (
@@ -222,8 +262,8 @@ export function ImportPreviewDialog({
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button disabled={pending} onClick={() => onImport(applyConfig && configUsable)}>
-                {pending ? "Importing…" : "Import"}
+              <Button disabled={pending || checking || stale} onClick={() => onImport(applyConfig && configUsable)}>
+                {pending ? "Importing…" : checking ? "Checking the bundle…" : "Import"}
               </Button>
             </>
           )}

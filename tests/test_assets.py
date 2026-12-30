@@ -24,12 +24,15 @@ from whygraph import agents, assets
 _CLAUDE_TREE = (
     "CLAUDE.md",
     "agents/wg-auditor.md",
+    "agents/wg-describer.md",
     "agents/wg-reviewer.md",
     "agents/wg-scout.md",
     "agents/wg-worker.md",
     "skills/wg-claude-md/SKILL.md",
     "skills/wg-claude-md/claude_md_tool.py",
     "skills/wg-claude-md/rules.md",
+    "skills/wg-describe/SKILL.md",
+    "skills/wg-describe/describe_tool.py",
     "skills/wg-note/SKILL.md",
     "skills/wg-plan-deep/SKILL.md",
     "skills/wg-plan-deep/plan-format.md",
@@ -43,6 +46,7 @@ _CLAUDE_TREE = (
 )
 _CURSOR_TREE = (
     "agents/wg-auditor.md",
+    "agents/wg-describer.md",
     "agents/wg-reviewer.md",
     "agents/wg-scout.md",
     "agents/wg-worker.md",

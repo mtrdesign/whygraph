@@ -1112,6 +1112,12 @@ def test_production_initialize_is_rerunnable(world: World) -> None:
         at("acme") + "/api/projects/api/init", json={"agents": ["claude"]}
     )
     assert (agents.status_code, agents.json()["code"]) == (422, "not_in_production")
+    for value in (["wg-describe"], []):
+        beta = w.client.post(
+            at("acme") + "/api/projects/api/init", json={"beta_skills": value}
+        )
+        assert (beta.status_code, beta.json()["code"]) == (422, "not_in_production")
+    assert not (w.repos / "acme" / "api" / ".claude").exists()
     assert not (w.repos / "acme" / "api" / ".mcp.json").exists()
     assert not (w.repos / "acme" / "api" / ".whygraph" / "portal.json").exists()
 

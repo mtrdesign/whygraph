@@ -51,12 +51,13 @@ the usage ledger of a whole *Describe now* run of WhyGraph (issue #86,
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlmodel import func, or_, select
+from sqlmodel import func, or_, select, true
 
+from whygraph.analyze.describe_work import CHARS_PER_FILE, CHARS_PER_LINE
 from whygraph.core.config import Config, ConfigError
 from whygraph.db import get_session
 from whygraph.db.models import (
@@ -76,13 +77,6 @@ from .prices import (
     has_custom_endpoint,
     price_for,
 )
-
-CHARS_PER_FILE = 900
-"""Diff characters per touched file beyond its changed lines: the ``diff --git``,
-``index`` and ``---`` / ``+++`` headers, hunk headers and context lines."""
-
-CHARS_PER_LINE = 40
-"""Diff characters per changed line (content plus the ``+`` / ``-``)."""
 
 CHARS_PER_TOKEN = 2.31
 """Diff characters per input token (code tokenizes densely; prose is about 4)."""
@@ -386,7 +380,11 @@ def waiting_commit_sizes(
 
 
 def waiting_commits(
-    root: Path, *, max_diff_chars: int, large_commit_file_count: int
+    root: Path,
+    *,
+    max_diff_chars: int,
+    large_commit_file_count: int,
+    shas: Collection[str] | None = None,
 ) -> dict[str, CommitSize]:
     """Read the commits a full scan would describe from the bound project DB.
 
@@ -402,6 +400,8 @@ def waiting_commits(
         The project's repository, read for the merges' first-parent diffs.
     max_diff_chars, large_commit_file_count : int
         ``[analyze]``'s chunk cap and large-commit threshold.
+    shas : Collection[str], optional
+        Size exactly these commits instead of the waiting ones.
 
     Returns
     -------
@@ -413,10 +413,16 @@ def waiting_commits(
         files; when git cannot read the merges (a missing clone), they
         count as one empty file each.
     """
+    # A selection is filtered in Python: it can outgrow SQLite's parameter limit.
+    chosen = None if shas is None else set(shas)
     waiting = (
-        (Commit.llm_description.is_(None))  # type: ignore[union-attr]
-        & or_(Commit.files_changed > 0, func.instr(Commit.parent_shas, " ") > 0)
-        & func.coalesce(Commit.first_seen_ref, "").not_like("refs/pull/%")
+        true()
+        if chosen is not None
+        else (
+            (Commit.llm_description.is_(None))  # type: ignore[union-attr]
+            & or_(Commit.files_changed > 0, func.instr(Commit.parent_shas, " ") > 0)
+            & func.coalesce(Commit.first_seen_ref, "").not_like("refs/pull/%")
+        )
     )
     may_split = (
         Commit.files_changed.between(2, large_commit_file_count)  # type: ignore[attr-defined]
@@ -447,6 +453,8 @@ def waiting_commits(
             .order_by(CommitFileChange.id)  # type: ignore[arg-type]
         ).all():
             per_file.setdefault(sha, []).append(lines)
+    if chosen is not None:
+        rows = [row for row in rows if row[0] in chosen]
     merges = [sha for sha, parents, *_ in rows if len(parents.split()) > 1]
     merge_sizes = _merge_sizes(root, merges, large_commit_file_count)
     sizes: dict[str, CommitSize] = {}
@@ -589,19 +597,80 @@ def scan_estimate(
     return body
 
 
-def _pending_pair_sizes() -> list[CommitSize]:
-    """One single-file size per core bulk pair that has no description yet."""
+def _pending_pair_sizes(
+    pairs: Collection[tuple[str, str]] | None = None,
+) -> list[CommitSize]:
+    """One single-file size per core bulk pair that has no description yet.
+
+    With ``pairs`` (``(sha, path)``), one per selected file row instead.
+    """
+    lines_changed = CommitFileChange.lines_added + CommitFileChange.lines_deleted
     with get_session() as session:
-        rows = session.exec(
-            select(CommitFileChange.lines_added + CommitFileChange.lines_deleted)
-            .join(
-                CoreBulkPair,
-                (CoreBulkPair.sha == CommitFileChange.commit_sha)  # type: ignore[arg-type]
-                & (CoreBulkPair.path == CommitFileChange.path),  # type: ignore[arg-type]
-            )
-            .where(CommitFileChange.llm_description.is_(None))  # type: ignore[union-attr]
-        ).all()
+        if pairs is None:
+            rows = session.exec(
+                select(lines_changed)
+                .join(
+                    CoreBulkPair,
+                    (CoreBulkPair.sha == CommitFileChange.commit_sha)  # type: ignore[arg-type]
+                    & (CoreBulkPair.path == CommitFileChange.path),  # type: ignore[arg-type]
+                )
+                .where(CommitFileChange.llm_description.is_(None))  # type: ignore[union-attr]
+            ).all()
+        else:
+            chosen = set(pairs)
+            rows = [
+                lines
+                for sha, path, lines in session.exec(
+                    select(
+                        CommitFileChange.commit_sha,
+                        CommitFileChange.path,
+                        lines_changed,
+                    )
+                )
+                if (sha, path) in chosen
+            ]
     return [CommitSize(files_changed=1, file_lines=(lines,)) for lines in rows]
+
+
+def selection_tokens(
+    root: Path,
+    *,
+    shas: Collection[str],
+    pairs: Collection[tuple[str, str]],
+    max_diff_chars: int,
+    large_commit_file_count: int,
+    model: str,
+) -> TokenEstimate:
+    """The tokens of describing exactly these commits and file slices.
+
+    Parameters
+    ----------
+    root : Path
+        The project's repository, read for the merges' first-parent diffs.
+    shas : Collection[str]
+        The commits to describe whole.
+    pairs : Collection[tuple[str, str]]
+        The ``(sha, path)`` file slices to describe.
+    max_diff_chars, large_commit_file_count : int
+        ``[analyze]``'s chunk cap and large-commit threshold.
+    model : str
+        A model id of :data:`MODEL_PROFILES`.
+
+    Returns
+    -------
+    TokenEstimate
+        :func:`estimate_tokens` over the selection, in the bound project.
+    """
+    limits = {
+        "max_diff_chars": max_diff_chars,
+        "large_commit_file_count": large_commit_file_count,
+    }
+    sizes = waiting_commits(root, shas=shas, **limits)
+    return estimate_tokens(
+        [*sizes.values(), *_pending_pair_sizes(pairs)],
+        profile=model_profile(model),
+        **limits,
+    )
 
 
 PURPOSE_INPUT_TOKENS = 8_000

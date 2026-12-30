@@ -222,6 +222,18 @@ def test_nothing_to_say_is_empty_braces(hooked: SimpleNamespace) -> None:
     assert response.text == "{}"
 
 
+@pytest.mark.parametrize("folder", [".whygraph", ".WhyGraph"])
+def test_a_file_under_whygraph_gets_no_note(
+    hooked: SimpleNamespace, folder: str
+) -> None:
+    """A describe run's inputs are not project files (plan 86)."""
+    rel = f"{folder}/describe/in.wgd"
+    (hooked.root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (hooked.root / rel).write_text("diff\n")
+    hooked.note(anchor_kind="path", anchor_path=rel)
+    assert read(hooked, hooked.root / rel) == {}
+
+
 def test_a_path_outside_the_root_is_empty(
     hooked: SimpleNamespace, tmp_path: Path
 ) -> None:

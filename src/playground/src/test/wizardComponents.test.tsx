@@ -342,6 +342,7 @@ describe("InitPreview", () => {
     expect(screen.getByText(/1 to create, 1 to remove, 1 edited by you/)).toBeInTheDocument();
     const removed = screen.getByTestId("asset-.cursor/commands/rationale.md");
     expect(within(removed).getByText("Remove")).toHaveAttribute("data-status", "delete");
+    expect(removed).toHaveTextContent("no longer shipped by WhyGraph");
     const edited = screen.getByTestId("asset-.cursor/commands/whygraph-plan.md");
     expect(edited).toHaveTextContent("Edited");
     expect(edited).toHaveTextContent("WhyGraph no longer ships it, but you edited it");
@@ -444,6 +445,18 @@ describe("InitPreview", () => {
     expect(box).toHaveTextContent("brand_new_kind - .whygraph-overrides/x");
   });
 
+  it("words an edited file of a switched-off beta skill", () => {
+    const edited = file({
+      file: ".claude/skills/wg-describe/SKILL.md",
+      status: "needs_confirmation",
+      reason: "beta skill, switched off in Settings",
+    });
+    render(
+      <InitPreview result={{ ...result([]), asset_files: [edited] }} selectedAgents={["claude"]} confirmed={new Set()} onConfirmChange={noop} />,
+    );
+    expect(screen.getByText(/the beta skill is switched off, but you edited it/)).toBeInTheDocument();
+  });
+
   it("renders no warnings block for a result without overlay_warnings", () => {
     render(<InitPreview result={result([])} selectedAgents={[]} confirmed={new Set()} onConfirmChange={noop} />);
     expect(screen.queryByTestId("overlay-warnings")).toBeNull();
@@ -509,6 +522,14 @@ describe("InitializeStep with a committed .claude/settings.json", () => {
 
     await user.click(setUp);
     await waitFor(() => expect(bodies.find((b) => b.dry_run !== true)?.confirm_tracked).toEqual([]));
+  });
+
+  it("offers no beta switch and sends no beta_skills", async () => {
+    const bodies = await renderStep([file({ file: ".mcp.json", status: "write", agent: "claude" })]);
+    await screen.findByRole("button", { name: "Set up project" });
+    await waitFor(() => expect(bodies.length).toBeGreaterThan(0));
+    expect(screen.queryByRole("checkbox", { name: /Describe commits with Claude Code/ })).toBeNull();
+    expect(bodies.every((b) => !("beta_skills" in b))).toBe(true);
   });
 
   it("sends the confirmation when the hooks box is ticked", async () => {

@@ -42,8 +42,8 @@ into a project of **the same repository**; any other repository is refused.
 
 ## Who can do it
 
-Export, import and removing imported rationale cards need the `project.configure` permission: a
-project admin in production, and the single local user on a local portal. Contributors and viewers
+Export, import, removing imported rationale cards and removing Claude Code descriptions need the
+`project.configure` permission: a project admin in production, and the single local user on a local portal. Contributors and viewers
 get `403 forbidden`. The project must have finished its **first scan**, on the source for an export
 and on the target for an import (`409 transfer_needs_scan` otherwise).
 
@@ -55,6 +55,14 @@ Open **Settings** for the project and find **Export and import**.
    only the chats **you** own travel; on a local portal, also the chats from before accounts existed.
    Ratings never travel.
 2. Choose **Export**. The browser downloads `whygraph-<slug>-<date>.zip`.
+
+### Descriptions only { #descriptions-only }
+
+Tick **Descriptions only**, beside **Include my chats**, to export nothing but the commit and file
+descriptions, whichever model wrote them: no notes, rationale cards, settings or chats. The file is
+`whygraph-<slug>-descriptions-<date>.zip`, and a project admin imports it like any other bundle. A full
+bundle also carries your notes, rationale cards and settings. This is the way to move
+[descriptions made with Claude Code](../guide/scanning.md#describe-with-claude-code) to production.
 
 Before you remove a project, the **Remove project** dialog links to this section ("Export this
 project first").
@@ -105,11 +113,13 @@ nothing (and writes no backup). If writing the rationale cards or descriptions f
 through - the database stayed busy for more than five seconds, or the disk is full - what was already
 written stays, the rest is not written, and the result says **Partially imported** (the API marks the
 `rationale` / `descriptions` block `"partial": true` with an `error`). The notes, chats and settings
-are not affected. Importing the same bundle again adds the rest, since the target's data always wins.
+are not affected. Importing the same bundle again adds the rest. If you had ticked
+[replace](#replace-descriptions), tick it again: it is off for each new file.
 
 ### Rules the import follows
 
-- **The target's data always wins.** A description is filled only where the target has none. A rationale
+- **The target's data wins.** A description is filled only where the target has none, unless you tick
+  [replace](#replace-descriptions). A rationale
   card is added only for a place and model that has no card. A note the target already has (same
   text, anchor and kind) is skipped, and a note the target **retired** never comes back.
 - **Re-importing is safe.** The same bundle twice adds nothing the second time, and a round trip back
@@ -140,6 +150,14 @@ are not affected. Importing the same bundle again adds the rest, since the targe
   scanned here (other branches)" and skipped. Scan those branches, then import the bundle again: re-importing
   is safe, and the descriptions are added.
 
+### Replace descriptions { #replace-descriptions }
+
+Tick **Replace descriptions with the ones made by Claude Code** to let the bundle's descriptions
+labelled `claude-code:` overwrite what a model wrote on the target. Every other description still only
+fills an empty one, and the short note that stands in for a commit too large to describe whole is never
+overwritten. The preview shows how many under **Will replace**. Importing the same bundle again replaces
+nothing.
+
 ### Settings
 
 The settings in a bundle are applied only if you tick **Apply these settings** in the preview. It is
@@ -161,17 +179,47 @@ target generated itself. It exists because a rationale card is model output that
 do not trust a bundle, remove its cards and they are generated again on demand. Descriptions are not
 marked and stay; they are only length-checked. The list under the button shows the latest imports.
 
+## Remove Claude Code descriptions
+
+**Settings, Export and import** shows **Remove Claude Code descriptions (N)** when the project holds
+descriptions made with [`/wg-describe`](../guide/scanning.md#describe-with-claude-code), imported ones
+included. It clears the commit and file descriptions labelled `claude-code:` and no others. It does
+not bring back the texts that they replaced. WhyGraph writes the cleared ones again with your API key
+when they are needed. It answers `409 busy` while a scan is queued or running.
+
+### Undo a replacing run { #undo-a-replacing-run }
+
+A `/wg-describe` run with the scope `all` or `model` overwrites texts. Importing an older export alone
+changes nothing, because a project's own descriptions win. There are two ways back:
+
+- **With an export from before the run:** use **Remove Claude Code descriptions**, then import that
+  export. The old texts return with their old labels. Every description made with Claude Code is
+  cleared, also one that had filled an empty place.
+- **With the backup:** the portal wrote
+  `<data>/projects/<org>/<slug>/backups/whygraph-describe.<UTC time>.db` before the run (the newest
+  **3** are kept). [Put it back](#put-a-backup-back). Everything that the project's database got after
+  the run started is lost too, such as notes and chats.
+
 ## Backups and undoing an import
 
 Before an apply, the portal copies the project's WhyGraph database to
 `<data>/projects/<org>/<slug>/backups/whygraph-import.<UTC time>.db` (file mode 0600) and keeps the
-newest **3**. To undo an import, stop the portal, put one of those files back as
-`whygraph.db`, and start it. A backup also still has any chat you deleted after it was made. It is
-skipped, and the preview says so, when the disk has less than twice the database's size free.
+newest **3**. To undo an import, [put one of those files back](#put-a-backup-back). A backup also still
+has any chat you deleted after it was made. It is skipped, and the preview says so, when the disk has
+less than twice the database's size free.
 
 On a **local** portal the result shows the path. A **production** portal writes the same backup on the
 server and does not reveal the path; a restore there is an operator's job
 ([Backup and restore](backup.md)).
+
+### Put a backup back { #put-a-backup-back }
+
+1. Stop the portal (`whygraph down`).
+2. In `<data>/projects/<org>/<slug>/`, delete `whygraph.db-wal` and `whygraph.db-shm` if they are there.
+   They belong to the old database: left in place, SQLite applies them to the restored file, which can
+   undo the restore or damage the database.
+3. Copy the backup over `whygraph.db`.
+4. Start the portal (`whygraph up`).
 
 ## Limits
 
@@ -228,6 +276,7 @@ importer opens it as an archive and never extracts it; entry names, sizes, count
 checked before any line is parsed, and every record is validated before anything is written. A
 hostile bundle is refused with nothing written. See [Security](security.md#project-transfer).
 
-Production logs `project_bundle_exported`, `project_bundle_imported` and `imported_rationale_removed`
+Production logs `project_bundle_exported`, `project_bundle_imported`, `imported_rationale_removed` and
+`claude_descriptions_removed`
 to the [security event log](../deploy/production.md#the-security-event-log): ids, counts, the bundle's
 hash, never any text.

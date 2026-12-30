@@ -42,7 +42,7 @@ Two things differ from a `whygraph.toml`:
 - **Only some keys can be set.** The WhyGraph database is always in the portal's data directory (`projects/<org>/<slug>/whygraph.db`) and the
   CodeGraph index always at `<repo>/.codegraph/codegraph.db`. Importing a repository's `whygraph.toml` takes models, the
   `[analyze]` / `[rationale]` / `[chat]` tuning keys (but not the `[rationale]` keys that decide spend or how a card is read, see below), the `[areas]` table, `[plans].dir`, and `[scan].forge`, `remote`, `default_branch`,
-  `hooks` and `serve_codegraph`. It never takes endpoints, database paths, the log file or the [`[search]`](#search) table (the config loader also knows `log_level`, `whygraph_db`, `codegraph_db` and a `[logging]` table, but the portal forces the database paths and drops the rest of these), drops any setting for the removed
+  `hooks` and `serve_codegraph`. It never takes endpoints, database paths, the log file, the `[agents]` table or the [`[search]`](#search) table (the config loader also knows `log_level`, `whygraph_db`, `codegraph_db` and a `[logging]` table, but the portal forces the database paths and drops the rest of these), drops any setting for the removed
   [`claude-cli` provider](llm-providers.md#claude-cli-removed), and reports what it dropped. Endpoints
   are set in the UI.
 
@@ -137,6 +137,10 @@ mode = "keyword"              # keyword | semantic
 # model = "text-embedding-3-small"  # the embedding model. Unset = the provider's default;
                               # ollama has none, so name one
 
+[agents]
+# Set in the portal only, for a local project: never read from a repository's whygraph.toml.
+beta_skills = []              # beta skills switched on: "wg-describe"
+
 # Named parts of the codebase, used by the chat assistant (see "Areas" below).
 # Up to 50 tables; each name is a lowercase slug.
 # [areas.billing]
@@ -179,6 +183,7 @@ timeout_sec = 120
 | `[rationale]` | The `whygraph_rationale_brief` card - provider, model, how much of a squash-merged PR is rendered into the prompt, the [depth](#rationale-depth), and an [org-only agent limit](#agent-limits-organization-only). |
 | `[chat]` | The [chat assistant](../guide/chat.md) - default provider and model for new sessions, plus the per-turn tool, generation, and context budgets, the output limit, continuations, the default [effort](../guide/chat.md#effort), and (per project) the default [mode](../guide/chat.md#modes). |
 | `[search]` | How the chat assistant [searches the history](#search): by keyword (the default), or also by meaning with an embedding provider and model. Portal only, never imported. |
+| `[agents]` | `beta_skills`: the beta agent skills switched on, today only `wg-describe` ([Describe commits with Claude Code](../guide/scanning.md#describe-with-claude-code)). Set with the checkbox in **Settings > Agents**, for a local project only (not linked, not production, not in the defaults); never read from a repository's `whygraph.toml`, and not in a [bundle](../portal/transfer.md). Empty by default. |
 | `[areas.<name>]` | Named [product areas](#areas): a set of paths and issue / PR labels the chat assistant can filter history by. Empty by default. |
 | `[llm.*]` | Per-provider **connection** settings - key, timeout, and `base_url` / `host` where relevant. Five adapters; only four can drive chat, and three can embed for `[search]`. See [LLM providers](llm-providers.md). |
 

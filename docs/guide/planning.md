@@ -34,6 +34,9 @@ the paths.
 - **Claude Code only: the skill `wg-claude-md`,** which writes or shortens the project's own
   `CLAUDE.md` when you type `/wg-claude-md`. See
   [Writing CLAUDE.md](../portal/agents.md#whygraph-claude-md).
+- **Claude Code only, beta, off by default: the skill `wg-describe`** and its agent `wg-describer`,
+  which write commit descriptions when you type `/wg-describe`. See
+  [Describe commits with Claude Code](scanning.md#describe-with-claude-code).
 
 ### The block
 
@@ -334,7 +337,9 @@ that runs `.claude/skills/wg-plan/plan_hook.py` (one script for both skills), do
 skips itself when the script or `python3` is missing. Without `python3` no hook guards the plan, and
 the agent tells you so in the approval question:
 
-- **Approval gate.** A change to any file but the plan is refused until you approve the plan, and the
+- **Approval gate.** A change to any file but the plan is refused until you approve the plan (the
+  result files of [`/wg-describe`](scanning.md#describe-with-claude-code) under `.whygraph/describe/`
+  are let through), and the
   agent is told to ask you. An `Approved` line that the agent writes is not enough: the hook records
   your answer itself. There are two routes: the "Approve" option of the approval question, which
   names the plan file, or, without the question dialog (`claude -p`), a message that you type. So the

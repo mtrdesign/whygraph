@@ -586,6 +586,9 @@ def edit(data: dict, project: Path, session: str) -> None:
     )
     if target is not None and target == plan_path:
         return
+    # The result files of /wg-describe: git ignores them and no plan covers them.
+    if target is not None and project / ".whygraph" / "describe" in target.parents:
+        return
     rel = plan_path.relative_to(project).as_posix()
     record = _read_approval(project, rel)
     if enabled("edit") and not plan.header.get("Approved"):

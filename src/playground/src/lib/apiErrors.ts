@@ -360,6 +360,11 @@ export const MESSAGES: Record<string, Resolver> = {
   runner_unavailable: { message: "The scan queue isn't running right now. Try again in a moment.", action: RETRY },
   managed_on_platform: "This project is managed on the platform. Change it there.",
 
+  // Describe commits with Claude Code
+  beta_off: "Describe commits with Claude Code is off. Switch it on in Settings, Agents.",
+  core_not_ready: "There is no core analysis yet. Run Describe core first.",
+  diff_failed: "Git couldn't read this repository's changes.",
+
   // Key and token tests (M2f-3)
   key_missing: "There's no saved key to test here.",
   not_testable: "This provider has no key to test.",

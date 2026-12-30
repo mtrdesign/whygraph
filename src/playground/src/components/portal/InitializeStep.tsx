@@ -15,7 +15,7 @@ import {
 import { isHooksFile, isRetiredAgent, TRACKED_REASON, trackedAssets } from "../../lib/agents";
 import { errorInfo } from "../../lib/apiErrors";
 import { loadDetected } from "../../lib/detected";
-import { usePortalState } from "../../lib/identity";
+import { isProduction, usePortalState } from "../../lib/identity";
 import { agentLabel } from "../../lib/labels";
 import { platformHost } from "../../lib/platformLink";
 import { cn } from "@/lib/utils";
@@ -30,6 +30,9 @@ import { DetectedPanel, ForeignCodegraphEntry } from "./DetectedPanel";
 import { InitPreview } from "./InitPreview";
 import { RunCard } from "./WizardConfigure";
 import { SectionForm } from "../settings/SectionForm";
+
+/** The beta skill the Settings switch turns on (`[agents].beta_skills`). */
+const DESCRIBE_SKILL = "wg-describe";
 
 const EMPTY: Detected = {
   existing_db: false,
@@ -86,7 +89,8 @@ export function InitializeStep({
 }) {
   const settings = mode === "settings";
   const queryClient = useQueryClient();
-  const port = usePortalState().data?.port;
+  const state = usePortalState().data;
+  const port = state?.port;
   const project = useQuery({ queryKey: projectKey(slug, "project"), queryFn: () => portalApi.project(slug) });
   const linked = project.data?.source === "platform";
   const detected = useMemo(
@@ -121,6 +125,20 @@ export function InitializeStep({
   const [done, setDone] = useState<InitResult | null>(null);
   // A linked project's Finish with no agent asks once more (ONB-7).
   const [noAgentOk, setNoAgentOk] = useState(false);
+  // The beta switch: Settings only, on a local project that is not linked. Its saved value
+  // is the project's config layer; until that is read, nothing is shown or sent.
+  const betaOffered = settings && !!project.data && !linked && !!state && !isProduction(state);
+  const config = useQuery({
+    queryKey: projectKey(slug, "config"),
+    queryFn: () => projectApi(slug).config(),
+    enabled: betaOffered,
+  });
+  const layer = config.data?.config as { agents?: { beta_skills?: string[] } } | undefined;
+  const savedBeta = !!layer?.agents?.beta_skills?.includes(DESCRIBE_SKILL);
+  const [beta, setBeta] = useState<boolean | null>(null);
+  const betaShown = betaOffered && !!layer && agents.includes("claude");
+  const betaOn = beta ?? savedBeta;
+  const betaBody = betaShown ? { beta_skills: betaOn ? [DESCRIBE_SKILL] : [] } : {};
 
   const agentActions = useMemo(
     () => Object.fromEntries(removed.map((a) => [a, "remove" as const])),
@@ -128,12 +146,13 @@ export function InitializeStep({
   );
 
   const preview = useQuery({
-    queryKey: projectKey(slug, "init-preview", [...agents].sort(), [...removed].sort(), force, [...replaceCodegraph].sort()),
+    queryKey: projectKey(slug, "init-preview", [...agents].sort(), [...removed].sort(), force, [...replaceCodegraph].sort(), betaBody.beta_skills ?? null),
     queryFn: () =>
       projectApi(slug).init({
         agents,
         agent_actions: agentActions,
         dry_run: true,
+        ...betaBody,
         ...(force && { force }),
         ...(replaceCodegraph.length > 0 && { replace_codegraph: replaceCodegraph }),
       }),
@@ -160,6 +179,7 @@ export function InitializeStep({
       projectApi(slug).init({
         agents,
         agent_actions: agentActions,
+        ...betaBody,
         confirm_tracked: [...pending, ...pendingAssets].filter((f) => confirmed.has(f)),
         ...(force && { force }),
         ...(update && { acknowledge_upstream: true }),
@@ -177,6 +197,7 @@ export function InitializeStep({
       void queryClient.invalidateQueries({ queryKey: projectKey(slug, "project") });
       void queryClient.invalidateQueries({ queryKey: portalKey("projects") });
       void queryClient.invalidateQueries({ queryKey: projectKey(slug, "init-preview") });
+      void queryClient.invalidateQueries({ queryKey: projectKey(slug, "config") });
       // Settings: the done panel says it ("Agent files updated"); no toast (CN-1).
       if (!result.initialized || settings) return;
       // Straight on to Configure unless there is something to read first.
@@ -210,6 +231,7 @@ export function InitializeStep({
           <Button
             onClick={() => {
               setDone(null);
+              setBeta(null);
               onDone();
             }}
           >
@@ -247,7 +269,7 @@ export function InitializeStep({
   // the agent changes, Discard puts the configured agents back.
   const agentFiles = project.data?.agent_files ?? null;
   const settingsDirty =
-    update || force || replaceCodegraph.length > 0 || agents.length !== configured.length || agents.some((a) => !configured.includes(a));
+    update || force || (betaShown && betaOn !== savedBeta) || replaceCodegraph.length > 0 || agents.length !== configured.length || agents.some((a) => !configured.includes(a));
 
   const content = (
     <div className="flex flex-col gap-5">
@@ -281,6 +303,17 @@ export function InitializeStep({
           removed={settings ? [] : removed}
           port={port}
         />
+        {betaShown && (
+          <label className="flex cursor-pointer items-start gap-2 text-sm">
+            <Checkbox checked={betaOn} onCheckedChange={setBeta} className="mt-0.5" />
+            <span>
+              Describe commits with Claude Code (beta)
+              <span className="block text-xs text-muted-foreground">
+                Adds /wg-describe. It uses your own Claude plan limits.
+              </span>
+            </span>
+          </label>
+        )}
         {noAgent && (
           <Alert variant="warning" data-testid="no-agent-warning">
             <TriangleAlertIcon />
@@ -445,6 +478,7 @@ export function InitializeStep({
         setAgents([...configured]);
         setUpdate(false);
         setForce(false);
+        setBeta(null);
         setReplaceCodegraph([]);
         setConfirmed(new Set());
         init.reset();

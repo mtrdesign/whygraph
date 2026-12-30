@@ -42,8 +42,8 @@ def _target(name: str) -> agents.AgentTarget:
     return agents.resolve_agent(name)
 
 
-def _git_add(repo: Path, rel: str) -> None:
-    subprocess.run(["git", "add", "--", rel], cwd=repo, check=True)
+def _git_add(repo: Path, *rels: str) -> None:
+    subprocess.run(["git", "add", "--", *rels], cwd=repo, check=True)
 
 
 def _backups(repo: Path) -> list[Path]:
@@ -937,6 +937,143 @@ def test_initialize_http_writes_urls_and_refused_is_reported(repo: Path) -> None
     assert (repo / ".cursor" / "mcp.json").read_text().startswith("{\n // c")
     claude = json.loads((repo / ".mcp.json").read_text())
     assert claude["mcpServers"]["whygraph"]["url"].endswith("/mcp/demo")
+
+
+# ---- beta skills (plan 86 step 6) ----------------------------------------
+
+BETA = ("wg-describe",)
+BETA_REASON = "beta skill, switched off in Settings"
+_CLAUDE_BETA = (
+    ".claude/agents/wg-describer.md",
+    ".claude/skills/wg-describe/SKILL.md",
+    ".claude/skills/wg-describe/describe_tool.py",
+)
+_CURSOR_BETA = ".cursor/agents/wg-describer.md"
+
+
+def _present(repo: Path, rels) -> list[str]:
+    return [rel for rel in rels if (repo / rel).is_file()]
+
+
+def test_beta_files_are_not_installed_by_default(repo: Path) -> None:
+    result = _init_agents(repo, ["claude", "cursor"])
+
+    assert _present(repo, (*_CLAUDE_BETA, _CURSOR_BETA)) == []
+    assert not any("wg-describe" in f.file for f in result.asset_files)
+    # The rest of the trees is installed as before.
+    assert (repo / ".claude" / "agents" / "wg-scout.md").is_file()
+    assert (repo / ".cursor" / "agents" / "wg-scout.md").is_file()
+    assert result.needs_confirmation == ()
+
+
+def test_beta_on_installs_the_files_and_the_cursor_shadow(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"], beta_skills=BETA)
+
+    assert _present(repo, _CLAUDE_BETA) == list(_CLAUDE_BETA)
+    assert (repo / _CURSOR_BETA).is_file()
+    assert not (repo / ".cursor" / "skills").exists()
+
+
+def test_cursor_alone_never_gets_the_beta_skill(repo: Path) -> None:
+    _init_agents(repo, ["cursor"], beta_skills=BETA)
+
+    assert not any("wg-describe" in p.as_posix() for p in repo.rglob("*"))
+
+
+def test_switching_the_beta_off_deletes_the_files_tracked_ones_too(
+    repo: Path,
+) -> None:
+    _init_agents(repo, ["claude", "cursor"], beta_skills=BETA)
+    _git_add(repo, ".claude/skills/wg-describe/SKILL.md")
+
+    preview = _init_agents(repo, ["claude", "cursor"], dry_run=True)
+    assert _present(repo, _CLAUDE_BETA) == list(_CLAUDE_BETA)
+    real = _init_agents(repo, ["claude", "cursor"])
+
+    assert preview.asset_files == real.asset_files
+    by_file = {f.file: f for f in real.asset_files}
+    for rel in (*_CLAUDE_BETA, _CURSOR_BETA):
+        assert (by_file[rel].status, by_file[rel].reason) == ("delete", BETA_REASON)
+    assert _present(repo, (*_CLAUDE_BETA, _CURSOR_BETA)) == []
+    assert not (repo / ".claude" / "skills" / "wg-describe").exists()
+
+
+def test_beta_files_that_a_teammate_committed_stay(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"], beta_skills=BETA)
+    _git_add(repo, *_CLAUDE_BETA, _CURSOR_BETA)
+    # A fresh clone: the files are there, the gitignored manifest is not.
+    shutil.rmtree(repo / ".whygraph")
+
+    for force in (False, True):  # the second call has a manifest
+        result = _init_agents(repo, ["claude", "cursor"], force=force)
+        assert _present(repo, _CLAUDE_BETA) == list(_CLAUDE_BETA)
+        assert (repo / _CURSOR_BETA).is_file()
+        assert not any("describe" in f.file for f in result.asset_files)
+        assert result.needs_confirmation == ()
+
+    # Switched on and off here, they are files of this checkout again.
+    _init_agents(repo, ["claude", "cursor"], beta_skills=BETA)
+    _init_agents(repo, ["claude", "cursor"])
+    assert _present(repo, (*_CLAUDE_BETA, _CURSOR_BETA)) == []
+
+
+def test_disabled_removes_beta_files_that_a_teammate_committed(repo: Path) -> None:
+    _init_agents(repo, ["claude"], beta_skills=BETA)
+    shutil.rmtree(repo / ".whygraph")
+    (repo / ".whygraph-overrides").mkdir()
+    (repo / ".whygraph-overrides" / "disabled").write_text(
+        "claude-code/agents/wg-describer.md\n"
+    )
+
+    _init_agents(repo, ["claude"])
+
+    assert _present(repo, _CLAUDE_BETA) == list(_CLAUDE_BETA[1:])
+
+
+def test_cursor_alone_drops_a_committed_shadow_for_its_own_reason(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"], beta_skills=BETA)
+    shutil.rmtree(repo / ".whygraph")
+    shutil.rmtree(repo / ".claude")
+
+    result = _init_agents(repo, ["cursor"])
+
+    entry = next(f for f in result.asset_files if f.file == _CURSOR_BETA)
+    assert (entry.status, entry.reason) == (
+        "delete",
+        "only needed while Claude Code is set up",
+    )
+
+
+def test_an_edited_beta_file_stays_until_overwrite(repo: Path) -> None:
+    _init_agents(repo, ["claude"], beta_skills=BETA)
+    rel = ".claude/skills/wg-describe/SKILL.md"
+    (repo / rel).write_text("MY EDIT")
+
+    result = _init_agents(repo, ["claude"])
+
+    entry = next(f for f in result.asset_files if f.file == rel)
+    assert entry.status == "needs_confirmation"
+    assert (
+        entry.reason == f"{BETA_REASON}, and this one was edited since it was installed"
+    )
+    assert (repo / rel).read_text() == "MY EDIT"
+
+    forced = _init_agents(repo, ["claude"], force=True)
+
+    assert _status(forced, rel) == "delete"
+    assert not (repo / rel).exists()
+
+
+def test_removing_claude_removes_the_beta_files(repo: Path) -> None:
+    _init_agents(repo, ["claude", "cursor"], beta_skills=BETA)
+
+    result = _init_agents(
+        repo, ["cursor"], agent_actions={"claude": "remove"}, beta_skills=BETA
+    )
+
+    assert _present(repo, (*_CLAUDE_BETA, _CURSOR_BETA)) == []
+    by_file = {f.file: f for f in result.asset_files}
+    assert by_file[_CURSOR_BETA].reason == "only needed while Claude Code is set up"
 
 
 # ---- force / dry_run -----------------------------------------------------

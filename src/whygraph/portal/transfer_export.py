@@ -82,7 +82,8 @@ class ExportFile:
     path : Path
         The temp file (0600). The caller streams it and unlinks it.
     filename : str
-        The suggested download name, ``whygraph-<slug>-<date>.zip``.
+        The suggested download name, ``whygraph-<slug>-<date>.zip``
+        (``whygraph-<slug>-descriptions-<date>.zip`` for descriptions only).
     size : int
         Bytes on disk.
     sha256 : str
@@ -409,6 +410,7 @@ def build_export(
     include_chats: bool,
     mode: str,
     data_dir: Path,
+    descriptions_only: bool = False,
 ) -> ExportFile:
     """Write a project's bundle to a temp file (plan 42 section 5.7).
 
@@ -431,6 +433,10 @@ def build_export(
         This portal's mode.
     data_dir : Path
         The portal data directory; the file goes to ``<data_dir>/tmp``.
+    descriptions_only : bool, optional
+        Carry only the commit and file descriptions: every other core member
+        is written empty, and no settings or chats travel (``include_chats``
+        is ignored).
 
     Returns
     -------
@@ -451,8 +457,11 @@ def build_export(
         raise ServeError(
             409, "Scan the project before exporting.", code="transfer_needs_scan"
         )
-    layer = _project_layer(project, mode)
-    _secret_free(layer)
+    include_chats = include_chats and not descriptions_only
+    layer = None
+    if not descriptions_only:
+        layer = _project_layer(project, mode)
+        _secret_free(layer)
     tmp = _tmp_dir(data_dir)
     path = tmp / f"{TMP_PREFIX}{uuid.uuid4()}.zip"
     skips = _Skips()
@@ -466,7 +475,7 @@ def build_export(
                 409, "Scan the project before exporting.", code="transfer_needs_scan"
             )
 
-        note_rows = _note_rows(session)
+        note_rows = [] if descriptions_only else _note_rows(session)
         kept = {int(r.id) for r in note_rows}
         notes = [
             rec for r in note_rows if (rec := _note_record(r, kept, skips)) is not None
@@ -562,7 +571,7 @@ def build_export(
             if u.startswith(IMPORTED_UID_PREFIX)
         }
         uids = {u.removeprefix(IMPORTED_UID_PREFIX) for u in referenced}
-        if uid:
+        if uid and not descriptions_only:
             uids.add(uid)
         uids.discard("")
         actors = _actors(session, uids, prefixed)
@@ -727,11 +736,12 @@ def build_export(
             tb.ACTORS: actors,
             tb.NOTES: notes,
             tb.PURPOSE_RUNS: runs,
-            tb.RATIONALE: rationale(),
+            tb.RATIONALE: [] if descriptions_only else rationale(),
             tb.COMMIT_DESCRIPTIONS: commit_descriptions(),
             tb.FILE_DESCRIPTIONS: file_descriptions(),
-            tb.CONFIG: layer,
         }
+        if layer is not None:
+            members[tb.CONFIG] = layer
         if include_chats:
             members[tb.CHAT_SESSIONS] = sessions
             members[tb.CHAT_MESSAGES] = messages()
@@ -758,7 +768,14 @@ def build_export(
     counts = {name: info.rows for name, info in written.members.items()}
     return ExportFile(
         path=path,
-        filename=f"whygraph-{project.slug}-{datetime.now(timezone.utc):%Y-%m-%d}.zip",
+        filename="-".join(
+            (
+                "whygraph",
+                project.slug,
+                *(("descriptions",) if descriptions_only else ()),
+                f"{datetime.now(timezone.utc):%Y-%m-%d}.zip",
+            )
+        ),
         size=size,
         sha256=digest.hexdigest(),
         counts=counts,

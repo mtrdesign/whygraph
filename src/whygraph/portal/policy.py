@@ -15,7 +15,8 @@ has an allowlist (plan section 4.2.1):
   ``remote`` / ``default_branch`` that ``Config`` would reject (it could
   reach git as an option) is dropped and reported too.
 * Rule 1b - :data:`PUT_ALLOWLIST`: 1a plus the connection-only keys
-  ``[llm.<provider>].base_url`` / ``host`` / ``timeout_sec``. A value the
+  ``[llm.<provider>].base_url`` / ``host`` / ``timeout_sec``, ``[search]``
+  and ``[agents]`` (changed by Initialize only). A value the
   user types in the UI is trusted; changing an endpoint clears that
   scope's key (rule 3, :func:`whygraph.portal.config_layers.save_layer`).
 * Rule 6 - :data:`DEFAULTS_ALLOWLIST`: the global defaults hold only
@@ -45,6 +46,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from whygraph.core.config import (
+    BETA_SKILLS,
     CONFIG_FILENAME,
     EFFORT_LEVELS,
     EMBED_PROVIDERS,
@@ -146,6 +148,7 @@ PUT_ALLOWLIST: Spec = {
         **{key: True for key in _PUT_ONLY},
     },
     "search": {"mode": True, "provider": True, "model": True},
+    "agents": {"beta_skills": True},
     "llm": {
         "model": True,
         **{
@@ -167,7 +170,7 @@ DEFAULTS_ALLOWLIST: Spec = {
     **{
         k: v
         for k, v in PUT_ALLOWLIST.items()
-        if k not in ("scan", "areas", "chat", "plans")
+        if k not in ("scan", "areas", "chat", "plans", "agents")
     },
     "chat": {k: v for k, v in PUT_ALLOWLIST["chat"].items() if k != "mode"},
     **{
@@ -185,10 +188,13 @@ DEFAULTS_ALLOWLIST: Spec = {
 """Rule 6: what ``PUT /api/portal/defaults`` may store - plus, alone among
 the allowlists, :data:`ORG_ONLY_KEYS`."""
 
-PRODUCTION_PUT_ALLOWLIST: Spec = {**PUT_ALLOWLIST, "scan": {"forge": True}}
+PRODUCTION_PUT_ALLOWLIST: Spec = {
+    **{k: v for k, v in PUT_ALLOWLIST.items() if k != "agents"},
+    "scan": {"forge": True},
+}
 """Rule 1b in production: ``[scan].remote``, ``default_branch`` and ``hooks``
 are fixed for a GitHub App project (M2d-2 plan section 0.2 #21); only the PR
-crawl switch ``[scan].forge`` stays writable."""
+crawl switch ``[scan].forge`` stays writable. ``[agents]`` is local only."""
 
 LINKED_PUT_ALLOWLIST: Spec = {"scan": {"hooks": True, "serve_codegraph": True}}
 """What a *linked* project's ``PUT .../config`` may store (M2e plan section 4.11).
@@ -553,6 +559,19 @@ def invalid_values(
             same = old_search.get(key) == value
             if value is not None and not same and value not in allowed:
                 found[f"search.{key}"] = f"must be one of {', '.join(allowed)}"
+
+    agents = layer.get("agents")
+    if isinstance(agents, Mapping) and "beta_skills" in agents:
+        names = agents["beta_skills"]
+        old_agents = old.get("agents")
+        same = (
+            isinstance(old_agents, Mapping) and old_agents.get("beta_skills") == names
+        )
+        if names is not None and not same:
+            if not isinstance(names, list) or any(n not in BETA_SKILLS for n in names):
+                found["agents.beta_skills"] = (
+                    f"must be a list of: {', '.join(BETA_SKILLS)}"
+                )
 
     plans = layer.get("plans")
     if isinstance(plans, Mapping) and "dir" in plans:

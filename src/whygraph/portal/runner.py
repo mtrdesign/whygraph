@@ -1716,6 +1716,29 @@ class ScanRunner:
             ).first()
         return row is not None
 
+    def is_describing(self, project_id: int) -> bool:
+        """Return whether a queued or running scan of the project analyzes.
+
+        Parameters
+        ----------
+        project_id : int
+            ``projects.id``.
+
+        Returns
+        -------
+        bool
+            Read from ``scan_runs``; structure-only and ``forge`` runs do
+            not count.
+        """
+        with get_session() as session:
+            row = session.exec(
+                select(ScanRun.id)
+                .where(ScanRun.project_id == project_id)
+                .where(col(ScanRun.status).in_(("queued", "running")))
+                .where(col(ScanRun.analyze).is_(True))
+            ).first()
+        return row is not None
+
     @contextmanager
     def reserve_removal(self, project_id: int) -> Iterator[None]:
         """Hold off scan / sync requests for a project while it is removed.

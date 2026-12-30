@@ -38,12 +38,14 @@ SKILL_FILES = tuple(
 CLAUDE_ONLY_FILES = (
     "claude-code/skills/wg-claude-md/SKILL.md",
     "claude-code/skills/wg-claude-md/rules.md",
+    "claude-code/skills/wg-describe/SKILL.md",
     "claude-code/skills/wg-plan/SKILL.md",
     "claude-code/skills/wg-plan/plan-format.md",
     "claude-code/skills/wg-plan-deep/SKILL.md",
     "claude-code/skills/wg-plan-deep/planning.md",
     "claude-code/skills/wg-plan-deep/plan-format.md",
     "claude-code/agents/wg-auditor.md",
+    "claude-code/agents/wg-describer.md",
     "claude-code/agents/wg-scout.md",
     "claude-code/agents/wg-reviewer.md",
     "claude-code/agents/wg-worker.md",
@@ -55,7 +57,7 @@ WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Bash"}
 # Plan 83 D5: Cursor-only shadows that stop Cursor from starting Claude's agents.
 CURSOR_AGENT_FILES = tuple(
     f"cursor/agents/{name}.md"
-    for name in ("wg-auditor", "wg-reviewer", "wg-scout", "wg-worker")
+    for name in ("wg-auditor", "wg-describer", "wg-reviewer", "wg-scout", "wg-worker")
 )
 LINTED_FILES = (
     BLOCK_FILES + NOTE_FILES + SKILL_FILES + CLAUDE_ONLY_FILES + CURSOR_AGENT_FILES
@@ -461,9 +463,9 @@ def test_with_claude_note_is_short_and_always_on() -> None:
     assert "`whygraph.mdc` win" in text
     assert "`AskQuestion`" in text
     assert "not a plan" in text
-    for name in ("/wg-plan", "/wg-plan-deep", "/wg-claude-md"):
+    for name in ("/wg-plan", "/wg-plan-deep", "/wg-claude-md", "/wg-describe"):
         assert f"`{name}`" in text, name
-    for name in ("wg-scout", "wg-worker", "wg-reviewer", "wg-auditor"):
+    for name in ("wg-scout", "wg-worker", "wg-reviewer", "wg-auditor", "wg-describer"):
         assert f"`{name}`" in text, name
 
 

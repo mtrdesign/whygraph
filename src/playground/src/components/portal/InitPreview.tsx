@@ -213,11 +213,14 @@ function AssetSummary({ files }: { files: FileOutcome[] }) {
               )}
               <span className="font-mono text-muted-foreground">{f.file}</span>
             </div>
+            {f.status === "delete" && f.reason && <p className="pl-2 text-muted-foreground">{f.reason}</p>}
             {f.status === "needs_confirmation" && (
               <details className="pl-2">
                 <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
                   {f.reason === TRACKED_REASON
                     ? "Left as is until you confirm it below: git tracks it. Show the change"
+                    : f.reason && /switched off in Settings/.test(f.reason)
+                    ? "Left as is: the beta skill is switched off, but you edited it. Show what removing it deletes"
                     : f.reason && /switched off/.test(f.reason)
                     ? "Left as is: switched off in .whygraph-overrides/disabled, but you edited it. Show what removing it deletes"
                     : f.reason && /no longer shipped/.test(f.reason)

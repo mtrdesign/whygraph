@@ -203,6 +203,7 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     ("GET", f"/api/projects/{SLUG}/transfer/export", None),
     ("POST", f"/api/projects/{SLUG}/transfer/import", None),
     ("DELETE", f"/api/projects/{SLUG}/transfer/rationale", None),
+    ("DELETE", f"/api/projects/{SLUG}/transfer/claude-descriptions", None),
     # The chat router: Chat opens on the platform too.
     ("GET", f"/api/projects/{SLUG}/chat/providers", None),
     ("GET", f"/api/projects/{SLUG}/chat/modes", None),

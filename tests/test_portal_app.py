@@ -1737,6 +1737,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     (f"{_P}/transfer/export", "GET"): _CONFIGURE,
     (f"{_P}/transfer/import", "POST"): _CONFIGURE,
     (f"{_P}/transfer/rationale", "DELETE"): _CONFIGURE,
+    (f"{_P}/transfer/claude-descriptions", "DELETE"): _CONFIGURE,
     # Claude Code hooks (plan 40 section 5.9): local only, project.read
     (f"{_P}/agent-hooks/session-start", "POST"): _READ,
     (f"{_P}/agent-hooks/post-tool", "POST"): _READ,

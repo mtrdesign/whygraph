@@ -1299,6 +1299,9 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     ("DELETE", "/api/projects/{slug}/transfer/rationale"): Call(
         200, shows=lambda o: ['"removed":0']
     ),
+    ("DELETE", "/api/projects/{slug}/transfer/claude-descriptions"): Call(
+        200, shows=lambda o: ['"removed":0']
+    ),
     # Claude Code hooks (plan 40): local only, left out of the production
     # sweeps; the answer is the same {} for everyone (no path in the body).
     ("POST", "/api/projects/{slug}/agent-hooks/session-start"): Call(
@@ -1858,6 +1861,7 @@ def test_the_admin_routes_are_the_planned_ones() -> None:
         ("GET", "/api/projects/{slug}/transfer/export"),
         ("POST", "/api/projects/{slug}/transfer/import"),
         ("DELETE", "/api/projects/{slug}/transfer/rationale"),
+        ("DELETE", "/api/projects/{slug}/transfer/claude-descriptions"),
         # /wg-describe (plan 86): local mode only
         ("POST", "/api/projects/{slug}/describe/work"),
         ("GET", "/api/projects/{slug}/describe/diff"),

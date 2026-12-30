@@ -57,6 +57,7 @@ export const AUDIT_EVENTS: Record<string, EventInfo> = {
   project_bundle_exported: { label: "Project exported", group: "Projects" },
   project_bundle_imported: { label: "Project bundle imported", group: "Projects" },
   imported_rationale_removed: { label: "Imported rationale cards removed", group: "Projects" },
+  claude_descriptions_removed: { label: "Claude Code descriptions removed", group: "Projects" },
   // Budgets
   budget_threshold_crossed: { label: "Budget threshold crossed", group: "Budgets" },
   budget_hard_stop_engaged: { label: "Budget hard stop engaged", group: "Budgets" },

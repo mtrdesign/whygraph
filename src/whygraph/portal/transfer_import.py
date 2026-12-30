@@ -61,7 +61,11 @@ from pydantic import BaseModel
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select, update
 
-from whygraph.analyze.backfill import DescriptionImport, DescriptionImportResult
+from whygraph.analyze.backfill import (
+    CLAUDE_CODE_PREFIX,
+    DescriptionImport,
+    DescriptionImportResult,
+)
 from whygraph.core.config import Config, merge_v2, normalize_v2
 from whygraph.core.context import ProjectContext, use_project
 from whygraph.core.import_checks import SINGLE_LINE_BAD, ImportFormatError, clean_text
@@ -286,6 +290,11 @@ class _Caches:
     file_drop: set[int] = field(default_factory=set)
 
 
+def _made_by_claude_code(label: str) -> bool:
+    """Whether a record's model label lets it replace a description."""
+    return label.startswith(CLAUDE_CODE_PREFIX)
+
+
 def _check_all(
     bundle: tb.Bundle,
     records: _Records,
@@ -293,6 +302,7 @@ def _check_all(
     keep_status: bool,
     now: datetime,
     cache_key: tuple[str, str],
+    replace_descriptions: bool,
 ) -> _Caches:
     """Format-check every member before anything is written (plan 42 Q11).
 
@@ -314,7 +324,9 @@ def _check_all(
         check_import_runs(records.runs, now=now)
     caches = _Caches(
         rationale=RationaleImport(now=now, cache_key=cache_key),
-        descriptions=DescriptionImport(),
+        descriptions=DescriptionImport(
+            _made_by_claude_code if replace_descriptions else None
+        ),
     )
     with _member(tb.RATIONALE), closing(_stream(bundle, tb.RATIONALE)) as stream:
         caches.rationale_drop = caches.rationale.check(stream)
@@ -906,6 +918,7 @@ def apply_import(
     mode: str | None,
     state: Any,
     data_dir: Path | None = None,
+    replace_descriptions: bool = False,
 ) -> dict[str, Any]:
     """Import a verified bundle into a scanned project, or preview it (plan 42 section 5.7).
 
@@ -955,6 +968,9 @@ def apply_import(
         The portal state (the settings save and the context cache).
     data_dir : Path, optional
         The portal data directory (default :func:`whygraph.portal.db.data_dir`).
+    replace_descriptions : bool, optional
+        Let a record labelled ``claude-code:`` overwrite a model's
+        description. Every other record still fills empty rows only.
 
     Returns
     -------
@@ -1006,7 +1022,12 @@ def apply_import(
         records = _records(bundle)
         now = datetime.now(timezone.utc)
         caches = _check_all(
-            bundle, records, keep_status=keep_status, now=now, cache_key=cache_key
+            bundle,
+            records,
+            keep_status=keep_status,
+            now=now,
+            cache_key=cache_key,
+            replace_descriptions=replace_descriptions,
         )
 
         # 5. The backup (D9); the dry run only says whether it would be skipped.

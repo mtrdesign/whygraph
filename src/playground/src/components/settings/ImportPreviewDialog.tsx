@@ -21,6 +21,10 @@ function countLines(r: ImportResult): string[] {
   add(r.purpose_runs.inserted, `${plural(r.purpose_runs.inserted, "purpose run")}`);
   add(r.rationale.inserted, `${plural(r.rationale.inserted, "rationale card")}`);
   add(r.descriptions.filled, `${plural(r.descriptions.filled, "commit or file description")}`);
+  add(
+    r.descriptions.replaced,
+    `${plural(r.descriptions.replaced, "description")} ${r.applied ? "replaced" : "to be replaced"}`,
+  );
   return lines;
 }
 
@@ -56,6 +60,10 @@ export function ImportPreviewDialog({
   pending,
   error,
   onImport,
+  replace = false,
+  onReplaceChange,
+  checking = false,
+  stale = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -65,6 +73,13 @@ export function ImportPreviewDialog({
   pending: boolean;
   error: unknown;
   onImport: (applyConfig: boolean) => void;
+  /** Whether Claude Code's descriptions in the bundle may replace the ones here. */
+  replace?: boolean;
+  onReplaceChange?: (on: boolean) => void;
+  /** The preview is running again. */
+  checking?: boolean;
+  /** The preview shown was run with another `replace` value, so Import is off. */
+  stale?: boolean;
 }) {
   const [applyConfig, setApplyConfig] = useState(false);
   const r = result ?? preview;
@@ -113,6 +128,21 @@ export function ImportPreviewDialog({
               </ul>
             )}
           </div>
+
+          {!done && onReplaceChange && (
+            <label className="flex cursor-pointer items-start gap-2">
+              <Checkbox
+                checked={replace}
+                onCheckedChange={onReplaceChange}
+                disabled={checking || pending}
+                className="mt-0.5"
+              />
+              <span>
+                Replace descriptions with the ones made by Claude Code
+                <span className="block text-xs text-muted-foreground">Replaced descriptions do not come back.</span>
+              </span>
+            </label>
+          )}
 
           {partial.length > 0 && (
             <p className="text-xs text-destructive" data-testid="import-partial">
@@ -222,8 +252,8 @@ export function ImportPreviewDialog({
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button disabled={pending} onClick={() => onImport(applyConfig && configUsable)}>
-                {pending ? "Importing…" : "Import"}
+              <Button disabled={pending || checking || stale} onClick={() => onImport(applyConfig && configUsable)}>
+                {pending ? "Importing…" : checking ? "Checking the bundle…" : "Import"}
               </Button>
             </>
           )}

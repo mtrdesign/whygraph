@@ -218,6 +218,8 @@ function AssetSummary({ files }: { files: FileOutcome[] }) {
                 <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
                   {f.reason === TRACKED_REASON
                     ? "Left as is until you confirm it below: git tracks it. Show the change"
+                    : f.reason && /switched off in Settings/.test(f.reason)
+                    ? "Left as is: the beta skill is switched off, but you edited it. Show what removing it deletes"
                     : f.reason && /switched off/.test(f.reason)
                     ? "Left as is: switched off in .whygraph-overrides/disabled, but you edited it. Show what removing it deletes"
                     : f.reason && /no longer shipped/.test(f.reason)

@@ -24,20 +24,24 @@ export function TransferImport({
   const queryClient = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<ImportResult | null>(null);
+  // The dry run's result and the replace option it was run with.
+  const [preview, setPreview] = useState<{ result: ImportResult; replace: boolean } | null>(null);
+  const [replace, setReplace] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [open, setOpen] = useState(false);
 
   const dryRun = useMutation({
-    mutationFn: (f: File) => projectApi(slug).transfer.import(f, { dryRun: true, applyConfig: false }),
-    onSuccess: (r) => {
-      setPreview(r);
+    mutationFn: (v: { file: File; replace: boolean }) =>
+      projectApi(slug).transfer.import(v.file, { dryRun: true, applyConfig: false, replaceDescriptions: v.replace }),
+    onSuccess: (r, v) => {
+      setPreview({ result: r, replace: v.replace });
       setResult(null);
       setOpen(true);
     },
   });
   const apply = useMutation({
-    mutationFn: (applyConfig: boolean) => projectApi(slug).transfer.import(file!, { dryRun: false, applyConfig }),
+    mutationFn: (applyConfig: boolean) =>
+      projectApi(slug).transfer.import(file!, { dryRun: false, applyConfig, replaceDescriptions: replace }),
     onSuccess: (r) => {
       setResult(r);
       // Notes, the purpose card, chats, cards and the config all moved.
@@ -51,8 +55,15 @@ export function TransferImport({
     if (input.current) input.current.value = "";
     if (!f) return;
     setFile(f);
+    setReplace(false);
     apply.reset();
-    dryRun.mutate(f);
+    dryRun.mutate({ file: f, replace: false });
+  };
+  // The counts differ with the option, so a change runs the preview again.
+  const changeReplace = (on: boolean) => {
+    setReplace(on);
+    apply.reset();
+    dryRun.mutate({ file: file!, replace: on });
   };
 
   return (
@@ -76,10 +87,14 @@ export function TransferImport({
         <ImportPreviewDialog
           open={open}
           onOpenChange={setOpen}
-          preview={preview}
+          preview={preview.result}
           result={result}
           pending={apply.isPending}
-          error={apply.error}
+          error={apply.error ?? dryRun.error}
+          replace={replace}
+          onReplaceChange={changeReplace}
+          checking={dryRun.isPending}
+          stale={preview.replace !== replace}
           onImport={(applyConfig) => apply.mutate(applyConfig)}
         />
       )}

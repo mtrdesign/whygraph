@@ -1227,6 +1227,10 @@ class CodeGraphHost:
             log_fd = await anyio.to_thread.run_sync(self._open_log_fd, child.reason)
             with os.fdopen(log_fd, "a", encoding="utf-8") as errlog:
                 offset = errlog.tell()
+                # Before the spawn, so the server's own lines always follow it. The
+                # pid is not known yet; the portal's log names it below.
+                errlog.write(f"--- start {_now_iso()} reason {child.reason} ---\n")
+                errlog.flush()
                 env = hosted_env(self.home)
                 async with _stdio_child(
                     self.argv, cwd=self.home, env=env, errlog=errlog
@@ -1234,11 +1238,6 @@ class CodeGraphHost:
                     child.pid, child.process = process.pid, process
                     child.since = _now_iso()
                     await anyio.to_thread.run_sync(self._write_hosts, process.pid)
-                    errlog.write(
-                        f"--- start {_now_iso()} pid {process.pid} "
-                        f"reason {child.reason} ---\n"
-                    )
-                    errlog.flush()
                     _log.info(
                         "CodeGraph: started the shared server (pid %s, %s)",
                         process.pid,

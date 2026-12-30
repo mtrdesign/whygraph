@@ -49,6 +49,11 @@ from .hooks import HooksResult
 GITIGNORE_ENTRIES = ("whygraph.toml", ".whygraph/", ".codegraph/", ".claude/worktrees/")
 """Entries ``initialize_project`` keeps in the project's ``.gitignore``."""
 
+_BETA_ASSETS: dict[str, tuple[str, ...]] = {
+    "wg-describe": ("skills/wg-describe/", "agents/wg-describer.md"),
+}
+"""Each beta skill's files, as prefixes inside an agent's bundled tree."""
+
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 PORTAL_JSON = Path(".whygraph") / "portal.json"
@@ -187,6 +192,7 @@ def initialize_project(
     claude_hooks: bool = True,
     cursor_hooks: bool = True,
     acknowledge_upstream: bool = False,
+    beta_skills: Sequence[str] = (),
 ) -> InitializeResult:
     """Wire a repository for WhyGraph: gitignore, hooks, agent configs, assets.
 
@@ -259,6 +265,11 @@ def initialize_project(
         current WhyGraph copy of every overridden file as seen, which
         clears the "WhyGraph changed this file" notice. The portal sends
         it only for **Update agent files**.
+    beta_skills : Sequence[str]
+        The beta skills switched on (``[agents].beta_skills``). The files of
+        any other beta skill are not installed, and an earlier copy is
+        retired like a ``disabled`` one (deleted when unedited, asked about
+        when edited).
     contained : bool
         Refuse to follow a symlink out of the repository: before any
         step runs (dry run included), every path the call could read or
@@ -416,11 +427,11 @@ def initialize_project(
                 force=force,
                 dry_run=dry_run,
                 acknowledge_upstream=acknowledge_upstream,
-                exclude=_asset_exclude(name, actions, root),
+                exclude=_asset_exclude(name, actions, root, beta_skills),
             )
             asset_results[name] = installed
             warnings.extend(installed.overlay_warnings)
-            asset_files.extend(_asset_outcomes(root, name, installed))
+            asset_files.extend(_asset_outcomes(root, name, installed, beta_skills))
         if name == "claude" and claude_hooks:
             agent_files.append(
                 agents_mod.apply_claude_hooks(
@@ -606,8 +617,21 @@ def _claude_installed(root: Path) -> bool:
     return bool(manifest) and "claude/CLAUDE.md" in manifest["files"]
 
 
+def _beta_off(beta_skills: Sequence[str]) -> tuple[str, ...]:
+    """Bundled prefixes of the beta skills that are switched off."""
+    return tuple(
+        prefix
+        for name, prefixes in _BETA_ASSETS.items()
+        if name not in beta_skills
+        for prefix in prefixes
+    )
+
+
 def _asset_exclude(
-    agent: str, actions: Mapping[str, str], root: Path
+    agent: str,
+    actions: Mapping[str, str],
+    root: Path,
+    beta_skills: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """Bundled prefixes ``agent`` does not ship in this call.
 
@@ -620,21 +644,28 @@ def _asset_exclude(
     win a name conflict because Claude Code's agents fail in Cursor (plan 83
     D5, D6). Otherwise it ships the full block and its skills, and neither the
     note nor the shadows.
+
+    For every agent, the files of a beta skill not in ``beta_skills`` are
+    excluded too.
     """
+    off = _beta_off(beta_skills)
     if agent != "cursor":
-        return ()
+        return off
     claude = actions.get("claude")
     claude_stays = claude == "migrate" or (
         "claude" not in actions and _claude_installed(root)
     )
     if claude_stays:
-        return ("skills/",)
-    return (CURSOR_NOTE, "agents/")
+        return ("skills/", *off)
+    return (CURSOR_NOTE, "agents/", *off)
 
 
-def _excluded_reason(root: Path, path: Path) -> str:
-    """Why an excluded Cursor asset is removed or kept for confirmation."""
+def _excluded_reason(root: Path, path: Path, beta_skills: Sequence[str]) -> str:
+    """Why an excluded asset is removed or kept for confirmation."""
     rel = path.relative_to(root).as_posix()
+    # ``rel`` starts with the agent's folder: drop it to match the prefixes.
+    if rel.partition("/")[2].startswith(_beta_off(beta_skills)):
+        return "beta skill, switched off in Settings"
     if rel.endswith(CURSOR_NOTE):
         return "only used while Claude Code is set up"
     if rel.startswith(".cursor/agents/"):
@@ -655,7 +686,10 @@ def _asset_destinations(src, dest: Path) -> list[Path]:
 
 
 def _asset_outcomes(
-    root: Path, agent: str, result: assets_mod.InstallResult
+    root: Path,
+    agent: str,
+    result: assets_mod.InstallResult,
+    beta_skills: Sequence[str] = (),
 ) -> list[FileOutcome]:
     """Translate an :class:`~whygraph.assets_mod.InstallResult` to outcomes."""
     out: list[FileOutcome] = []
@@ -672,7 +706,7 @@ def _asset_outcomes(
             if p in result.reasons:
                 reason: str | None = result.reasons[p]
             elif status in ("delete", "needs_confirmation") and p in result.excluded:
-                reason = _excluded_reason(root, p)
+                reason = _excluded_reason(root, p, beta_skills)
                 if status == "needs_confirmation":
                     reason += ", and this one was edited since it was installed"
             elif status == "delete" and p in result.disabled:

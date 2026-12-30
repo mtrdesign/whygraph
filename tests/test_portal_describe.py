@@ -42,6 +42,7 @@ from whygraph.db.engine import get_session as project_session
 from whygraph.db.models import Commit, CommitFileChange
 from whygraph.portal import db as portal_db
 from whygraph.portal import describe_routes
+from whygraph.portal import routes as portal_routes
 from whygraph.portal.estimate import MODEL_PROFILES
 from whygraph.portal.models import Project, ScanRun
 from whygraph.services.git import Repository
@@ -209,6 +210,85 @@ def test_init_saves_the_switch_when_the_markers_wait(
     assert not out["initialized"]
     config = ready.get(f"/api/projects/{slug}/config").json()["config"]
     assert config["agents"] == {"beta_skills": BETA}
+
+
+def beta_files(root: Path) -> list[str]:
+    return sorted(
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*")
+        if p.is_file() and "wg-describe" in p.relative_to(root).as_posix()
+    )
+
+
+INSTALLED = [
+    ".claude/agents/wg-describer.md",
+    ".claude/skills/wg-describe/SKILL.md",
+    ".claude/skills/wg-describe/describe_tool.py",
+]
+
+
+def test_the_switch_drives_the_installed_files(
+    ready: TestClient, env: SimpleNamespace
+) -> None:
+    root = make_repo(env.shared, "demo")
+    slug = add_local(ready, root)["project"]["slug"]
+    claude = {"agents": ["claude"]}
+
+    init_project(ready, slug, **claude)
+    assert beta_files(root) == []
+
+    plan = init_project(ready, slug, **claude, beta_skills=BETA, dry_run=True)
+    assert beta_files(root) == []
+    real = init_project(ready, slug, **claude, beta_skills=BETA)
+    assert real["asset_files"] == plan["asset_files"]
+    assert beta_files(root) == INSTALLED
+
+    # Omitted: an ordinary update and "Update agent files" keep the files.
+    init_project(ready, slug, **claude)
+    init_project(ready, slug, **claude, force=True)
+    assert beta_files(root) == INSTALLED
+
+    plan = init_project(ready, slug, **claude, beta_skills=[], dry_run=True)
+    assert beta_files(root) == INSTALLED
+    real = init_project(ready, slug, **claude, beta_skills=[])
+    assert real["asset_files"] == plan["asset_files"]
+    assert beta_files(root) == []
+    init_project(ready, slug, **claude, force=True)
+    assert beta_files(root) == []
+
+
+def test_removing_claude_keeps_the_stored_switch(
+    ready: TestClient, env: SimpleNamespace
+) -> None:
+    root = make_repo(env.shared, "demo")
+    slug = add_local(ready, root)["project"]["slug"]
+    init_project(ready, slug, agents=["claude"], beta_skills=BETA)
+
+    init_project(ready, slug, agent_actions={"claude": "remove"})
+    assert beta_files(root) == []
+    config = ready.get(f"/api/projects/{slug}/config").json()["config"]
+    assert config["agents"] == {"beta_skills": BETA}
+
+    init_project(ready, slug, agents=["claude"])
+    assert beta_files(root) == INSTALLED
+
+
+def test_a_failed_init_does_not_save_the_switch(
+    ready: TestClient, env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = make_repo(env.shared, "demo")
+    slug = add_local(ready, root)["project"]["slug"]
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(portal_routes, "initialize_project", fail)
+    response = ready.post(
+        f"/api/projects/{slug}/init", json={"agents": ["claude"], "beta_skills": BETA}
+    )
+    assert response.status_code == 500, response.text
+    config = ready.get(f"/api/projects/{slug}/config").json()["config"]
+    assert "agents" not in config
 
 
 def test_init_refuses_an_unknown_skill(project: SimpleNamespace) -> None:

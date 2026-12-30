@@ -32,7 +32,7 @@ import copy
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from functools import partial
@@ -3510,6 +3510,12 @@ def init_project(
     except UnsafePathError as exc:
         raise unsafe_path_error(exc) from exc
     beta_skills = _checked_beta_skills(project, body.beta_skills)
+    if project.source == "platform":
+        installed_beta: Sequence[str] = ()  # /wg-describe needs a local database
+    elif beta_skills is None:
+        installed_beta = project.ctx.config.agents.beta_skills
+    else:
+        installed_beta = beta_skills
     checked_db_paths(project)
 
     try:
@@ -3537,6 +3543,7 @@ def init_project(
             claude_hooks=True,
             cursor_hooks=True,
             acknowledge_upstream=body.acknowledge_upstream,
+            beta_skills=installed_beta,
         )
     except UnsafePathError as exc:
         raise unsafe_path_error(exc) from exc
@@ -3641,13 +3648,20 @@ def _init_production(
 
     Checked DB paths and the migration, then ``initialized_at`` (M2d-2 plan
     section 0.2 #12); no agent files, hooks or markers, so ``agents`` must
-    be empty (``422 not_in_production``). ``dry_run`` changes nothing.
+    be empty and ``beta_skills`` omitted (``422 not_in_production``).
+    ``dry_run`` changes nothing.
     ``409 root_missing`` when the clone is gone.
     """
     if body.agents:
         raise ApiError(
             422,
             "production projects configure no agent files",
+            code="not_in_production",
+        )
+    if body.beta_skills is not None:
+        raise ApiError(
+            422,
+            "beta skills are only for local projects",
             code="not_in_production",
         )
     if project.source not in allowed_sources(state.mode):

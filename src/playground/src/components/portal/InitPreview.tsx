@@ -213,6 +213,7 @@ function AssetSummary({ files }: { files: FileOutcome[] }) {
               )}
               <span className="font-mono text-muted-foreground">{f.file}</span>
             </div>
+            {f.status === "delete" && f.reason && <p className="pl-2 text-muted-foreground">{f.reason}</p>}
             {f.status === "needs_confirmation" && (
               <details className="pl-2">
                 <summary className="cursor-pointer text-muted-foreground hover:text-foreground">

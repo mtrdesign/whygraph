@@ -212,7 +212,8 @@ then check the preview and **Save**. This installs `.claude/skills/wg-describe/`
 `.claude/agents/wg-describer.md`. It works for local projects only: not for a
 [linked project](../portal/platform-projects.md), not on a production portal and not in Cursor.
 Untick it and save again to delete the files, also ones that git tracks (the preview lists them); a
-file that you edited stays until **Overwrite my edits too**.
+file that you edited stays until **Overwrite my edits too**. If a teammate committed the files, they
+stay in your checkout while your own switch is off, and `/wg-describe` stops there with a message.
 
 **Before you run it:**
 
@@ -237,7 +238,8 @@ Then it asks:
 
 The agents work in waves. After the first wave nothing is saved yet: the skill prints the paths of up
 to three results, you open them, and it saves only after your yes. After that each wave is saved as it
-ends. A result that fails a check is tried once more, then listed as not described. A stopped run (a
+ends. A result that fails a check is tried once more, then listed as not described. An item that no
+agent writes is tried again, later alone, and given up after three or four misses. A stopped run (a
 usage limit, `/clear`, a closed session) continues where it was when you type `/wg-describe` again, or
 you discard it; what was saved stays. As in any description run, a commit over the large-commit limit
 is not sent whole.
@@ -251,7 +253,8 @@ pattern covers `.whygraph/`, and your own hooks.
 **What is stored.** Each text is labelled `claude-code:sonnet` or `claude-code:opus`. Before an `all`
 or `model` run the portal backs up the project database (the newest three of these backups are kept);
 when it cannot, the skill asks before it goes on. Make an [export](../portal/transfer.md#export) first
-as well: replaced texts do not come back by themselves. Rationale cards that exist stay as they are
+as well: it is the easy way to
+[undo a replacing run](../portal/transfer.md#undo-a-replacing-run). Rationale cards that exist stay as they are
 after a new description. With [semantic search](search.md#search-modes) on, the next index update
 embeds the changed texts again, with the API key.
 

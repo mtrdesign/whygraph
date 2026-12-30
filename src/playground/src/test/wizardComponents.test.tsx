@@ -342,6 +342,7 @@ describe("InitPreview", () => {
     expect(screen.getByText(/1 to create, 1 to remove, 1 edited by you/)).toBeInTheDocument();
     const removed = screen.getByTestId("asset-.cursor/commands/rationale.md");
     expect(within(removed).getByText("Remove")).toHaveAttribute("data-status", "delete");
+    expect(removed).toHaveTextContent("no longer shipped by WhyGraph");
     const edited = screen.getByTestId("asset-.cursor/commands/whygraph-plan.md");
     expect(edited).toHaveTextContent("Edited");
     expect(edited).toHaveTextContent("WhyGraph no longer ships it, but you edited it");

@@ -113,7 +113,8 @@ nothing (and writes no backup). If writing the rationale cards or descriptions f
 through - the database stayed busy for more than five seconds, or the disk is full - what was already
 written stays, the rest is not written, and the result says **Partially imported** (the API marks the
 `rationale` / `descriptions` block `"partial": true` with an `error`). The notes, chats and settings
-are not affected. Importing the same bundle again adds the rest, since the target's data always wins.
+are not affected. Importing the same bundle again adds the rest. If you had ticked
+[replace](#replace-descriptions), tick it again: it is off for each new file.
 
 ### Rules the import follows
 
@@ -154,7 +155,7 @@ are not affected. Importing the same bundle again adds the rest, since the targe
 Tick **Replace descriptions with the ones made by Claude Code** to let the bundle's descriptions
 labelled `claude-code:` overwrite what a model wrote on the target. Every other description still only
 fills an empty one, and the short note that stands in for a commit too large to describe whole is never
-overwritten. The preview shows how many would be replaced. Importing the same bundle again replaces
+overwritten. The preview shows how many under **Will replace**. Importing the same bundle again replaces
 nothing.
 
 ### Settings
@@ -182,21 +183,43 @@ marked and stay; they are only length-checked. The list under the button shows t
 
 **Settings, Export and import** shows **Remove Claude Code descriptions (N)** when the project holds
 descriptions made with [`/wg-describe`](../guide/scanning.md#describe-with-claude-code), imported ones
-included. It clears the commit and file descriptions labelled `claude-code:` and no others. It is
-**not an undo**: texts that they replaced do not come back. WhyGraph writes these again with your API
-key when they are needed. It answers `409 busy` while a scan is queued or running.
+included. It clears the commit and file descriptions labelled `claude-code:` and no others. It does
+not bring back the texts that they replaced. WhyGraph writes the cleared ones again with your API key
+when they are needed. It answers `409 busy` while a scan is queued or running.
+
+### Undo a replacing run { #undo-a-replacing-run }
+
+A `/wg-describe` run with the scope `all` or `model` overwrites texts. Importing an older export alone
+changes nothing, because a project's own descriptions win. There are two ways back:
+
+- **With an export from before the run:** use **Remove Claude Code descriptions**, then import that
+  export. The old texts return with their old labels. Every description made with Claude Code is
+  cleared, also one that had filled an empty place.
+- **With the backup:** the portal wrote
+  `<data>/projects/<org>/<slug>/backups/whygraph-describe.<UTC time>.db` before the run (the newest
+  **3** are kept). [Put it back](#put-a-backup-back). Everything that the project's database got after
+  the run started is lost too, such as notes and chats.
 
 ## Backups and undoing an import
 
 Before an apply, the portal copies the project's WhyGraph database to
 `<data>/projects/<org>/<slug>/backups/whygraph-import.<UTC time>.db` (file mode 0600) and keeps the
-newest **3**. To undo an import, stop the portal, put one of those files back as
-`whygraph.db`, and start it. A backup also still has any chat you deleted after it was made. It is
-skipped, and the preview says so, when the disk has less than twice the database's size free.
+newest **3**. To undo an import, [put one of those files back](#put-a-backup-back). A backup also still
+has any chat you deleted after it was made. It is skipped, and the preview says so, when the disk has
+less than twice the database's size free.
 
 On a **local** portal the result shows the path. A **production** portal writes the same backup on the
 server and does not reveal the path; a restore there is an operator's job
 ([Backup and restore](backup.md)).
+
+### Put a backup back { #put-a-backup-back }
+
+1. Stop the portal (`whygraph down`).
+2. In `<data>/projects/<org>/<slug>/`, delete `whygraph.db-wal` and `whygraph.db-shm` if they are there.
+   They belong to the old database: left in place, SQLite applies them to the restored file, which can
+   undo the restore or damage the database.
+3. Copy the backup over `whygraph.db`.
+4. Start the portal (`whygraph up`).
 
 ## Limits
 

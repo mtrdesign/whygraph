@@ -360,6 +360,19 @@ def test_a_chunk_that_fails_twice_fails_its_commit(
     assert f"not described: {sha(1)[:10]} preamble" in run("finish")
 
 
+def test_a_failed_chunk_takes_its_missing_sibling_with_it(
+    project: Path, portal: Portal, run
+) -> None:
+    portal.add(diff("a/one.py"), diff("a/two.py"))
+    begin(project, run)
+    answer(run("next"), lambda n: "Here is the description")
+    run("submit")
+    [(folder, _, writes), _] = agents(run("next"))  # each chunk alone
+    (folder / writes[0]).write_text("Here is the description")
+    assert "1 failed, 0 left" in run("submit")
+    assert "NOTHING LEFT 0 done, 1 failed" in run("next")
+
+
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
@@ -407,15 +420,60 @@ def test_a_missing_file_is_not_a_failure(project: Path, portal: Portal, run) -> 
     for n in range(3):
         portal.add(diff(f"src/f{n}.py"))
     begin(project, run)
-    for _ in range(3):
-        run("next")
+    for _ in range(3):  # a usage limit: the user comes back each time
+        out = run("next")
         assert "no agent wrote a file" in run("submit", code=1)
-    out = run("next")
-    [(folder, _, writes)] = agents(out)
+    assert len(agents(out)) == 3  # after two misses each item works alone
+    (folder, _, writes), *_ = agents(run("next"))
     (folder / writes[0]).write_text("One.")
     (folder / "out" / "99.wgd").write_text("A file that nobody asked for.")
     assert "CHECKED 1 files, 2 missing" in run("submit")
-    assert "SAVED 1 of 3, 0 failed, 2 left" in run("submit", "--post")
+
+
+def play(out: str, bad: str) -> list[list[str]]:
+    """Agents that write ``Adds <n>.``, except the one that holds ``bad``."""
+    seen = []
+    for folder, reads, writes in agents(out):
+        texts = [(folder / name).read_text() for name in reads]
+        seen.append([re.search(r"\+n(\d+)", text)[1] for text in texts])
+        if bad not in seen[-1]:
+            for number, name in zip(seen[-1], writes):
+                (folder / name).write_text(f"Adds {number}.")
+    return seen
+
+
+@pytest.mark.parametrize("items", [1, 3, 10, 40])
+def test_an_item_that_stops_every_agent_is_given_up(
+    project: Path, portal: Portal, run, capsys, items: int
+) -> None:
+    for n in range(1, items + 1):
+        portal.add(diff(f"d/{n}.py", f"+n{n}"))
+    begin(project, run)
+    stops = waves = 0
+    while "NOTHING LEFT" not in (out := run("next")):
+        waves += 1
+        assert waves < 12
+        play(out, "1")
+        stops += tool.main(["submit", "--post"])
+        capsys.readouterr()
+    assert f"DONE {items - 1} of {items}" in (out := run("finish"))
+    assert f"{sha(1)[:10]} no_output" in out
+    sent = [i["text"] for post in portal.posts for i in post["items"]]
+    assert sorted(sent) == sorted(f"Adds {n}." for n in range(2, items + 1))
+    # Beside agents that wrote, the item is the cause and the run never stops.
+    assert stops == (0 if items > 5 else 2 if items == 3 else 3)
+
+
+def test_a_second_empty_wave_stops(project: Path, portal: Portal, run) -> None:
+    for n in range(1, 11):
+        portal.add(diff(f"d/{n}.py", f"+n{n}"))
+    begin(project, run)
+    play(run("next"), "1")
+    run("submit", "--post")
+    run("next")
+    run("submit")
+    run("next")
+    assert "no agent wrote a file" in run("submit", code=1)
 
 
 def test_a_symlink_as_a_result_is_never_followed(
@@ -451,6 +509,28 @@ def test_a_refused_item_is_listed(project: Path, portal: Portal, run) -> None:
     run("submit")
     assert "SAVED 1 of 2, 1 failed" in run("submit", "--post")
     assert f'not described: {name[:10]} "a/a?.py" secret' in run("finish")
+
+
+def test_a_queued_diff_that_is_gone_or_cut_anew_fails_its_item(
+    project: Path, portal: Portal, run
+) -> None:
+    for n in range(17):
+        portal.add(diff(f"src/f{n}.py"))
+    begin(project, run)
+    play_all = lambda out: answer(out, lambda n: "Good.")  # noqa: E731
+    out = run("next")
+    # The first agent writes nothing, so its five items wait in the queue.
+    for folder, _, writes in agents(out)[1:]:
+        for name in writes:
+            (folder / name).write_text("Good.")
+    run("submit", "--post")
+    del portal.diffs[(sha(1), None)]
+    portal.diffs[(sha(2), None)] = [diff("src/f1.py"), diff("src/new.py")]
+    play_all(run("next"))
+    run("submit")
+    assert "NOTHING LEFT 15 done, 2 failed" in run("next")
+    out = run("finish")
+    assert f"{sha(1)[:10]} no_diff" in out and f"{sha(2)[:10]} diff_changed" in out
 
 
 def test_a_diff_that_fails_or_is_empty_does_not_stop_the_run(
@@ -544,6 +624,55 @@ def test_no_diff_leaves_before_the_guard_test(
     # A new session must prove the guard again.
     assert "Use submit after the test" in run("resume")
     assert "the guard did not stop" in run("next", code=1)
+
+
+def resumed(root: Path, run) -> str:
+    """Continue the run in a new session and pass its guard test."""
+    out = run("resume")
+    target = re.search(r"file (/.*guard-test\.wgd) one", out)[1]
+    guard(root, "Read", target)
+    return out
+
+
+def test_a_session_that_closed_at_the_question_goes_on(
+    project: Path, portal: Portal, run
+) -> None:
+    portal.add(diff("a/a.py"))
+    begin(project, run)
+    answer(run("next"))
+    first = run("submit").split("\n", 1)[1]
+    assert "1 results wait to be saved" in run("count")
+    assert "THEN" in (out := resumed(project, run)) and "Use submit after" in out
+    assert run("submit") == first
+    assert "SAVED 1 of 1" in run("submit", "--post")
+
+
+def test_a_session_that_closed_before_an_answer_goes_on(
+    project: Path, portal: Portal, run
+) -> None:
+    portal.add(diff("a/a.py"))
+    begin(project, run)
+    for _ in range(5):  # never a stop, and never counted against the item
+        run("next")
+        assert "THEN" in resumed(project, run)
+        assert "CHECKED 0 files, 1 missing" in run("submit")
+    answer(run("next"))
+    run("submit")
+    assert "SAVED 1 of 1" in run("submit", "--post")
+
+
+def test_an_unknown_project_stops_and_fails_no_item(
+    project: Path, portal: Portal, run
+) -> None:
+    for n in range(3):
+        portal.add(diff(f"src/f{n}.py"))
+    begin(project, run)
+    portal.error["diff"] = (404, None)
+    assert "the portal answered 404" in run("next", code=1)
+    del portal.error["diff"]
+    answer(run("next"))
+    run("submit")
+    assert "SAVED 3 of 3, 0 failed" in run("submit", "--post")
 
 
 def test_one_run_at_a_time(project: Path, portal: Portal, run) -> None:
@@ -664,6 +793,8 @@ def test_the_guard_denies_everything_else(project: Path, wave, tmp_path: Path) -
         ("Read", project / "a.py"),
         ("Read", "a.py"),
         ("Read", "/etc/hosts"),
+        ("Read", (folder / reads[0]).relative_to(project)),
+        ("Read", "~/../" + (folder / reads[0]).relative_to(project).as_posix()),
         ("Read", folder / "in" / ".." / ".." / ".." / ".." / ".." / "a.py"),
         ("Read", folder / "in"),
         ("Read", folder / "in" / "9.9.wgd"),

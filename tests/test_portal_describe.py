@@ -443,7 +443,8 @@ def test_diff_of_a_commit_and_of_a_file(project: SimpleNamespace) -> None:
 def test_diff_of_what_is_not_scanned(
     project: SimpleNamespace, query: dict[str, str]
 ) -> None:
-    diff(project, 404, **{"sha": project.shas[0], **query})
+    answer = diff(project, 404, **{"sha": project.shas[0], **query})
+    assert answer["code"] == "diff_failed"
 
 
 def test_diff_that_git_cannot_read(project: SimpleNamespace) -> None:

@@ -421,17 +421,20 @@ def initialize_project(
         if outcome.status in ("write", "overwrite", "skip"):
             configured.append(name)
         if target.has_assets:
+            exclude = _asset_exclude(name, actions, root, beta_skills)
+            beta_only = _beta_only(exclude, beta_skills)
             installed = assets_mod.install_assets(
                 target,
                 root,
                 force=force,
                 dry_run=dry_run,
                 acknowledge_upstream=acknowledge_upstream,
-                exclude=_asset_exclude(name, actions, root, beta_skills),
+                exclude=exclude,
+                leave=beta_only,
             )
             asset_results[name] = installed
             warnings.extend(installed.overlay_warnings)
-            asset_files.extend(_asset_outcomes(root, name, installed, beta_skills))
+            asset_files.extend(_asset_outcomes(root, name, installed, beta_only))
         if name == "claude" and claude_hooks:
             agent_files.append(
                 agents_mod.apply_claude_hooks(
@@ -660,11 +663,23 @@ def _asset_exclude(
     return (CURSOR_NOTE, "agents/", *off)
 
 
-def _excluded_reason(root: Path, path: Path, beta_skills: Sequence[str]) -> str:
+def _beta_only(exclude: Sequence[str], beta_skills: Sequence[str]) -> tuple[str, ...]:
+    """The prefixes that ``exclude`` holds only because a beta skill is off.
+
+    The switch belongs to one portal, but a teammate who has it on can commit
+    the files: such a file is not in this checkout's manifest and stays
+    (``leave`` of :func:`~whygraph.assets.install_assets`).
+    """
+    off = _beta_off(beta_skills)
+    others = tuple(p for p in exclude if p not in off)
+    return tuple(p for p in off if not p.startswith(others))
+
+
+def _excluded_reason(root: Path, path: Path, beta_only: tuple[str, ...]) -> str:
     """Why an excluded asset is removed or kept for confirmation."""
     rel = path.relative_to(root).as_posix()
     # ``rel`` starts with the agent's folder: drop it to match the prefixes.
-    if rel.partition("/")[2].startswith(_beta_off(beta_skills)):
+    if rel.partition("/")[2].startswith(beta_only):
         return "beta skill, switched off in Settings"
     if rel.endswith(CURSOR_NOTE):
         return "only used while Claude Code is set up"
@@ -689,7 +704,7 @@ def _asset_outcomes(
     root: Path,
     agent: str,
     result: assets_mod.InstallResult,
-    beta_skills: Sequence[str] = (),
+    beta_only: tuple[str, ...] = (),
 ) -> list[FileOutcome]:
     """Translate an :class:`~whygraph.assets_mod.InstallResult` to outcomes."""
     out: list[FileOutcome] = []
@@ -706,7 +721,7 @@ def _asset_outcomes(
             if p in result.reasons:
                 reason: str | None = result.reasons[p]
             elif status in ("delete", "needs_confirmation") and p in result.excluded:
-                reason = _excluded_reason(root, p, beta_skills)
+                reason = _excluded_reason(root, p, beta_only)
                 if status == "needs_confirmation":
                     reason += ", and this one was edited since it was installed"
             elif status == "delete" and p in result.disabled:

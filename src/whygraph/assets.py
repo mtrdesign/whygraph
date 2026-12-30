@@ -528,6 +528,7 @@ def install_assets(
     dry_run: bool = False,
     acknowledge_upstream: bool = False,
     exclude: tuple[str, ...] = (),
+    leave: tuple[str, ...] = (),
 ) -> InstallResult:
     """Copy ``target``'s bundled asset tree into the project.
 
@@ -579,6 +580,11 @@ def install_assets(
         about when edited) but is reported in
         :attr:`InstallResult.excluded`, not ``disabled``. An excluded
         append-merged file is simply not merged.
+    leave : tuple of str, default ()
+        Path prefixes inside the bundled tree whose files are retired only
+        when this checkout's manifest lists them. A file that came with the
+        repository (a teammate committed it) stays as it is, unless
+        ``disabled`` names it.
 
     Returns
     -------
@@ -671,6 +677,12 @@ def install_assets(
         extra_known=_disabled_overrides(src, overlay, disabled | excluded_rels),
     )
     for rel, known in retired.items():
+        if (
+            rel.startswith(leave)
+            and rel not in disabled
+            and f"{mine}{rel}" not in plan.old
+        ):
+            continue
         _retire(rel, known, dest_root, plan)
     for rel in sorted(disabled):
         path = dest_root.joinpath(*rel.split("/"))

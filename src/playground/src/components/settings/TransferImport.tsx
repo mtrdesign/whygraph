@@ -31,12 +31,14 @@ export function TransferImport({
   const [open, setOpen] = useState(false);
 
   const dryRun = useMutation({
-    mutationFn: (v: { file: File; replace: boolean }) =>
+    // `first` is the dry run of a new file: only that one opens the dialog, so a
+    // Cancel while the option is checked again keeps it closed.
+    mutationFn: (v: { file: File; replace: boolean; first: boolean }) =>
       projectApi(slug).transfer.import(v.file, { dryRun: true, applyConfig: false, replaceDescriptions: v.replace }),
     onSuccess: (r, v) => {
       setPreview({ result: r, replace: v.replace });
       setResult(null);
-      setOpen(true);
+      if (v.first) setOpen(true);
     },
   });
   const apply = useMutation({
@@ -57,13 +59,13 @@ export function TransferImport({
     setFile(f);
     setReplace(false);
     apply.reset();
-    dryRun.mutate({ file: f, replace: false });
+    dryRun.mutate({ file: f, replace: false, first: true });
   };
   // The counts differ with the option, so a change runs the preview again.
   const changeReplace = (on: boolean) => {
     setReplace(on);
     apply.reset();
-    dryRun.mutate({ file: file!, replace: on });
+    dryRun.mutate({ file: file!, replace: on, first: false });
   };
 
   return (
@@ -91,6 +93,7 @@ export function TransferImport({
           result={result}
           pending={apply.isPending}
           error={apply.error ?? dryRun.error}
+          onRetry={!apply.error && dryRun.error ? () => changeReplace(replace) : undefined}
           replace={replace}
           onReplaceChange={changeReplace}
           checking={dryRun.isPending}

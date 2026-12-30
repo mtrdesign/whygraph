@@ -1837,6 +1837,24 @@ describe("Agents: the describe beta switch", () => {
     await waitFor(() => expect(calls("GET", "/api/projects/alpha/config").length).toBeGreaterThan(before));
   });
 
+  it("can be switched off, and Discard puts the saved value back", async () => {
+    withConfig({ agents: { beta_skills: ["wg-describe"] } });
+    const user = userEvent.setup();
+    mount("/p/alpha/settings");
+    const box = await screen.findByRole("checkbox", { name: NAME });
+    await user.click(box);
+    expect(box).not.toBeChecked();
+    await user.click(within(agents()).getByRole("button", { name: "Discard" }));
+    expect(box).toBeChecked();
+
+    await user.click(box);
+    await waitFor(() => expect(inits().at(-1)?.body).toMatchObject({ dry_run: true, beta_skills: [] }));
+    await waitFor(() => expect(within(agents()).getByRole("button", { name: "Save" })).toBeEnabled());
+    await user.click(within(agents()).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(inits().some((c) => c.body?.dry_run !== true)).toBe(true));
+    expect(inits().find((c) => c.body?.dry_run !== true)?.body).toMatchObject({ beta_skills: [] });
+  });
+
   it("is hidden without Claude Code, and nothing is sent", async () => {
     handlers["GET /api/projects/alpha"] = () => project({ agents: ["cursor"] });
     mount("/p/alpha/settings");

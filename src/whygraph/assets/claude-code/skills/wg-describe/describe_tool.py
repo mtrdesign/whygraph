@@ -67,6 +67,9 @@ POST_BYTES = 7_000_000
 ANSWER_MAX = 64 * 1024 * 1024
 SHOWN_FAILURES = 20
 MIN_CLAUDE = (2, 1, 295)
+# An item without a result: alone after the first number of misses, then given up.
+MISSES_ALONE = 2
+MISSES_MAX = 3
 
 # The ``task`` files of the packaged prompts; a test compares them.
 DESCRIBE_TASK = "Describe this code change.\n\nDiff:\n"
@@ -372,10 +375,14 @@ def _batches(items: list[dict[str, Any]]) -> int:
 
 def _run_line(run: Run) -> str:
     d = run.data
+    state = "no wave is open"
+    if d["wave"]:
+        state = "one wave is open"
+    elif d["ready"]:
+        state = f"{len(d['ready'])} results wait to be saved"
     return (
         f"RUN not finished: scope {d['scope']}, model {d['model']}, "
-        f"{len(d['done'])} of {d['total']} done, {len(d['failed'])} failed, "
-        f"{'one wave is open' if d['wave'] else 'no wave is open'}"
+        f"{len(d['done'])} of {d['total']} done, {len(d['failed'])} failed, {state}"
     )
 
 
@@ -507,9 +514,13 @@ def resume(repo: Repo, args: argparse.Namespace) -> None:
     """Continue a run in this session; the guard must prove itself again."""
     run = _need_run(repo)
     _clear_guard(repo)
+    if run.data["wave"]:
+        # The agents of a closed session: a missing file is not their fault.
+        run.data["resumed"] = True
+        run.save()
     print(_run_line(run))
     print(_guard_message(run))
-    if run.data["wave"]:
+    if run.data["wave"] or run.data["ready"]:
         print("THEN no other session may work on this run. Use submit after the test")
 
 
@@ -542,8 +553,19 @@ def _chunks(repo: Repo, sha: str, path: str | None) -> list[str]:
     return call(repo, "GET", "/diff?" + urllib.parse.urlencode(query))["chunks"]
 
 
-def _unit_input(run: Run, unit: dict[str, Any], cache: dict[int, list[str]]) -> str:
-    """The text of one unit: the task line of the prompt and its data."""
+def _sum(chunks: list[str]) -> str:
+    text = json.dumps(chunks).encode("utf-8")
+    return hashlib.sha256(text).hexdigest()[:16]
+
+
+def _unit_input(
+    run: Run, unit: dict[str, Any], cache: dict[int, list[str]]
+) -> str | None:
+    """The text of one unit: the task line of the prompt and its data.
+
+    ``None`` when the diff is gone or was cut in another way than before; the
+    item has failed then.
+    """
     item = unit["item"]
     if unit["kind"] == "merge":
         texts = [
@@ -555,8 +577,25 @@ def _unit_input(run: Run, unit: dict[str, Any], cache: dict[int, list[str]]) -> 
         )
         return MERGE_TASK + joined
     if item not in cache:
-        cache[item] = _chunks(run.repo, *run.data["items"][item])
+        chunks = _read_chunks(run, item)
+        if chunks is None:
+            return None
+        if _sum(chunks) != unit["sum"]:
+            run.fail(item, "diff_changed")
+            return None
+        cache[item] = chunks
     return DESCRIBE_TASK + cache[item][unit["chunk"] - 1]
+
+
+def _read_chunks(run: Run, item: int) -> list[str] | None:
+    """The chunks of an item, or ``None`` when it has failed for want of a diff."""
+    try:
+        return _chunks(run.repo, *run.data["items"][item])
+    except ApiFault as exc:
+        if exc.code != "diff_failed":  # a 404 of the project is not the item's
+            raise
+    run.fail(item, "no_diff")
+    return None
 
 
 def _expand(run: Run, cache: dict[int, list[str]]) -> bool:
@@ -566,12 +605,8 @@ def _expand(run: Run, cache: dict[int, list[str]]) -> bool:
         return False
     item = d["todo"]
     d["todo"] += 1
-    try:
-        chunks = _chunks(run.repo, *d["items"][item])
-    except ApiFault as exc:
-        if exc.status not in (404, 422):
-            raise
-        run.fail(item, "no_diff")
+    chunks = _read_chunks(run, item)
+    if chunks is None:
         return True
     if not chunks:
         run.fail(item, "empty_diff")
@@ -585,7 +620,9 @@ def _expand(run: Run, cache: dict[int, list[str]]) -> bool:
                 "kind": "whole" if len(chunks) == 1 else "chunk",
                 "chunk": number,
                 "of": len(chunks),
+                "sum": _sum(chunks),
                 "tries": 0,
+                "misses": 0,
             }
         )
     return True
@@ -617,8 +654,11 @@ def next_wave(repo: Repo, args: argparse.Namespace) -> None:
             continue
         unit = d["queue"][0]
         text = _unit_input(run, unit, cache)
-        # A second try works alone: another item cannot disturb it again.
-        alone = unit["tries"] > 0
+        if text is None:
+            continue
+        # A second try works alone: another item cannot disturb it again. The same
+        # for an item without a result: it can be the one that stops its agent.
+        alone = unit["tries"] > 0 or unit["misses"] >= MISSES_ALONE
         if (
             not batches
             or alone
@@ -710,8 +750,9 @@ def _fault(text: str, kind: str, own: str, others: set[str]) -> str | None:
 def _take(run: Run) -> tuple[int, int]:
     """Read the open wave into the state; return ``(files read, files missing)``."""
     d = run.data
-    read = missing = 0
+    read = 0
     again: list[dict[str, Any]] = []
+    absent: list[dict[str, Any]] = []
     for token, units in d["wave"]["batches"].items():
         folder = run.folder / token
         no_links(run.repo.root, f"{WORK}/{d['run']}/{token}/out")
@@ -728,8 +769,7 @@ def _take(run: Run) -> tuple[int, int]:
             plain = {k: v for k, v in unit.items() if k not in ("name", "files")}
             text = _output(folder / "out" / name)
             if text is None:
-                missing += 1
-                again.append(plain)
+                absent.append(plain)
                 continue
             read += 1
             sha = d["items"][item][0]
@@ -752,11 +792,21 @@ def _take(run: Run) -> tuple[int, int]:
                 parts.append(unit["chunk"])
                 if len(set(parts)) == unit["of"]:
                     merge = {"kind": "merge", "id": f"{item}.m", "tries": 0}
-                    again.append({**plain, **merge})
+                    again.append({**plain, **merge, "misses": 0})
             else:
                 d["ready"][str(item)] = [text, f"{token}/out/{name}"]
-    d["queue"] = again + d["queue"]
-    return read, missing
+    # A closed session explains a missing file; otherwise it counts, so that one
+    # item that stops every agent cannot hold the run. When no agent at all wrote,
+    # a usage limit is likely, and an item gets one more chance.
+    count = 0 if d.pop("resumed", False) else 1
+    for unit in absent:
+        unit["misses"] += count
+        if count and unit["misses"] >= MISSES_MAX + (0 if read else 1):
+            run.fail(unit["item"], "no_output")
+    d["queue"] = [
+        u for u in again + absent + d["queue"] if str(u["item"]) not in d["failed"]
+    ]
+    return read, len(absent)
 
 
 def _output_raw(path: Path) -> str:
@@ -842,12 +892,23 @@ def submit(repo: Repo, args: argparse.Namespace) -> None:
     d = run.data
     if d["wave"]:
         seconds = int(time.time() - d["wave"]["at"])
+        units = [u for batch in d["wave"]["batches"].values() for u in batch]
+        resumed = d.get("resumed", False)
         read, missing = _take(run)
+        # An empty wave is a reason to stop, but not when every item of it had a
+        # miss beside agents that wrote: then the items are the likely cause.
+        stop = (
+            not read
+            and not resumed
+            and (d.get("empty", False) or not all(u["misses"] for u in units))
+            and any(str(u["item"]) not in d["failed"] for u in units)
+        )
+        d["empty"] = not read and not resumed
         d["closed"] = d.get("closed", []) + list(d["wave"]["batches"])
         d["wave"] = None
         d["seconds"] = seconds
         run.save()
-        if not read:
+        if stop:
             _drop_wave(run)
             run.save()
             raise Stop(
@@ -940,7 +1001,9 @@ def _decide(data: dict[str, Any], repo: Repo) -> str | None:
     raw = (data.get("tool_input") or {}).get("file_path")
     if tool not in ("Read", "Write") or not isinstance(raw, str) or not agent:
         return "only Read and Write of batch files are allowed"
-    real = Path(os.path.realpath(repo.root / raw))
+    if not os.path.isabs(raw):
+        return "only a full path is allowed"
+    real = Path(os.path.realpath(raw))
     try:
         rel = real.relative_to(repo.root).as_posix()
     except ValueError:

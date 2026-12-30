@@ -299,11 +299,13 @@ def diff(sha: str, request: Request, path: str | None = None) -> dict:
     ------
     ApiError
         ``404`` for anything but the full SHA of a scanned commit, or a
-        path the commit did not change; ``422 diff_failed``.
+        path the commit did not change; ``422`` when git cannot read it.
+        Both have the code ``diff_failed``, which no other ``404`` has: the
+        tool gives up the item on it, and stops the run on any other.
     """
     project = bound_project(request)
     if not _SHA.fullmatch(sha):
-        raise ApiError(404, "not found")
+        raise ApiError(404, "not found", code="diff_failed")
     with project_session() as session:
         known = session.get(Commit, sha) is not None
         if known and path is not None:
@@ -317,7 +319,7 @@ def diff(sha: str, request: Request, path: str | None = None) -> dict:
                 is not None
             )
     if not known:
-        raise ApiError(404, "not found")
+        raise ApiError(404, "not found", code="diff_failed")
     try:
         chunks, truncated = item_chunks(
             Repository(project.root),

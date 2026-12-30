@@ -21,10 +21,6 @@ function countLines(r: ImportResult): string[] {
   add(r.purpose_runs.inserted, `${plural(r.purpose_runs.inserted, "purpose run")}`);
   add(r.rationale.inserted, `${plural(r.rationale.inserted, "rationale card")}`);
   add(r.descriptions.filled, `${plural(r.descriptions.filled, "commit or file description")}`);
-  add(
-    r.descriptions.replaced,
-    `${plural(r.descriptions.replaced, "description")} ${r.applied ? "replaced" : "to be replaced"}`,
-  );
   return lines;
 }
 
@@ -59,6 +55,7 @@ export function ImportPreviewDialog({
   result,
   pending,
   error,
+  onRetry,
   onImport,
   replace = false,
   onReplaceChange,
@@ -72,6 +69,8 @@ export function ImportPreviewDialog({
   result: ImportResult | null;
   pending: boolean;
   error: unknown;
+  /** Runs the preview again; given only while `error` is the preview's. */
+  onRetry?: () => void;
   onImport: (applyConfig: boolean) => void;
   /** Whether Claude Code's descriptions in the bundle may replace the ones here. */
   replace?: boolean;
@@ -87,6 +86,7 @@ export function ImportPreviewDialog({
   const configUsable = cfg.present && cfg.invalid.length === 0 && cfg.changes.length > 0;
   const counts = countLines(r);
   const skipped = skippedLines(r);
+  const replaced = r.descriptions.replaced;
   const done = result?.applied === true;
   const partial = [r.rationale.partial && "rationale cards", r.descriptions.partial && "descriptions"].filter(Boolean);
 
@@ -117,7 +117,7 @@ export function ImportPreviewDialog({
               </ul>
             ) : (
               <p className="text-muted-foreground" data-testid="import-counts">
-                Nothing new: this project already has everything in the bundle.
+                {replaced > 0 ? "Nothing new." : "Nothing new: this project already has everything in the bundle."}
               </p>
             )}
             {skipped.length > 0 && (
@@ -129,6 +129,15 @@ export function ImportPreviewDialog({
             )}
           </div>
 
+          {replaced > 0 && (
+            <div data-testid="import-replaced">
+              <p className="font-medium">{done ? "Replaced" : "Will replace"}</p>
+              <ul className="list-disc pl-5">
+                <li>{plural(replaced, "description")}</li>
+              </ul>
+            </div>
+          )}
+
           {!done && onReplaceChange && (
             <label className="flex cursor-pointer items-start gap-2">
               <Checkbox
@@ -139,14 +148,15 @@ export function ImportPreviewDialog({
               />
               <span>
                 Replace descriptions with the ones made by Claude Code
-                <span className="block text-xs text-muted-foreground">Replaced descriptions do not come back.</span>
+                <span className="block text-xs text-muted-foreground">To get replaced descriptions back you need a backup or an earlier export.</span>
               </span>
             </label>
           )}
 
           {partial.length > 0 && (
             <p className="text-xs text-destructive" data-testid="import-partial">
-              Partially imported: not all {partial.join(" and ")} landed. Import the bundle again to add the rest.
+              Partially imported: not all {partial.join(" and ")} landed. Import the bundle again to add the rest
+              {replace ? ", and tick the replace option again" : ""}.
             </p>
           )}
 
@@ -242,7 +252,7 @@ export function ImportPreviewDialog({
           )}
         </div>
 
-        {error != null && <ErrorState error={error} size="inline" />}
+        {error != null && <ErrorState error={error} onRetry={onRetry} size="inline" />}
 
         <DialogFooter>
           {done ? (

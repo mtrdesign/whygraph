@@ -721,7 +721,18 @@ def test_stderr_goes_to_the_shared_log_with_a_start_banner_and_the_crash_tail_is
             opened_on_loop.append(False)
         return real_open(self, reason)
 
+    real_hosts = CodeGraphHost._write_hosts
+
+    def slow_hosts(self: Any, pid: int | None) -> None:
+        # The server writes its first lines while the portal is still busy.
+        deadline = time.monotonic() + 10
+        while "noise line 2" not in self.log_path.read_text():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        real_hosts(self, pid)
+
     monkeypatch.setattr(CodeGraphHost, "_open_log_fd", spy_open)
+    monkeypatch.setattr(CodeGraphHost, "_write_hosts", slow_hosts)
     logs = env.data / "logs"
     logs.mkdir(parents=True)
     (logs / "codegraph.log").write_text("old\n" * (300 * 1024))  # > 1 MiB

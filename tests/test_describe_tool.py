@@ -289,6 +289,7 @@ def test_the_tool_uses_only_the_standard_library_of_python_39() -> None:
 def test_a_whole_run(project: Path, portal: Portal, run) -> None:
     shas = [portal.add(diff(f"src/f{n}.py")) for n in range(1, 18)]
     out = run("count")
+    assert "about 53000 input and 4100 output tokens" in out
     assert "missing: 17 commits, 0 file slices, replaces 0, 4 agents" in out
     assert 'label "openai:x": 2 commits, 1 file slices' in out
     assert not portal.works[0]["begin"]
@@ -493,7 +494,7 @@ def test_a_trial_run_posts_nothing(project: Path, portal: Portal, run) -> None:
     listed = project / ".whygraph" / "list.txt"
     listed.write_text(f"{sha(1)}\n{sha(2)}\ta/b.py\n")
     args = ("start", "--items", str(listed), "--batch", "1", "--no-submit")
-    begin(project, run, *args, "--model", "haiku", "--agents", "3")
+    begin(project, run, *args, "--model", "sonnet", "--agents", "3")
     out = run("next")
     assert len(agents(out)) == 2 and portal.works == []
     answer(out)

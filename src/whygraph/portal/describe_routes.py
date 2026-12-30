@@ -70,7 +70,6 @@ BACKUP_PREFIX = "whygraph-describe."
 """Name prefix of the backup of a replacing run; its own backup slots."""
 
 ESTIMATE_MODELS = {
-    "haiku": "claude-haiku-4-5",
     "sonnet": "claude-sonnet-5-5",
     "opus": "claude-opus-4-7",
 }
@@ -99,7 +98,7 @@ class WorkBody(BaseModel):
     scope: Literal["core", "missing", "all", "model"]
     label: str | None = Field(default=None, min_length=1, max_length=200)
     limit: int | None = Field(default=None, ge=1)
-    model: Literal["haiku", "sonnet", "opus"]
+    model: Literal["sonnet", "opus"]
     begin: bool
 
     @model_validator(mode="after")
@@ -114,7 +113,7 @@ class ResultsBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    model: Literal["claude-code:haiku", "claude-code:sonnet", "claude-code:opus"]
+    model: Literal["claude-code:sonnet", "claude-code:opus"]
     replace: bool
     items: list[Any] = Field(min_length=1, max_length=RESULTS_MAX_ITEMS)
 

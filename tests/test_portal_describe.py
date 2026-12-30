@@ -109,14 +109,14 @@ def project(ready: TestClient, env: SimpleNamespace) -> SimpleNamespace:
 
 
 def work(p: SimpleNamespace, status: int = 200, **body: Any) -> dict:
-    body = {"scope": "missing", "model": "haiku", "begin": False, **body}
+    body = {"scope": "missing", "model": "sonnet", "begin": False, **body}
     response = p.client.post(f"{p.url}/describe/work", json=body)
     assert response.status_code == status, response.text
     return response.json()
 
 
 def post(p: SimpleNamespace, items: list, status: int = 200, **body: Any) -> dict:
-    body = {"model": "claude-code:haiku", "replace": False, "items": items, **body}
+    body = {"model": "claude-code:sonnet", "replace": False, "items": items, **body}
     # ASCII JSON, so a lone surrogate reaches the portal as an escape.
     response = p.client.post(
         f"{p.url}/describe/results",
@@ -423,7 +423,7 @@ def test_one_bad_item_never_fails_the_others(project: SimpleNamespace) -> None:
     }
     assert all(re.fullmatch(r"[a-z0-9_]+", r["reason"]) for r in out["rejected"])
     stored = texts(project.root, project.slug)
-    assert stored[good] == ("Adds a line.", "claude-code:haiku")
+    assert stored[good] == ("Adds a line.", "claude-code:sonnet")
     assert stored[other] == (None, None)
 
 
@@ -451,7 +451,7 @@ def test_replace_overwrites_a_model_text(project: SimpleNamespace) -> None:
 )
 def test_results_refuses_a_bad_request(project: SimpleNamespace, body: dict) -> None:
     payload = {
-        "model": "claude-code:haiku",
+        "model": "claude-code:sonnet",
         "replace": False,
         "items": [{"sha": project.shas[0], "text": "secret words"}],
         **body,
@@ -549,7 +549,9 @@ def test_the_script_describes_through_a_served_portal(
         return capsys.readouterr().out
 
     assert "missing: 2 commits, 0 file slices" in run("count")
-    begin(root, run, "start", "--scope", "missing", "--model", "haiku", "--agents", "3")
+    begin(
+        root, run, "start", "--scope", "missing", "--model", "sonnet", "--agents", "3"
+    )
     out = run("next")
     ((folder, reads, _),) = agents(out)
     assert "+line three" in (folder / reads[0]).read_text()
@@ -559,8 +561,8 @@ def test_the_script_describes_through_a_served_portal(
     assert "SAVED 2 of 2, 0 failed" in run("submit", "--post")
     assert "filled 2" in run("finish")
     assert texts(root, served.slug) == {
-        served.shas[0]: ("Adds value 1.", "claude-code:haiku"),
-        served.shas[1]: ("Adds value 2.", "claude-code:haiku"),
+        served.shas[0]: ("Adds value 1.", "claude-code:sonnet"),
+        served.shas[1]: ("Adds value 2.", "claude-code:sonnet"),
     }
 
     # A replacing run: the backup, then the new texts.

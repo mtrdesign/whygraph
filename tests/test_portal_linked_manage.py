@@ -168,7 +168,7 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     (
         "POST",
         f"/api/projects/{SLUG}/describe/work",
-        {"scope": "missing", "model": "haiku", "begin": False},
+        {"scope": "missing", "model": "sonnet", "begin": False},
     ),
     ("GET", f"/api/projects/{SLUG}/describe/diff?sha=abc", None),
     ("POST", f"/api/projects/{SLUG}/describe/results", {}),

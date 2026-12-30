@@ -50,10 +50,12 @@ WORK = ".whygraph/describe"
 STATE = "whygraph/describe"
 SCOPES = ("core", "missing", "all", "model")
 REPLACING = ("all", "model")
-MODELS = ("haiku", "sonnet", "opus")
+MODELS = ("sonnet", "opus")
 AGENTS = (3, 5, 8)
 
 BATCH_ITEMS = 5
+# What one agent adds to the portal's estimate (input, output), measured on 50 items.
+AGENT_TOKENS = (13_000, 1_000)
 BATCH_CHARS = 100_000
 PART_CHARS = 30_000
 PART_BYTES = 40_000
@@ -402,11 +404,15 @@ def count(repo: Repo, args: argparse.Namespace) -> None:
         batches = _batches(items)
         replaced = sum(1 for item in items if item.get("label"))
         skipped = work["skipped"]
+        tokens_in, tokens_out = (
+            work["estimate"][kind] + batches * extra
+            for kind, extra in zip(("input", "output"), AGENT_TOKENS)
+        )
         print(
             f"{scope}: {len(items) - files} commits, {files} file slices, "
             f"replaces {replaced}, {batches} agents, "
-            f"{-(-batches // 5)} waves of 5, about {work['estimate']['input']} input "
-            f"and {work['estimate']['output']} output tokens. Left out: "
+            f"{-(-batches // 5)} waves of 5, about {tokens_in} input "
+            f"and {tokens_out} output tokens. Left out: "
             f"{skipped['bulk']} bulk, {skipped['empty']} empty, "
             f"{skipped['unreachable']} on other branches"
         )

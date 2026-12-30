@@ -1311,7 +1311,7 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     # project here switched the beta skill on.
     ("POST", "/api/projects/{slug}/describe/work"): Call(
         409,
-        body=lambda w, o: {"scope": "missing", "model": "haiku", "begin": False},
+        body=lambda w, o: {"scope": "missing", "model": "sonnet", "begin": False},
         shows=lambda o: ["beta_off"],
     ),
     ("GET", "/api/projects/{slug}/describe/diff"): Call(
@@ -1320,7 +1320,7 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
     ("POST", "/api/projects/{slug}/describe/results"): Call(
         409,
         body=lambda w, o: {
-            "model": "claude-code:haiku",
+            "model": "claude-code:sonnet",
             "replace": False,
             "items": [{}],
         },

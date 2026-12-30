@@ -40,7 +40,7 @@ Ask these questions in one dialog:
    - `all`: each commit again. Say how many texts it replaces.
    - `model`: only the texts of one model. Then ask for the label from the list.
 2. How many now: all items, or only the newest ones? Offer 50 and 200.
-3. Which model: `haiku`, `sonnet` or `opus`? Recommend `sonnet`.
+3. Which model: `sonnet` or `opus`? Recommend `sonnet`.
 4. How many agents at the same time: 3, 5 or 8?
 
 For `all` and `model`, first tell the user to make an export in the portal. A replaced text does not come back.

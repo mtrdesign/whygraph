@@ -9,8 +9,10 @@ Notes are tied to an **anchor**, written by people (or proposed by agents), and 
 assistant and to MCP agents when they look at the code the note is about.
 
 !!! note "Agents propose, people confirm"
-    The Chat assistant and MCP agents can **propose** a note. A proposal does nothing until a member
-    confirms it, and no model ever reads a proposal. Only confirmed notes reach a model.
+    The Chat assistant and MCP agents can suggest a note. An MCP agent **proposes** it; the Chat
+    assistant only shows you a private draft, and your click makes the note. A proposal does nothing
+    until a member confirms it, and no surface that feeds a model returns one. Only confirmed notes
+    reach a model that way.
 
 ## What a note holds
 
@@ -60,7 +62,8 @@ proposed --Confirm--> confirmed --Retire (outdated / wrong)--> retired
     \--Discard (rejected)--> retired        \--Confirm a revision--> retired (superseded)
 ```
 
-1. **Propose.** A member adds a note in the UI, or the Chat assistant or an MCP agent proposes one.
+1. **Propose.** A member adds a note in the UI, an MCP agent proposes one, or a member saves a
+   [suggestion from Chat](chat.md#suggested-in-chat).
    Proposing the same text on the same anchor twice returns the existing note instead of a duplicate.
 2. **Confirm.** A member reviews the proposal and confirms it, optionally editing the text or kind first
    (a note edited on confirmation says **edited on confirm**; the original text is kept for the audit
@@ -83,8 +86,8 @@ proposed --Confirm--> confirmed --Retire (outdated / wrong)--> retired
 | Project admin, and the single local user | Press **Suggest notes** ([Suggested notes](#suggested-notes)) and **Generate** the [project purpose](#project-purpose); both spend on a model: the purpose on the `[analyze]` model, Suggest notes on the one picked on the card (by default `[analyze]`). |
 
 A note is visible to **everyone who can open the project**, proposals included. That is different from
-Chat sessions, which are private to their owner: do not put a secret in a note, and do not ask the
-assistant to remember one.
+Chat sessions and Chat's unsaved suggestions, which are private to their owner: do not put a secret in
+a note, and do not ask the assistant to remember one.
 
 ### Notes that reach every session
 
@@ -276,8 +279,9 @@ sent to the model, and what never is, is in [Security](../portal/security.md#sug
   it as written.
 - **The Overview.** A **Notes** card with the counts: waiting for review (and how many came from
   agents), and confirmed. See [The Overview](../portal/projects.md#notes-card).
-- **Chat.** The assistant looks notes up with `find_notes`, cites them as `note #12`, and proposes
-  with `propose_note`. See [Team notes in Chat](chat.md#team-notes).
+- **Chat.** The assistant looks notes up with `find_notes` and cites them as `note #12`. With
+  `propose_note` it suggests one as a private draft, and **Save for the team** creates and confirms
+  it. See [Team notes in Chat](chat.md#team-notes).
 - **Your editor.** An MCP agent sees confirmed notes in the `notes` of a rationale card, can read one at
   `whygraph://note/<id>`, and can propose with `whygraph_propose_note`; the `wg-note` skill
   wraps that. See [Using WhyGraph](mcp-usage.md#notes) and [Connecting agents](../portal/agents.md).
@@ -320,15 +324,16 @@ A check is a text search and nothing more: it never runs a command. See
 
 ## Limits on agent proposals
 
-Agents cannot flood the review queue. Each of these is a `note_limit` refusal, and none of them applies
-to a note a person adds:
+Agents cannot flood the review queue. The first three are a `note_limit` refusal and do not apply to a
+note a person adds. A suggestion from Chat counts as an agent proposal when you save it, so that is
+when they are checked; a refused save leaves the suggestion open.
 
 | Limit | Value |
 |---|---|
 | Proposals waiting for review from agents, per project | 200 |
 | Agent proposals per member per day (UTC) | 20 |
 | Agent proposals per project per day (UTC) | 50 |
-| Proposals per Chat turn | 2 (a third is answered "the proposal budget for this turn is used", which is not an error) |
+| Suggestions per Chat turn, notes and preferences together | 2 (a third is answered "the suggestion budget for this turn is used", which is not an error) |
 
 If an agent floods the queue, **Reject all from this origin** on any of its rows discards every pending
 proposal from that member's agent in that one origin (one Chat session, or their MCP client) and
@@ -336,7 +341,8 @@ confirms nothing. It leaves other members' proposals and every confirmed note al
 
 ## What a model gets to see
 
-- Only **confirmed** notes, and `missing` ones are left out. [Team instructions](#team-instructions) are
+- Only **confirmed** notes, and `missing` ones are left out. In Chat, the ids of up to three notes
+  that fit your question also go with it ([references](chat.md#references-in-your-question)). [Team instructions](#team-instructions) are
   left out of everything below: they reach an agent only through its rules file.
 - At most five notes for one target, the most specific anchor first (a symbol or line range, then a
   path, then an area), newest first.

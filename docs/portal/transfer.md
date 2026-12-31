@@ -18,6 +18,7 @@ notes back to your machine, or to seed a second portal. To move a **whole** port
 | The purpose card and the runs that drafted it | Commits, file changes, pull requests, issues, tags and the CodeGraph index (the target scans them) |
 | Commit and file **descriptions** | Keys, tokens, passwords and every secret |
 | Rationale cards | Other people's chats, and ratings |
+| | Chat [suggestions](../guide/chat.md#suggested-in-chat) that are not saved, and [preferences](../guide/chat.md#preferences) |
 | Your chats, when you tick **Include my chats** | Scan settings (`[scan]`), hooks, `[plans].dir`, the `[rationale]` `depth` and `max_depth` and every [organization-only limit](projects.md#settings) |
 | A few settings: the models (`llm.model`, `llm.<provider>.model`) and the `[analyze]`, `[rationale]`, `[chat]` and project-level `areas` sections - only when you opt in | Usage and cost records |
 | | The search indexes: the keyword index, the commit vectors of [semantic search](../guide/search.md#search-modes) and the `[search]` setting |
@@ -53,7 +54,8 @@ Open **Settings** for the project and find **Export and import**.
 
 1. Tick **Include my chats** if you want your conversations to go with it. On a production portal
    only the chats **you** own travel; on a local portal, also the chats from before accounts existed.
-   Ratings never travel.
+   Ratings, preferences and unsaved suggestions never travel. The text of a suggestion can still be in
+   your own exported chat, as part of the tool call that made it.
 2. Choose **Export**. The browser downloads `whygraph-<slug>-<date>.zip`.
 
 ### Descriptions only { #descriptions-only }

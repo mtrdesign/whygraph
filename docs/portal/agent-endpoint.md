@@ -2,7 +2,7 @@
 
 The **agent endpoint** lets an outside agent or harness read one project's history and code structure
 through MCP, with a URL and a token. It serves 20 of the
-[Chat assistant](../guide/chat.md)'s 24 read-only tools (22 with file reading), and it runs on a
+[Chat assistant](../guide/chat.md)'s 25 tools (22 with file reading), and it runs on a
 [production](../deploy/production.md) portal only.
 
 It is **not** the MCP endpoint that Claude Code and Cursor use on a local portal. That one is
@@ -149,8 +149,9 @@ You can read the project's code history through the WhyGraph tools. Use them for
 
 ## Tools
 
-The endpoint serves **20 tools**, or **22** with file reading. All are read-only. None is `propose_note`
-or `render_chart`.
+The endpoint serves **20 tools**, or **22** with file reading. All are read-only. None is `propose_note`,
+`suggest_preference` or `render_chart`, and no [Chat preference](../guide/chat.md#preferences) applies
+there.
 
 ### History
 

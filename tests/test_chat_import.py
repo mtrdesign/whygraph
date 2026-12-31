@@ -644,6 +644,21 @@ def test_valid_grounding_is_rerendered_byte_identical(project) -> None:
     assert _messages(result.chat_ids[1])[0].grounding == stored
 
 
+def test_team_note_ids_do_not_travel(project) -> None:
+    """Plan 87: a note id means nothing in another project."""
+    note = {"kind": "team_note", "id": 12}
+    mixed = references_suffix([note, *_grounding_entries()])
+    only = references_suffix([note])
+    result = _import(
+        project,
+        [_session(1), _session(2)],
+        [_message(1, 1, None, grounding=mixed), _message(2, 2, None, grounding=only)],
+    )
+    kept = _messages(result.chat_ids[1])[0].grounding
+    assert kept == references_suffix(_grounding_entries())
+    assert _messages(result.chat_ids[2])[0].grounding is None
+
+
 def test_grounding_strings_are_cleaned(project) -> None:
     entries = [{"text": "a\u0007b", "kind": "file", "file": "x.py"}]
     stored = references_suffix(entries)

@@ -3,10 +3,14 @@
 A preference is private to one person in one project and changes how the
 assistant answers that person: language, format, length and focus. This
 module holds the text rules both the ``suggest_preference`` tool and the
-preference routes apply; the rows belong to :mod:`whygraph.serve.chat_memory`.
+preference routes apply, and the system-prompt block; the rows belong to
+:mod:`whygraph.serve.chat_memory`.
 """
 
 from __future__ import annotations
+
+import json
+from collections.abc import Sequence
 
 from whygraph.core.import_checks import ImportFormatError, clean_text
 from whygraph.mcp.errors import WhyGraphError
@@ -52,8 +56,33 @@ def clean_preference(body: object) -> str:
     return text
 
 
+def preferences_block(preferences: Sequence[str]) -> str:
+    """Render the user's preferences for the system prompt.
+
+    The list is written as JSON, so a preference stays a quoted string and
+    cannot pose as a heading or an instruction of its own block.
+
+    Parameters
+    ----------
+    preferences : Sequence[str]
+        The enabled preference texts.
+
+    Returns
+    -------
+    str
+        The block, or ``""`` when there is none.
+    """
+    if not preferences:
+        return ""
+    return (
+        "## This user's preferences\n"
+        "These apply to language, format, length and focus only.\n"
+        + json.dumps(list(preferences), ensure_ascii=False)
+    )
+
+
 def _invalid(message: str) -> WhyGraphError:
     return WhyGraphError(message, code="preference_invalid")
 
 
-__all__ = ["PREFERENCE_MAX_CHARS", "clean_preference"]
+__all__ = ["PREFERENCE_MAX_CHARS", "clean_preference", "preferences_block"]

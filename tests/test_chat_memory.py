@@ -40,13 +40,17 @@ from test_portal_app import (  # noqa: F401 -- fixtures
 )
 from test_portal_members import team  # noqa: F401 -- fixture
 from test_portal_notes import N, api, call, propose  # noqa: F401 -- `api` is a fixture
+from whygraph.chat.harness import build_system_prompt
 from whygraph.chat.tools import ToolRegistry
 from whygraph.core.context import use_actor, use_project
 from whygraph.db import get_session
-from whygraph.db.models import ChatDraft, ChatSession, ProjectNote
+from whygraph.db.models import ChatDraft, ChatPreference, ChatSession, ProjectNote
 from whygraph.mcp import notes
 from whygraph.mcp.errors import WhyGraphError
+from whygraph.serve import chat as serve_chat
 from whygraph.serve import chat_memory
+from whygraph.serve.errors import ServeError
+from whygraph.services.llm.chat import TextDelta, TurnDone
 
 TOKEN = "ghp_" + "a" * 36
 FACT = "Retries are capped at three."
@@ -578,3 +582,206 @@ def test_a_removed_note_leaves_a_saved_draft_readable(chat) -> None:
     with use_project(t.ctx), get_session() as session:
         session.delete(session.get(ProjectNote, view["note_id"]))
     assert call(t, "dee", "GET", f"{C}/drafts/{uid}").json()["note_status"] is None
+
+
+# ---------------------------------------------------------------------------
+# Preferences
+# ---------------------------------------------------------------------------
+
+P = f"{C}/preferences"
+SHORT = "Be short."
+
+
+def _add(t: SimpleNamespace, body: str = SHORT, who: str = "dee") -> Any:
+    return call(t, who, "POST", P, json={"body": body})
+
+
+def _listed(t: SimpleNamespace, who: str = "dee") -> list[tuple[str, bool]]:
+    found = call(t, who, "GET", P).json()["preferences"]
+    return [(row["body"], row["enabled"]) for row in found]
+
+
+def _preference_draft(t: SimpleNamespace, body: str = SHORT) -> str:
+    """Draft a preference as Dee's turn would; return its uid."""
+    with use_project(t.ctx), use_actor(t.uids["dee"]):
+        registry = ToolRegistry(
+            max_rationale_generations=0,
+            save_draft=partial(chat_memory.save_draft, t.session_id, t.uids["dee"]),
+        )
+        return _call(registry, "suggest_preference", body=body)["draft_uid"]
+
+
+def test_preferences_are_listed_added_changed_and_deleted(chat) -> None:
+    t = chat
+    assert call(t, "dee", "GET", P).json() == {"preferences": [], "limit": 20}
+    first = _add(t, f"  {SHORT} ")
+    assert first.status_code == 201, first.text
+    row = first.json()
+    assert set(row) == {"id", "body", "enabled", "created_at", "updated_at"}
+    assert (row["body"], row["enabled"]) == (SHORT, True)
+    assert _add(t, "Answer in Bulgarian.").status_code == 201
+    path = f"{P}/{row['id']}"
+    off = call(t, "dee", "PATCH", path, json={"enabled": False})
+    assert off.status_code == 200 and off.json()["enabled"] is False
+    assert call(t, "dee", "PATCH", path, json={}).json() == off.json()
+    again = _add(t)  # an identical one is switched on, not doubled
+    assert (again.status_code, again.json()["id"]) == (200, row["id"])
+    assert again.json()["enabled"] is True
+    both = call(t, "dee", "PATCH", path, json={"body": "Terse.", "enabled": False})
+    assert (both.json()["body"], both.json()["enabled"]) == ("Terse.", False)
+    assert _listed(t) == [("Terse.", False), ("Answer in Bulgarian.", True)]
+    gone = call(t, "dee", "DELETE", path)
+    assert gone.status_code == 204 and gone.content == b""
+    assert _listed(t) == [("Answer in Bulgarian.", True)]
+
+
+def test_preference_refusals(chat) -> None:
+    t = chat
+    one, two = _add(t, "One.").json(), _add(t, "Two.").json()
+    path = f"{P}/{two['id']}"
+    for body in ("", "two\nlines", "x" * 201, f"use {TOKEN}"):
+        for answer in (
+            _add(t, body),
+            call(t, "dee", "PATCH", path, json={"body": body}),
+        ):
+            assert (answer.status_code, answer.json()["code"]) == (
+                400,
+                "preference_invalid",
+            ), body
+            assert TOKEN not in answer.text
+    taken = call(t, "dee", "PATCH", path, json={"body": one["body"]})
+    assert (taken.status_code, taken.json()["code"]) == (409, "preference_exists")
+    assert call(t, "dee", "PATCH", path, json={"owner_uid": "x"}).status_code == 422
+    assert call(t, "dee", "POST", P, json={}).status_code == 422
+    for method, kw in (("PATCH", {"json": {"enabled": False}}), ("DELETE", {})):
+        missing = call(t, "dee", method, f"{P}/999", **kw)
+        assert (missing.status_code, missing.json()["code"]) == (404, "not_found")
+    assert _listed(t) == [("One.", True), ("Two.", True)]
+
+
+def test_members_never_see_change_or_delete_each_others_preferences(chat) -> None:
+    t = chat
+    row = _add(t, "Only Dee prefers this.").json()
+    for who in ("ben", "cy", "finn"):  # the owner and an admin too
+        assert _listed(t, who) == []
+        for method, kw in (("PATCH", {"json": {"enabled": False}}), ("DELETE", {})):
+            answer = call(t, who, method, f"{P}/{row['id']}", **kw)
+            assert (answer.status_code, answer.json()["code"]) == (404, "not_found")
+    assert _add(t, "Only Dee prefers this.", "finn").status_code == 201
+    assert _listed(t) == [("Only Dee prefers this.", True)]
+
+
+def test_a_caller_without_a_uid_owns_nothing() -> None:
+    request = SimpleNamespace(scope={})
+    with pytest.raises(ServeError) as caught:
+        chat_memory.list_preferences(request)  # type: ignore[arg-type]
+    assert caught.value.status == 404
+    assert chat_memory.enabled_preferences(None) == []
+
+
+def test_the_limit_holds_for_a_post_and_a_saved_draft(chat) -> None:
+    t = chat
+    uid = _preference_draft(t, "The twenty-first.")
+    first = _add(t, "Number 0.").json()
+    for number in range(1, 20):
+        assert _add(t, f"Number {number}.").status_code == 201
+    off = {"enabled": False}  # a disabled one still counts
+    assert call(t, "dee", "PATCH", f"{P}/{first['id']}", json=off).status_code == 200
+    for answer in (_add(t, "One too many."), _save(t, uid)):
+        assert (answer.status_code, answer.json()["code"]) == (409, "preference_limit")
+    assert call(t, "dee", "GET", f"{C}/drafts/{uid}").json()["status"] == "open"
+    assert _add(t, "Number 0.").status_code == 200  # an identical one still fits
+    assert len(_listed(t)) == 20
+    assert call(t, "dee", "DELETE", f"{P}/{first['id']}").status_code == 204
+    assert _save(t, uid).json()["outcome"] == "created"
+
+
+def test_saving_a_preference_draft(chat) -> None:
+    t = chat
+    uid = _preference_draft(t)
+    bad = _save(t, uid, body=f"use {TOKEN}")
+    assert (bad.status_code, bad.json()["code"]) == (400, "preference_invalid")
+    assert TOKEN not in bad.text and _listed(t) == []
+    view = _save(t, uid, body="Be very short.").json()
+    assert (view["status"], view["outcome"]) == ("saved", "created")
+    assert view["note_id"] is None and view["preference_id"]
+    again = _save(t, uid, body="Another.").json()
+    assert (again["outcome"], again["preference_id"]) == (
+        "created",
+        view["preference_id"],
+    )
+    assert _listed(t) == [("Be very short.", True)]
+    with use_project(t.ctx):
+        (draft,) = _drafts()
+        assert json.loads(draft.payload) == {"outcome": "created"}
+
+
+def test_saving_a_draft_equal_to_a_disabled_preference_switches_it_on(chat) -> None:
+    t = chat
+    row = _add(t).json()
+    call(t, "dee", "PATCH", f"{P}/{row['id']}", json={"enabled": False})
+    view = _save(t, _preference_draft(t)).json()
+    assert (view["outcome"], view["preference_id"]) == ("existing", row["id"])
+    assert _listed(t) == [(SHORT, True)]
+
+
+def test_a_preference_save_that_loses_the_race_adds_nothing(chat, monkeypatch) -> None:
+    t = chat
+    uid = _preference_draft(t)
+    real = chat_memory._save_preference
+
+    def slow(row: ChatDraft, edited: str | None) -> None:
+        with get_session() as session:
+            chat_memory.close_draft(session, row, "dismissed", {})
+        real(row, edited)
+
+    monkeypatch.setattr(chat_memory, "_save_preference", slow)
+    refused = _save(t, uid)
+    assert (refused.status_code, refused.json()["code"]) == (409, "draft_closed")
+    with use_project(t.ctx), get_session() as session:
+        assert session.exec(select(ChatPreference)).all() == []
+
+
+def test_preferences_end_the_second_system_message_only(turn) -> None:
+    registry = turn.registry()
+    plain = build_system_prompt(registry)
+    listed = ["Answer in Bulgarian.", 'Say "why" - кратко.']
+    first, second = build_system_prompt(registry, preferences=listed)
+    assert first.content == plain[0].content
+    head, block = second.content.split("\n\n## This user's preferences\n")
+    assert head == plain[1].content
+    rule, data = block.split("\n")
+    assert "language, format, length and focus only" in rule
+    assert json.loads(data) == listed and "кратко" in data
+    assert build_system_prompt(registry, preferences=[])[1] == plain[1]
+
+
+def test_a_turn_uses_its_owners_enabled_preferences(chat, monkeypatch, caplog) -> None:
+    t = chat
+    off = _add(t, "Disabled one.").json()
+    call(t, "dee", "PATCH", f"{P}/{off['id']}", json={"enabled": False})
+    _add(t, "Dee one.")
+    _add(t, "Finn one.", "finn")
+    seen: list[Any] = []
+
+    def fake_run_turn(*, client, history, registry=None, preferences=(), **kwargs):
+        seen.append(list(preferences))
+        yield TextDelta(text="ok")
+        yield TurnDone("stop", 1, 1)
+
+    monkeypatch.setattr(serve_chat, "run_turn", fake_run_turn)
+    monkeypatch.setattr(serve_chat, "make_chat_client", lambda *a, **k: object())
+    monkeypatch.setattr(serve_chat, "_require_key", lambda provider: None)
+    path = f"{C}/sessions/{t.session_id}/messages"
+    assert call(t, "dee", "POST", path, json={"content": "hi"}).status_code == 200
+    assert seen == [["Dee one."]]
+
+    def boom() -> None:
+        raise OperationalError("SELECT", {}, Exception("Dee one."))
+
+    monkeypatch.setattr(chat_memory, "get_session", boom)
+    with caplog.at_level(logging.DEBUG):
+        answer = call(t, "dee", "POST", path, json={"content": "again"})
+    assert answer.status_code == 200 and '"ok"' in answer.text
+    assert seen[-1] == []
+    assert "OperationalError" in caplog.text and "Dee one." not in caplog.text

@@ -73,6 +73,7 @@ from whygraph.services.llm.exceptions import UNREACHABLE_CAUSES
 
 from .grounding import with_references
 from .modes import Mode, get_mode, mode_block
+from .preferences import preferences_block
 from .tools import SERIAL_TOOLS, ToolRegistry
 
 _log = logging.getLogger(__name__)
@@ -360,7 +361,10 @@ def _overview_text(registry: ToolRegistry) -> str:
 
 
 def build_system_prompt(
-    registry: ToolRegistry, mode: Mode | None = None
+    registry: ToolRegistry,
+    mode: Mode | None = None,
+    *,
+    preferences: Sequence[str] = (),
 ) -> tuple[ChatMessage, ChatMessage]:
     """Render the system prompt with this repository's live facts.
 
@@ -378,6 +382,9 @@ def build_system_prompt(
     mode : Mode, optional
         The chat mode whose block fills ``{{MODE}}``. ``None`` (default)
         uses the default mode.
+    preferences : Sequence[str], optional
+        The turn owner's enabled preferences. Their block ends the second
+        message, so the stable one does not change with them.
 
     Returns
     -------
@@ -391,9 +398,12 @@ def build_system_prompt(
         text, mode_block(mode or get_mode(None)), placeholder=_MODE_PLACEHOLDER
     )
     stable, _, _ = text.partition(_OVERVIEW_PLACEHOLDER)
+    overview = _overview_text(registry)
+    if block := preferences_block(preferences):
+        overview = f"{overview}\n\n{block}"
     return (
         ChatMessage(role="system", content=stable.rstrip() + "\n"),
-        ChatMessage(role="system", content=_overview_text(registry)),
+        ChatMessage(role="system", content=overview),
     )
 
 
@@ -784,6 +794,7 @@ def run_turn(
     continue_from_assistant: bool = False,
     mode: str | None = None,
     references: str | None = None,
+    preferences: Sequence[str] = (),
 ) -> Iterator[HarnessEvent]:
     """Run one user turn to completion, yielding harness events.
 
@@ -867,6 +878,8 @@ def run_turn(
         in-turn continue or empty-reply prompt. Past turns' blocks are
         already in ``history`` (the caller replays them), so the caller
         passes ``None`` on a Continue or a Regenerate.
+    preferences : Sequence[str], optional
+        The turn owner's enabled preferences, for the system prompt.
 
     Yields
     ------
@@ -903,7 +916,7 @@ def run_turn(
     if max_continuations is None:
         max_continuations = config.max_continuations
 
-    system = build_system_prompt(registry, get_mode(mode))
+    system = build_system_prompt(registry, get_mode(mode), preferences=preferences)
     # The working transcript: the windowed history plus whatever this turn
     # appends. Windowing between turns happens once, up front; inside the
     # turn only stale tool results are elided (`_trim_turn`), never a

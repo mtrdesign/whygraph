@@ -15,6 +15,15 @@ Routes:
   ``choices`` list carrying ``usage``) and as one JSON body otherwise. Every
   chunk names the served ``model``.
 
+A streamed call can also show Chat's memory (plan 87), from what was sent:
+
+* a newest message that is a question with ``[[note: <text>]]`` or
+  ``[[preference: <text>]]`` answers with a ``propose_note`` (anchored to the
+  project) or ``suggest_preference`` call instead of the reply;
+* the reply ends with ``Per note #<id>.`` for the first ``team_note`` of the
+  question's References block, and with ``Preferences: <list>`` when the system
+  prompt carries the user's preferences.
+
 The usage is a fixed :data:`PROMPT_TOKENS` / :data:`COMPLETION_TOKENS`, large
 enough that a call costs at least $0.01 at any price override of a dollar per
 million tokens. Calls alternate: the first (and every odd one) reports
@@ -29,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +48,10 @@ MODEL = "e2e-stub-model"
 
 REPLY = "The e2e stub model says hello."
 """The fixed assistant reply."""
+
+_MARKER = re.compile(r"\[\[(note|preference): ([^\]]+)\]\]")
+_TEAM_NOTE = re.compile(r'"kind":"team_note","id":(\d+)')
+_PREFERENCES = re.compile(r"## This user's preferences\n[^\n]*\n(\[.*\])")
 
 PROMPT_TOKENS = 20_000
 COMPLETION_TOKENS = 4_000
@@ -70,6 +84,40 @@ class FakeLlm:
         if odd:
             usage["prompt_tokens_details"] = {"cached_tokens": CACHED_TOKENS}
         return usage
+
+
+def _content(message: dict) -> str:
+    content = message.get("content") or ""
+    if isinstance(content, list):
+        return " ".join(part.get("text", "") for part in content)
+    return content
+
+
+def _tool_call(messages: list[dict]) -> tuple[str, dict] | None:
+    """The drafting call the newest message asks for, or ``None``."""
+    if not messages or messages[-1].get("role") != "user":
+        return None
+    match = _MARKER.search(_content(messages[-1]))
+    if match is None:
+        return None
+    kind, body = match.groups()
+    if kind == "preference":
+        return "suggest_preference", {"body": body}
+    anchor = {"kind": "project"}
+    return "propose_note", {"body": body, "kind": "decision", "anchor": anchor}
+
+
+def _reply(messages: list[dict]) -> str:
+    """The fixed reply, plus what of the memory reached the model."""
+    parts = [REPLY]
+    questions = [_content(m) for m in messages if m.get("role") == "user"]
+    if questions and (note := _TEAM_NOTE.search(questions[-1])):
+        parts.append(f"Per note #{note.group(1)}.")
+    for message in messages:
+        if message.get("role") == "system":
+            if found := _PREFERENCES.search(_content(message)):
+                parts.append(f"Preferences: {', '.join(json.loads(found.group(1)))}")
+    return " ".join(parts)
 
 
 def _chunk(
@@ -163,15 +211,29 @@ def _make_handler(fake: FakeLlm) -> type[BaseHTTPRequestHandler]:
                     [{"index": 0, "delta": {"role": "assistant", "content": ""}}],
                 ),
             ]
-            words = REPLY.split(" ")
-            for i, word in enumerate(words):
-                text = word if i == 0 else " " + word
-                frames.append(
-                    _chunk(cid, created, [{"index": 0, "delta": {"content": text}}])
-                )
+            messages = request.get("messages") or []
+            call = _tool_call(messages)
+            if call is not None:
+                name, arguments = call
+                function = {"name": name, "arguments": json.dumps(arguments)}
+                tool_call = {
+                    "index": 0,
+                    "id": f"call_{fake.calls}",
+                    "type": "function",
+                    "function": function,
+                }
+                delta = {"tool_calls": [tool_call]}
+                frames.append(_chunk(cid, created, [{"index": 0, "delta": delta}]))
+            else:
+                for i, word in enumerate(_reply(messages).split(" ")):
+                    text = word if i == 0 else " " + word
+                    frames.append(
+                        _chunk(cid, created, [{"index": 0, "delta": {"content": text}}])
+                    )
+            reason = "stop" if call is None else "tool_calls"
             frames.append(
                 _chunk(
-                    cid, created, [{"index": 0, "delta": {}, "finish_reason": "stop"}]
+                    cid, created, [{"index": 0, "delta": {}, "finish_reason": reason}]
                 )
             )
             if include_usage:

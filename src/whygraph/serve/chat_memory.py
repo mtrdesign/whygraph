@@ -1,15 +1,20 @@
-"""Chat's memory: the private drafts behind ``propose_note`` (plan 87).
+"""Chat's memory: private drafts and each user's preferences (plan 87).
 
 A note the assistant proposes starts as a :class:`~whygraph.db.models.ChatDraft`
 that only the person whose chat it is can read. Their click on **Save** turns
 it into a project note; until then no other member can see it by any route,
 tool or note count.
 
+A :class:`~whygraph.db.models.ChatPreference` is a short line about how to
+answer one person. It is private to that person too, and saving one (by the
+preference routes or from a draft) goes through one function, so the limit
+of :data:`MAX_PREFERENCES` holds on both paths.
+
 Rules every function here keeps:
 
-- **One owner.** Every read and write filters by the caller's uid, in local
-  mode too. Another person's draft is a plain ``404``, like one that expired
-  or never existed.
+- **One owner.** Every read and write of either table filters by the caller's
+  uid, in local mode too. Another person's draft or preference is a plain
+  ``404``, like one that expired or never existed.
 - **Save is atomic.** The draft closes inside the transaction that writes the
   note (``propose(before_commit=...)``), so a failure leaves neither half and
   a repeated save finds the first one's result.
@@ -32,14 +37,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel
-from sqlalchemy import update
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import func, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, delete, select
 
+from whygraph.chat.preferences import clean_preference
 from whygraph.db import get_session
-from whygraph.db.models import ChatDraft, ProjectNote
+from whygraph.db.models import ChatDraft, ChatPreference, ProjectNote
 from whygraph.mcp import notes
 from whygraph.mcp.errors import WhyGraphError
 
@@ -52,6 +58,9 @@ router = APIRouter()
 
 DRAFT_MAX_AGE = timedelta(days=30)
 """How long an open draft can be saved."""
+
+MAX_PREFERENCES = 20
+"""Preferences one user can keep in a project; disabled ones count."""
 
 AUTO_CONFIRM_OUTCOMES = ("created", "own_pending")
 """The save outcomes after which the page may confirm the note at once.
@@ -66,6 +75,23 @@ class SaveDraftBody(BaseModel):
     """Body for ``POST .../drafts/{draft_uid}/save``: the text, when edited."""
 
     body: str | None = None
+
+
+class NewPreferenceBody(BaseModel):
+    """Body for ``POST .../preferences``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: str
+
+
+class PreferenceBody(BaseModel):
+    """Body for ``PATCH .../preferences/{preference_id}``: what to change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: str | None = None
+    enabled: bool | None = None
 
 
 class _DraftClosed(Exception):
@@ -327,9 +353,11 @@ def dismiss_draft(draft_uid: str, request: Request) -> dict:
 
 @router.post("/drafts/{draft_uid}/save")
 def save(draft_uid: str, payload: SaveDraftBody, request: Request) -> dict:
-    """Save a draft for the team: write its note as a proposal.
+    """Save a draft: a note as a proposal for the team, or a preference.
 
-    The page confirms the note afterwards through the notes route, and only
+    A preference is added (outcome ``created``) or, when the caller already
+    has the same one, switched on (``existing``). For a note, the page
+    confirms the note afterwards through the notes route, and only
     for an outcome in :data:`AUTO_CONFIRM_OUTCOMES`. A draft that is already
     saved answers with the first save's result and ignores ``body``.
 
@@ -342,14 +370,18 @@ def save(draft_uid: str, payload: SaveDraftBody, request: Request) -> dict:
     ------
     ServeError
         ``404 not_found``; ``409 draft_closed`` (dismissed); ``409
-        draft_stale`` (the lines a range draft points at changed); a notes
-        error with its own status, which leaves the draft open.
+        draft_stale`` (the lines a range draft points at changed); ``400
+        preference_invalid``; ``409 preference_limit``; a notes error with its
+        own status. Every error but the first two leaves the draft open.
     """
     row = _load(draft_uid, caller_uid(request))
     if row.status == "open":
         try:
             with _database_errors(), mapped_note_errors():
-                _save_note(row, payload.body)
+                if row.kind == "preference":
+                    _save_preference(row, payload.body)
+                else:
+                    _save_note(row, payload.body)
         except _DraftClosed:
             pass  # saved, dismissed or deleted meanwhile: answer with that
         row = _load(draft_uid, row.owner_uid)
@@ -411,12 +443,234 @@ def _outcome(
     return "own_pending" if same else "own_other"
 
 
+# ---------------------------------------------------------------------------
+# Preferences
+# ---------------------------------------------------------------------------
+
+
+def _clean(body: object) -> str:
+    """:func:`~whygraph.chat.preferences.clean_preference` as a route refusal."""
+    try:
+        return clean_preference(body)
+    except WhyGraphError as exc:
+        raise ServeError(400, str(exc), code=exc.code) from None
+
+
+def _preference_not_found() -> ServeError:
+    return ServeError(404, "this preference was not found", code="not_found")
+
+
+def _owner(request: Request) -> str:
+    """The caller's uid; a caller without one owns no preferences (``404``)."""
+    uid = caller_uid(request)
+    if not uid:
+        raise _preference_not_found()
+    return uid
+
+
+def _begin_immediate(session: Session) -> None:
+    """Take SQLite's write lock now, so the reads that follow are serialized."""
+    session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def _preference_view(row: ChatPreference) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "body": row.body,
+        "enabled": row.enabled,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+def _owned(session: Session, preference_id: int, owner_uid: str) -> ChatPreference:
+    """The caller's preference, or ``404`` (missing or another person's)."""
+    row = session.exec(
+        select(ChatPreference).where(
+            ChatPreference.id == preference_id, ChatPreference.owner_uid == owner_uid
+        )
+    ).first()
+    if row is None:
+        raise _preference_not_found()
+    return row
+
+
+def _same_body(session: Session, owner_uid: str, body: str) -> ChatPreference | None:
+    return session.exec(
+        select(ChatPreference).where(
+            ChatPreference.owner_uid == owner_uid, ChatPreference.body == body
+        )
+    ).first()
+
+
+def _add_preference(
+    session: Session, owner_uid: str, body: str
+) -> tuple[ChatPreference, bool]:
+    """Insert a preference, or switch the identical one on.
+
+    The caller has taken the write lock (:func:`_begin_immediate`), so two
+    requests cannot both pass the limit, and it commits.
+
+    Returns
+    -------
+    tuple[ChatPreference, bool]
+        The row, and whether it is new.
+
+    Raises
+    ------
+    ServeError
+        ``409 preference_limit``.
+    """
+    now = _iso(_now())
+    row = _same_body(session, owner_uid, body)
+    if row is not None:
+        if not row.enabled:
+            row.enabled, row.updated_at = True, now
+            session.add(row)
+        return row, False
+    count = session.exec(
+        select(func.count())
+        .select_from(ChatPreference)
+        .where(ChatPreference.owner_uid == owner_uid)
+    ).one()
+    if count >= MAX_PREFERENCES:
+        raise ServeError(
+            409,
+            f"you already have {MAX_PREFERENCES} preferences; delete one first",
+            code="preference_limit",
+        )
+    row = ChatPreference(
+        owner_uid=owner_uid, body=body, enabled=True, created_at=now, updated_at=now
+    )
+    session.add(row)
+    session.flush()
+    return row, True
+
+
+def _save_preference(row: ChatDraft, edited: str | None) -> None:
+    """Keep the draft's preference and close the draft in the same transaction."""
+    body = _clean(json.loads(row.payload)["body"] if edited is None else edited)
+    with get_session() as session:
+        _begin_immediate(session)
+        preference, created = _add_preference(session, row.owner_uid, body)
+        close_draft(
+            session,
+            row,
+            "saved",
+            {"outcome": "created" if created else "existing"},
+            preference_id=preference.id,
+        )
+
+
+def enabled_preferences(owner_uid: str | None) -> list[str]:
+    """The texts Chat applies to one user's turn, oldest first.
+
+    Parameters
+    ----------
+    owner_uid : str or None
+        Whose turn it is.
+
+    Returns
+    -------
+    list[str]
+        The enabled preferences; empty without an owner, or when the database
+        cannot be read, because a preference is never worth a failed turn.
+    """
+    if not owner_uid:
+        return []
+    try:
+        with get_session() as session:
+            return list(
+                session.exec(
+                    select(ChatPreference.body)
+                    .where(
+                        ChatPreference.owner_uid == owner_uid,
+                        col(ChatPreference.enabled),
+                    )
+                    .order_by(col(ChatPreference.id))
+                ).all()
+            )
+    except SQLAlchemyError as exc:
+        _log.warning("chat memory: database error (%s)", type(exc).__name__)
+        return []
+
+
+@router.get("/preferences")
+def list_preferences(request: Request) -> dict:
+    """The caller's own preferences, oldest first, and how many fit."""
+    owner = _owner(request)
+    with _database_errors(), get_session() as session:
+        rows = session.exec(
+            select(ChatPreference)
+            .where(ChatPreference.owner_uid == owner)
+            .order_by(col(ChatPreference.id))
+        ).all()
+        found = [_preference_view(row) for row in rows]
+    return {"preferences": found, "limit": MAX_PREFERENCES}
+
+
+@router.post("/preferences", status_code=201)
+def create_preference(
+    payload: NewPreferenceBody, request: Request, response: Response
+) -> dict:
+    """Add a preference; an identical one is switched on and answered ``200``."""
+    owner = _owner(request)
+    body = _clean(payload.body)
+    with _database_errors(), get_session() as session:
+        _begin_immediate(session)
+        row, created = _add_preference(session, owner, body)
+        view = _preference_view(row)
+    if not created:
+        response.status_code = 200
+    return view
+
+
+@router.patch("/preferences/{preference_id}")
+def update_preference(
+    preference_id: int, payload: PreferenceBody, request: Request
+) -> dict:
+    """Change a preference's text, switch it on or off, or both."""
+    owner = _owner(request)
+    body = None if payload.body is None else _clean(payload.body)
+    with _database_errors(), get_session() as session:
+        _begin_immediate(session)
+        row = _owned(session, preference_id, owner)
+        changes: dict[str, Any] = {}
+        if body is not None and body != row.body:
+            if _same_body(session, owner, body) is not None:
+                raise ServeError(
+                    409,
+                    "you already have this preference",
+                    code="preference_exists",
+                )
+            changes["body"] = body
+        if payload.enabled is not None and payload.enabled != row.enabled:
+            changes["enabled"] = payload.enabled
+        if changes:
+            for name, value in {**changes, "updated_at": _iso(_now())}.items():
+                setattr(row, name, value)
+            session.add(row)
+        view = _preference_view(row)
+    return view
+
+
+@router.delete("/preferences/{preference_id}", status_code=204)
+def delete_preference(preference_id: int, request: Request) -> Response:
+    """Delete one of the caller's preferences."""
+    owner = _owner(request)
+    with _database_errors(), get_session() as session:
+        session.delete(_owned(session, preference_id, owner))
+    return Response(status_code=204)
+
+
 __all__ = [
     "AUTO_CONFIRM_OUTCOMES",
     "DRAFT_MAX_AGE",
+    "MAX_PREFERENCES",
     "caller_uid",
     "close_draft",
     "draft_view",
+    "enabled_preferences",
     "router",
     "save_draft",
 ]

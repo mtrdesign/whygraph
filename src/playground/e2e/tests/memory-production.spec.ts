@@ -59,7 +59,7 @@ test("a member's suggestion is theirs alone, and a wide note they save waits for
   // Saved, it is a proposal the member cannot confirm alone.
   await draft.getByRole("button", { name: "Save for the team" }).click();
   const note = cy.getByTestId("note-card");
-  await expect(note).toContainText("Proposed");
+  await expect(note).toContainText("Waiting for review");
   await expect(cy.getByTestId("note-card-second")).toBeVisible();
   await expect(note.getByRole("button", { name: "Confirm" })).toHaveCount(0);
   await expect(note.getByRole("link", { name: "Review" })).toBeVisible();
@@ -67,8 +67,12 @@ test("a member's suggestion is theirs alone, and a wide note they save waits for
 
   // The owner finds it on the Notes page and confirms it; cy's card follows.
   await ben.goto(`${org}/p/demo/notes`);
-  await expect(ben.getByText(fact).first()).toBeVisible();
-  await ben.getByRole("button", { name: "Confirm", exact: true }).first().click();
+  const review = ben.getByRole("article", { name: "Note 1" });
+  await expect(review).toContainText(fact);
+  // The first Confirm opens the text for a last look, the second one confirms it.
+  await review.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(review.getByLabel("Note text")).toHaveValue(fact);
+  await review.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect.poll(notes).toContain('"status":"confirmed"');
   await cy.reload();
   await expect(note).toContainText("Confirmed");

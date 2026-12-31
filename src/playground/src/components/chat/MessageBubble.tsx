@@ -290,7 +290,7 @@ function RateActions({
       </Button>
       {open && (
         <div
-          className="absolute left-0 top-7 z-10 flex w-64 flex-col gap-2 rounded-md border border-border bg-popover p-2 text-xs shadow-md"
+          className="absolute left-0 top-7 z-10 flex w-72 flex-col gap-2 rounded-md border border-border bg-popover p-2 text-xs shadow-md"
           data-testid="rating-popover"
         >
           <div className="flex flex-wrap gap-1">

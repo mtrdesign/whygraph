@@ -56,7 +56,7 @@ from whygraph.core.context import ProjectContext, use_project
 from whygraph.core.releases import format_version, running_version
 from whygraph.core.safe_paths import UnsafePathError
 from whygraph.db import get_session as project_db_session
-from whygraph.db.models import ChatSession
+from whygraph.db.models import ChatDraft, ChatPreference, ChatSession
 from whygraph.mcp.evidence import stop_describes
 from whygraph.serve.chat import delete_session_rows
 
@@ -3616,11 +3616,14 @@ def _erase_probe(state: PortalState) -> list[tuple[str, ProjectContext]]:
 
 
 def _erase_chats(projects: list[tuple[str, ProjectContext]], uid: str) -> None:
-    """Erase step 3: delete ``uid``'s chat sessions, one project at a time (D38).
+    """Erase step 3: delete ``uid``'s chat data, one project at a time (D38).
 
-    The file is checked again right before each open: a project purged
-    since the probe would otherwise get an empty database created in its
-    old directory. One short session per project.
+    That is the chat sessions (with what hangs off them) and every
+    ``chat_draft`` and ``chat_preference`` row ``uid`` owns, also in a
+    project where the user has no chat. The file is checked again right
+    before each open: a project purged since the probe would otherwise get
+    an empty database created in its old directory. One short session per
+    project.
     """
     for label, ctx in projects:
         db_file = ctx.config.whygraph_db
@@ -3634,6 +3637,12 @@ def _erase_chats(projects: list[tuple[str, ProjectContext]], uid: str) -> None:
                     ).all()
                 )
                 delete_session_rows(session, ids)  # type: ignore[arg-type]
+                session.execute(
+                    delete(ChatDraft).where(col(ChatDraft.owner_uid) == uid)
+                )
+                session.execute(
+                    delete(ChatPreference).where(col(ChatPreference.owner_uid) == uid)
+                )
         except _PROJECT_DB_ERRORS as exc:
             raise _erase_blocked([label]) from exc
 

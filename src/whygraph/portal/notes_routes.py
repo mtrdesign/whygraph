@@ -19,8 +19,7 @@ only, never a note body.
 from __future__ import annotations
 
 import re
-from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
@@ -33,7 +32,8 @@ from whygraph.db.models.project_note import ProjectNote
 from whygraph.db.models.pull_request import PullRequest
 from whygraph.mcp import notes
 from whygraph.mcp.targets import resolve_target
-from whygraph.serve.errors import ServeError, WhyGraphError
+from whygraph.serve.errors import ServeError
+from whygraph.serve.errors import mapped_note_errors as _mapped
 from whygraph.services.git.credentials import github_git_host
 from whygraph.services.git.exceptions import InvalidRepoUrlError
 
@@ -58,33 +58,6 @@ FORMER_MEMBER = "Former member"
 
 ORIGIN_RE = re.compile(r"(ui|mcp|chat:[0-9]{1,18}|link:[0-9]{1,18})")
 """What a bulk reject's ``origin`` must match in full."""
-
-NOTE_ERROR_STATUS = {
-    "note_not_found": 404,
-    "note_state": 409,
-    "note_invalid": 400,
-    "note_check_invalid": 400,
-    "note_limit": 429,
-    "note_needs_admin": 403,
-    "note_instructions_full": 409,
-    "note_needs_second_confirmer": 403,
-    "note_no_actor": 500,
-}
-"""The REST status of each domain error code (plan section 6.4)."""
-
-
-@contextmanager
-def _mapped() -> Iterator[None]:
-    """Re-raise a domain :class:`WhyGraphError` as a :class:`ServeError` with its status."""
-    try:
-        yield
-    except ServeError:
-        raise
-    except WhyGraphError as exc:
-        status = NOTE_ERROR_STATUS.get(exc.code or "")
-        if status is None:
-            raise
-        raise ServeError(status, str(exc), code=exc.code) from exc
 
 
 def _uid(request: Request) -> str | None:

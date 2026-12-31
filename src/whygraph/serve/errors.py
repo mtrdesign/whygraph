@@ -15,6 +15,9 @@ handler renders it and no app needs a second exception handler.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -99,4 +102,37 @@ def whygraph_error_handler(_: Request, exc: WhyGraphError) -> JSONResponse:
     return JSONResponse(status_code=status, content=content)
 
 
-__all__ = ["ServeError", "whygraph_error_handler"]
+NOTE_ERROR_STATUS = {
+    "note_not_found": 404,
+    "note_state": 409,
+    "note_invalid": 400,
+    "note_check_invalid": 400,
+    "note_limit": 429,
+    "note_needs_admin": 403,
+    "note_instructions_full": 409,
+    "note_needs_second_confirmer": 403,
+    "note_no_actor": 500,
+}
+"""The REST status of each notes-domain error code (plan 40 section 6.4)."""
+
+
+@contextmanager
+def mapped_note_errors() -> Iterator[None]:
+    """Re-raise a notes-domain :class:`WhyGraphError` as a :class:`ServeError`."""
+    try:
+        yield
+    except ServeError:
+        raise
+    except WhyGraphError as exc:
+        status = NOTE_ERROR_STATUS.get(exc.code or "")
+        if status is None:
+            raise
+        raise ServeError(status, str(exc), code=exc.code) from exc
+
+
+__all__ = [
+    "NOTE_ERROR_STATUS",
+    "ServeError",
+    "mapped_note_errors",
+    "whygraph_error_handler",
+]

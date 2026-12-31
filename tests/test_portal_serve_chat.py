@@ -510,6 +510,33 @@ def test_delete_removes_the_imported_chat_row(chat_client, monkeypatch) -> None:
         assert db.get(ImportedChat, "k1") is None
 
 
+def test_delete_removes_the_drafts_and_keeps_the_preferences(chat_client) -> None:
+    from whygraph.db.models import ChatDraft, ChatPreference
+
+    doomed = _new_session(chat_client)["id"]
+    kept = _new_session(chat_client)["id"]
+    now = "2026-12-31T00:00:00+00:00"
+    with use_project(chat_client.context()), project_session() as db:
+        for uid, session_id in (("d1", doomed), ("d2", kept)):
+            db.add(
+                ChatDraft(
+                    uid=uid,
+                    session_id=session_id,
+                    owner_uid="u",
+                    kind="preference",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        db.add(ChatPreference(owner_uid="u", body="b", created_at=now, updated_at=now))
+
+    # A draft left behind would have blocked the parent delete (FKs are on).
+    assert chat_client.delete(f"/api/chat/sessions/{doomed}").status_code == 204
+    with use_project(chat_client.context()), project_session() as db:
+        assert db.exec(select(ChatDraft.uid)).all() == ["d2"]
+        assert db.exec(select(ChatPreference.body)).all() == ["b"]
+
+
 # ---------------------------------------------------------------------------
 # Titling
 # ---------------------------------------------------------------------------

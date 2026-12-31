@@ -35,7 +35,13 @@ from whygraph.db import ensure_initialized, get_session
 from whygraph.db.models import Commit
 from whygraph.mcp import search
 
-NOT_SERVED = ("read_file", "list_dir", "render_chart", "propose_note")
+NOT_SERVED = (
+    "read_file",
+    "list_dir",
+    "render_chart",
+    "propose_note",
+    "suggest_preference",
+)
 
 
 # ---------------------------------------------------------------------------

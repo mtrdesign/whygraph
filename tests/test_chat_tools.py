@@ -140,10 +140,10 @@ def _result(registry: ToolRegistry, name: str, **arguments) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_twenty_four_tools_with_unique_names_and_object_schemas() -> None:
+def test_twenty_five_tools_with_unique_names_and_object_schemas() -> None:
     names = [spec.name for spec in TOOL_SPECS]
-    assert len(names) == 24
-    assert len(set(names)) == 24
+    assert len(names) == 25
+    assert len(set(names)) == 25
     assert set(names) == {
         "search_symbols",
         "get_symbol",
@@ -169,6 +169,7 @@ def test_twenty_four_tools_with_unique_names_and_object_schemas() -> None:
         "list_dir",
         "find_notes",
         "propose_note",
+        "suggest_preference",
     }
     for spec in TOOL_SPECS:
         assert spec.parameters["type"] == "object"
@@ -3375,8 +3376,6 @@ from test_mcp_notes import (  # noqa: E402
 from whygraph.chat.harness import build_system_prompt  # noqa: E402
 from whygraph.core.context import use_actor  # noqa: E402
 from whygraph.db import get_session  # noqa: E402
-from whygraph.db.models import ProjectNote  # noqa: E402
-from sqlmodel import select  # noqa: E402
 
 _SECRET = "Never call billing synchronously from checkout."
 
@@ -3389,11 +3388,14 @@ def note_project(_notes_project):  # noqa: F811
 @pytest.fixture
 def notes_registry(note_project):
     with use_actor("u1"):
-        yield ToolRegistry(note_origin="chat:7", max_rationale_generations=1)
+        yield ToolRegistry(
+            save_draft=lambda kind, payload: "a-draft-uid",
+            max_rationale_generations=1,
+        )
 
 
-def test_find_notes_is_concurrent_and_propose_note_is_serial() -> None:
-    assert "propose_note" in chat_tools.SERIAL_TOOLS
+def test_find_notes_is_concurrent_and_the_drafting_tools_are_serial() -> None:
+    assert {"propose_note", "suggest_preference"} <= chat_tools.SERIAL_TOOLS
     assert "find_notes" not in chat_tools.SERIAL_TOOLS
 
 
@@ -3436,78 +3438,10 @@ def test_find_notes_drops_whole_notes_to_fit_and_reports_more(
     )
 
 
-def test_propose_note_happy_path_and_a_proposal_is_not_found(
-    note_project,
-    notes_registry,
-) -> None:
-    result = _result(
-        notes_registry,
-        "propose_note",
-        body=_SECRET,
-        kind="constraint",
-        anchor={"kind": "symbol", "qualified_name": "pkg.a"},
-    )
-    assert list(result)[0] == "note_id"
-    assert result["status"] == "proposed"
-    assert result["duplicate"] is False
-    assert result["review"] == f"/p/demo/notes?id={result['note_id']}"
-    assert result["note"]["body"] == _SECRET
-    with get_session() as session:
-        row = session.exec(select(ProjectNote)).one()
-        stored = (row.source, row.origin, row.proposed_by)
-    assert stored == ("chat", "chat:7", "u1")
+def test_find_notes_never_returns_a_proposal(note_project, notes_registry) -> None:
+    _propose(_SECRET, {"kind": "symbol", "qualified_name": "pkg.a"}, source="chat")
     assert _result(notes_registry, "find_notes", qualified_name="pkg.a")["notes"] == []
     assert _result(notes_registry, "find_notes", project_wide=True)["notes"] == []
-
-
-def test_propose_note_dedupe_hit_on_anothers_proposal_hides_the_note(
-    note_project,
-    notes_registry,
-) -> None:
-    other = _propose(_SECRET, actor="u2")["id"]
-    result = _result(
-        notes_registry, "propose_note", body=_SECRET, kind="decision", anchor=PROJECT
-    )
-    assert result["note_id"] == other
-    assert result["duplicate"] is True
-    assert "note" not in result
-
-
-def test_propose_note_budget_is_two_per_turn_and_not_an_error(
-    note_project,
-    notes_registry,
-) -> None:
-    for n in range(2):
-        out = _result(
-            notes_registry,
-            "propose_note",
-            body=f"Distinct fact {n}.",
-            kind="decision",
-            anchor=PROJECT,
-        )
-        assert out["status"] == "proposed"
-    text, outcome = notes_registry.dispatch_outcome(
-        "propose_note",
-        {"body": "A third.", "kind": "decision", "anchor": PROJECT},
-    )
-    assert json.loads(text) == {
-        "status": "not_proposed",
-        "note": "the proposal budget for this turn is used",
-    }
-    assert outcome == "ok"
-    with get_session() as session:
-        assert len(session.exec(select(ProjectNote)).all()) == 2
-
-
-def test_propose_note_validation_errors_come_back_as_error_results(
-    note_project,
-    notes_registry,
-) -> None:
-    result = _result(
-        notes_registry, "propose_note", body="", kind="decision", anchor=PROJECT
-    )
-    assert "error" in result
-    assert notes_registry.proposals_used == 0
 
 
 def test_get_rationale_carries_notes_on_every_return(

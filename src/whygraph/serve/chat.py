@@ -43,6 +43,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, Literal
 from pathlib import Path
 
@@ -75,7 +76,7 @@ from whygraph.chat.grounding import (
 from whygraph.chat.modes import DEFAULT_MODE, MODE_IDS, MODES, render_starters
 from whygraph.chat.tools import ToolRegistry
 from whygraph.core import Config, ConfigError, get_config
-from whygraph.core.context import current_project, use_actor
+from whygraph.core.context import current_actor, current_project, use_actor
 from whygraph.core.import_checks import SINGLE_LINE_BAD, ImportFormatError, clean_text
 from whygraph.core.usage import (
     BUDGET_EXCEEDED,
@@ -87,6 +88,7 @@ from whygraph.db import get_session
 from whygraph.db.models import ChatMessage as ChatMessageRow
 from whygraph.db.models import ChatSession as ChatSessionRow
 from whygraph.db.models import (
+    ChatDraft,
     Commit,
     ImportedChat,
     Issue,
@@ -111,11 +113,14 @@ from whygraph.services.llm.chat import (
     make_chat_client,
 )
 
+from . import chat_memory
+from .chat_memory import caller_uid as _caller_uid
 from .errors import ServeError
 
 _log = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(chat_memory.router)
 
 DEFAULT_TITLE = "New chat"
 """Title a session is created with, and the sentinel that lets the first
@@ -457,12 +462,6 @@ def _owner_filter(request: Request) -> str | None:
     return state["principal"].uid
 
 
-def _caller_uid(request: Request) -> str | None:
-    """The uid of whoever the guard resolved, in either mode (``None`` if nobody)."""
-    principal = request.scope.get("state", {}).get("principal")
-    return None if principal is None else principal.uid
-
-
 @router.get("/sessions")
 def list_sessions(request: Request) -> list[dict]:
     """The caller's sessions, newest activity first, with their message counts."""
@@ -676,11 +675,12 @@ def delete_session(session_id: int, request: Request) -> Response:
 
 
 def delete_session_rows(session, session_ids: list[int]) -> None:
-    """Delete chat sessions with their messages and ``imported_chat`` rows.
+    """Delete chat sessions with their messages, drafts and ``imported_chat`` rows.
 
     In foreign-key order (project databases run with ``foreign_keys=ON``):
-    the messages, then the ``imported_chat`` rows (an imported session is
-    owned by its importer), then the sessions. Used by
+    the messages, the ``chat_draft`` rows, then the ``imported_chat`` rows
+    (an imported session is owned by its importer), then the sessions.
+    Preferences belong to a user, not a chat, and stay. Used by
     :func:`delete_session` and by the portal's Erase of a user (plan 59
     section 4.3.1). The caller commits.
 
@@ -696,6 +696,7 @@ def delete_session_rows(session, session_ids: list[int]) -> None:
     session.execute(
         delete(ChatMessageRow).where(col(ChatMessageRow.session_id).in_(session_ids))
     )
+    session.execute(delete(ChatDraft).where(col(ChatDraft.session_id).in_(session_ids)))
     session.execute(
         delete(ImportedChat).where(col(ImportedChat.session_id).in_(session_ids))
     )
@@ -1571,7 +1572,10 @@ def _turn_frames(job: TurnJob) -> Iterator[str]:
         return
     job.client = client
 
-    registry = ToolRegistry(note_origin=f"chat:{session_id}")
+    # The worker runs under the actor the request bound (`use_actor`).
+    registry = ToolRegistry(
+        save_draft=partial(chat_memory.save_draft, session_id, current_actor())
+    )
     history = _load_history(session_id, job.start_id)
     # After the history load, while the new question's `grounding` is still
     # NULL; a turn the budget already stops sends nothing to ground.

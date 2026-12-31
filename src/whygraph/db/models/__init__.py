@@ -34,7 +34,9 @@ Conventions shared across these tables (so individual files stay terse):
 from __future__ import annotations
 
 from whygraph.db.models.author import Author
+from whygraph.db.models.chat_draft import ChatDraft
 from whygraph.db.models.chat_message import ChatMessage
+from whygraph.db.models.chat_preference import ChatPreference
 from whygraph.db.models.chat_session import ChatSession
 from whygraph.db.models.commit import Commit
 from whygraph.db.models.commit_embedding import CommitEmbedding
@@ -70,7 +72,9 @@ from whygraph.db.models.tag import Tag
 
 __all__ = [
     "Author",
+    "ChatDraft",
     "ChatMessage",
+    "ChatPreference",
     "ChatSession",
     "Commit",
     "CommitEmbedding",

@@ -68,6 +68,13 @@ export default defineConfig({
       dependencies: ["production"],
       use: { baseURL: env.prodUrl, colorScheme: "light" },
     },
+    // Chat's memory with two people (plan 87): its own organization.
+    {
+      name: "production-memory",
+      testMatch: /memory-production\.spec\.ts/,
+      dependencies: ["production"],
+      use: { baseURL: env.prodUrl, colorScheme: "light" },
+    },
     // Onboarding on the production portal (M2f-3): its own organization, after
     // the claimed instance (ben, dee and the fake GitHub's installation).
     {

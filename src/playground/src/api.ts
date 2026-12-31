@@ -380,6 +380,54 @@ export interface ChatMessage {
   rated_at?: string | null;
 }
 
+/** Where a private suggestion stands. */
+export type ChatDraftStatus = "open" | "saved" | "dismissed";
+
+/** What saving a note draft led to; a preference draft answers `created` or `existing`. */
+export type ChatDraftOutcome = "created" | "existing" | "own_pending" | "own_other" | "confirmed" | "other_pending";
+
+/** The note a `propose_note` draft would save (`draft_view` in `serve/chat_memory.py`). */
+export interface ChatDraftNote {
+  body: string;
+  kind: NoteKind;
+  anchor: NoteAnchor;
+  refs: string[];
+  basis: "supported" | "not_checked";
+  replaces: Note | null;
+}
+
+/** `GET /chat/drafts/{uid}`, and the answer of its save and dismiss. Only its owner can read it. */
+export interface ChatDraft {
+  draft_uid: string;
+  kind: "note" | "preference";
+  status: ChatDraftStatus;
+  created_at: string;
+  /** Open note drafts only. */
+  note?: ChatDraftNote;
+  /** Open preference drafts only. */
+  body?: string;
+  /** Saved drafts only, as are the four below. */
+  outcome?: ChatDraftOutcome;
+  note_id?: number | null;
+  /** The note's current status, `null` when the note is gone. */
+  note_status?: NoteStatus | null;
+  preference_id?: number | null;
+}
+
+/** One of the caller's own chat preferences in this project. */
+export interface ChatPreference {
+  id: number;
+  body: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatPreferences {
+  preferences: ChatPreference[];
+  limit: number;
+}
+
 /** The body of `rateMessage`; `reason` and `comment` go only with a `-1`. */
 export interface ChatRatingBody {
   rating: 1 | -1;
@@ -3239,6 +3287,17 @@ export function projectApi(slug: string) {
       send<ChatMessage>("PUT", `${base}/chat/sessions/${sessionId}/messages/${messageId}/feedback`, body),
     clearRating: (sessionId: number, messageId: number) =>
       sendEmpty("DELETE", `${base}/chat/sessions/${sessionId}/messages/${messageId}/feedback`),
+    // Private suggestions (serve/chat_memory.py): only their owner can read them.
+    chatDraft: (uid: string) => get<ChatDraft>(`${base}/chat/drafts/${encodeURIComponent(uid)}`),
+    saveChatDraft: (uid: string, body?: string) =>
+      send<ChatDraft>("POST", `${base}/chat/drafts/${encodeURIComponent(uid)}/save`, body === undefined ? {} : { body }),
+    dismissChatDraft: (uid: string) =>
+      send<ChatDraft>("POST", `${base}/chat/drafts/${encodeURIComponent(uid)}/dismiss`),
+    chatPreferences: () => get<ChatPreferences>(`${base}/chat/preferences`),
+    createChatPreference: (body: string) => send<ChatPreference>("POST", `${base}/chat/preferences`, { body }),
+    updateChatPreference: (id: number, patch: { body?: string; enabled?: boolean }) =>
+      send<ChatPreference>("PATCH", `${base}/chat/preferences/${id}`, patch),
+    deleteChatPreference: (id: number) => sendEmpty("DELETE", `${base}/chat/preferences/${id}`),
     // Switches the visible version; answers with the transcript of the new path.
     chatBranch: (sessionId: number, messageId: number) =>
       send<ChatTranscript>("POST", `${base}/chat/sessions/${sessionId}/branch`, {

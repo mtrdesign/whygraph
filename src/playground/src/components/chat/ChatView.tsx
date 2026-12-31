@@ -8,6 +8,7 @@ import { useActiveSessionId } from "../../lib/nav";
 import { useSlug } from "../../lib/project";
 import { PageContainer } from "../layout/PageContainer";
 import { MessageThread } from "./MessageThread";
+import { PreferencesDialog } from "./PreferencesDialog";
 
 /** Which thread is mounted: a new one per session switch, the same one when it adopts its own new session. */
 interface ThreadSlot {
@@ -95,6 +96,7 @@ export function ChatView() {
           {title}
         </span>
         {active && <SessionCost slug={slug} session={active} />}
+        <PreferencesDialog />
       </div>
       <div className="min-h-0 flex-1">
         <MessageThread

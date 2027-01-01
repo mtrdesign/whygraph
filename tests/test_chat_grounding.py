@@ -22,7 +22,9 @@ from whygraph.chat.grounding import (
     MAX_SUFFIX_CHARS,
     REFERENCES_HEADING,
     extract_references,
+    NoteCandidate,
     ground,
+    matching_notes,
     references_suffix,
     resolve_references,
     with_references,
@@ -62,6 +64,7 @@ class FakeLookups:
         cached: set[str] = frozenset(),
         indexed: bool = True,
         notes: dict[str, int] | None = None,
+        team_notes: list[NoteCandidate] = (),
     ) -> None:
         self._symbols = list(symbols)
         self._files = set(files)
@@ -70,6 +73,7 @@ class FakeLookups:
         self._commits = sorted(commits)
         self._cached = set(cached)
         self._notes = notes or {}
+        self._team_notes = list(team_notes)
         self.indexed = indexed
         self.calls: list[tuple] = []
 
@@ -90,6 +94,9 @@ class FakeLookups:
     def has_file(self, path):
         self.calls.append(("has_file", path))
         return path in self._files
+
+    def confirmed_notes(self):
+        return self._team_notes
 
     def note_count(self, symbol):
         return self._notes.get(symbol.qualified_name, 0)
@@ -609,3 +616,118 @@ def test_real_note_count_is_confirmed_symbol_and_range_notes_only(
     assert suffix is not None
     assert '"notes":2' in suffix
     assert "SECRET BODY" not in suffix
+
+
+# ---------------------------------------------------------------------------
+# Team notes in the block (plan 87 section 5.5)
+# ---------------------------------------------------------------------------
+
+
+def _note(note_id: int, body: str = "x", kind: str = "project", **kw) -> NoteCandidate:
+    return NoteCandidate(id=note_id, body=body, anchor_kind=kind, **kw)
+
+
+def _matching(text: str, *notes: NoteCandidate, resolved=()) -> list[int]:
+    return matching_notes(text, extract_references(text), resolved, notes)
+
+
+def test_a_note_needs_two_shared_words() -> None:
+    note = _note(1, "Billing retries are capped at three.")
+    assert _matching("How often does billing do its RETRIES?", note) == [1]
+    assert _matching("How does billing work?", note) == []
+    assert _matching("billing billing billing", note) == []
+    # Function words and short words never count.
+    assert _matching("what are the ones at", _note(2, "what are the at")) == []
+
+
+def test_words_match_in_any_script() -> None:
+    note = _note(1, "Плащанията се повтарят три пъти.")
+    assert _matching("Защо плащанията се повтарят?", note) == [1]
+
+
+def test_most_shared_words_first_then_newest() -> None:
+    notes = (
+        _note(9, "billing retries"),
+        _note(8, "billing retries capped"),
+        _note(7, "billing retries"),
+        _note(6, "billing retries"),
+    )
+    assert _matching("are billing retries capped?", *notes) == [8, 9, 7]
+
+
+def test_anchored_notes_come_before_word_matches() -> None:
+    text = "are billing retries capped in `src/pay/a.py` and `docs/x.md`?"
+    resolved = [{"text": "charge", "kind": "function", "qualified_name": "pay.charge"}]
+    notes = (
+        _note(9, "billing retries capped"),
+        _note(8, kind="path", anchor_path="src/pay"),
+        _note(7, kind="range", anchor_path="docs/x.md"),
+        _note(6, kind="symbol", anchor_path="src/b.py", qualified_name="pay.charge"),
+        _note(5, kind="path", anchor_path="src/other"),
+        _note(4, kind="range", anchor_path="src/pay/b.py"),
+    )
+    assert _matching(text, *notes, resolved=resolved) == [8, 7, 6]
+    assert _matching(text, *notes[:1], *notes[4:]) == [9]
+
+
+def test_note_ids_lead_the_block_as_scalars_even_without_a_reference() -> None:
+    notes = [_note(12, "Billing retries are capped."), _note(3, "billing retries")]
+    suffix = ground("are billing retries capped?", FakeLookups(team_notes=notes))
+    assert json.loads(suffix) == [
+        {"kind": "team_note", "id": 12},
+        {"kind": "team_note", "id": 3},
+    ]
+    assert "capped" not in suffix
+    lookups = FakeLookups(prs={412: "open"}, team_notes=notes)
+    entries = json.loads(ground("billing retries in #412", lookups))
+    assert [e["kind"] for e in entries] == ["team_note", "team_note", "pull_request"]
+
+
+def test_a_failing_note_lookup_keeps_the_references(caplog) -> None:
+    lookups = FakeLookups(prs={412: "open"})
+
+    def boom():
+        raise RuntimeError("SECRET BODY")
+
+    lookups.confirmed_notes = boom
+    entries = json.loads(ground("what is in #412?", lookups))
+    assert [e["kind"] for e in entries] == ["pull_request"]
+    assert "RuntimeError" in caplog.text and "SECRET" not in caplog.text
+
+
+def test_no_note_lookup_after_the_deadline_or_a_cancel() -> None:
+    lookups = FakeLookups(team_notes=[_note(1, "billing retries")])
+    assert ground("billing retries", lookups, timeout=-1) is None
+    assert ground("billing retries", lookups, cancelled=lambda: True) is None
+
+
+def test_real_candidates_are_confirmed_facts_newest_first(real_lookups) -> None:
+    from whygraph.db.models import ProjectNote
+
+    def note(status: str = "confirmed", kind: str = "decision", **kw) -> ProjectNote:
+        fields = {"anchor_kind": "project", "body": "billing retries", **kw}
+        return ProjectNote(
+            kind=kind,
+            status=status,
+            source="human",
+            proposed_by="u1",
+            proposed_at="t",
+            **fields,
+        )
+
+    rows = [
+        note(),
+        note("proposed"),
+        note("retired"),
+        note(kind="instruction"),
+        note(kind="purpose"),
+        note(anchor_kind="path", anchor_path="src"),
+    ]
+    with get_session() as session:
+        for row in rows:
+            session.add(row)
+            session.flush()
+        first, last = rows[0].id, rows[-1].id
+    assert [n.id for n in real_lookups.confirmed_notes()] == [last, first]
+    suffix = ground("are billing retries capped?", real_lookups)
+    assert [e["id"] for e in json.loads(suffix)] == [last, first]

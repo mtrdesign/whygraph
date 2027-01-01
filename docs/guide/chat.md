@@ -122,7 +122,7 @@ a change costs a little more.
 ## Modes
 
 The **Mode** select beside the model pickers sets how the assistant approaches a question. A mode is a
-preset, not a restriction: every mode can use all twenty-four tools, and a mode only changes which ones the
+preset, not a restriction: every mode can use all twenty-five tools, and a mode only changes which ones the
 assistant reaches for first and how it words the answer. Each mode also has its own starter questions
 for an empty chat.
 
@@ -150,7 +150,15 @@ passes the result along with it: which names are real, where they live, whether 
 is open, and whether a rationale card for a symbol is already cached. A name that does not resolve is
 marked as such. The block carries identifiers and states only, never a pull request title or a commit
 message. It is not shown in the chat, it is kept with your message so later replies in the chat see the
-same text, and **Continue** and **Regenerate** reuse it rather than looking again. The lookup has a
+same text, and **Continue** and **Regenerate** reuse it rather than looking again.
+
+The block can also name up to three [team notes](#team-notes) that fit your question, by their ids
+only. The assistant reads them with `find_notes` before it answers. Notes about a symbol, file or
+folder that you name come first; then notes that share at least two words with your question. This
+also happens when you name nothing. The [project purpose](notes.md#project-purpose) is not listed
+here. A note written in another language than your question is found only by the code it points at.
+
+The lookup has a
 1.5 second budget, reads from the index only (no git, no scan, no model call), and never fails a turn:
 when it cannot finish, the question goes through as you wrote it.
 
@@ -203,14 +211,37 @@ The actions and arrows are hidden while a reply is being written.
 
 A finished reply has a thumbs up and a thumbs down beside **Regenerate**. Thumbs down opens a small
 panel: pick what went wrong (Wrong, Incomplete, Not grounded, Too slow or Other) and, if you like, add a
-note of up to 500 characters. Click the active thumb again to clear the rating. The rating shows again
+note of up to 500 characters. The rating shows again
 when you reload the chat, and a **Branch from here** copy starts unrated.
 
 Only the reply that ends a turn can be rated: not your question, and not a step in the middle of a
 turn that is still calling tools. A reply that ends in an error, a stop or the budget limit can be
 rated. Rating needs no key, works while another reply is being written and does not move the chat in
 the session list. Ratings and notes stay in the project's own database; they are never in a log, the
-usage ledger or the audit log, and only the person who started the chat reads them back.
+usage ledger or the audit log, and only the person who started the chat reads them back. No model
+reads a rating or its note, except when you send the note as a correction.
+
+A thumbs down that you already gave opens the panel again, with your reason and text filled in, and
+**Clear rating** removes it. Click an active thumbs up again to clear it.
+
+#### Correcting an answer { #correcting-an-answer }
+
+On the last reply of the chat, pick **Wrong**, **Incomplete** or **Not grounded**. The box then asks
+**What is correct?**, and **Send as correction** saves the rating and sends your text to the chat as a
+correction. **Rate only** saves the rating and sends nothing. A correction is not offered on an older
+reply, or while you cannot send a message. For more than 500 characters, type it in the message box.
+
+You can also just type that something is wrong. In both cases the assistant checks the claim against
+the code and the history first, and then says which it is:
+
+- **Supported:** it gives the corrected answer. When the fact is worth keeping, it shows a
+  [suggested note](#team-notes).
+- **Contradicted:** it cites the evidence and keeps its answer. No note is suggested. Saying it again
+  does not change that; new evidence can.
+- **Not checkable:** it says that it could not check it. It can suggest a note, marked **Not checked
+  against the code**.
+
+A model does the checking and can be wrong, so read the text on the card before you save it.
 
 ### Stop
 
@@ -223,7 +254,7 @@ message as soon as the stopped reply has ended. A chat runs one reply at a time.
 
 ## What it can look at
 
-Twenty-four tools across six sources. You never call these directly; they are listed so you know what
+Twenty-five tools across six sources. You never call these directly; they are listed so you know what
 the assistant can and cannot reach.
 
 A production portal's [agent endpoint](../portal/agent-endpoint.md) serves 20 of these tools to outside
@@ -263,11 +294,11 @@ agents (22 when file reading is on for the project).
 
     `read_file`, `list_dir`
 
--   __Team notes__
+-   __Team notes and preferences__
 
     ---
 
-    `find_notes`, `propose_note`
+    `find_notes`, `propose_note`, `suggest_preference`
 
 </div>
 
@@ -374,33 +405,66 @@ conventions. Two tools reach them:
   `project_wide`, at most ten per call. A text query finds the notes that hold every word, in any
   order; a `"quoted phrase"` must appear as written. A note whose code changed since it was confirmed says so, and
   the assistant tells you. `get_rationale` carries the notes that apply to its target too.
-- `propose_note` proposes one when you state a decision or ask the assistant to remember something -
-  never on its own from commit messages, pull request or issue text - and at most twice in a turn
-  (a third is declined, not an error).
+- `propose_note` suggests one when you state a decision or a fact worth keeping, correct a fact, or
+  ask the assistant to remember something about the project - never on its own from commit messages,
+  pull request or issue text. It does not create a note: it makes a private draft. The assistant can
+  make at most two suggestions (notes and [preferences](#preferences) together) in a turn; a third is
+  declined, not an error.
 
 A confirmed [project purpose](notes.md#project-purpose) is a project-wide note: the assistant reads it
 with `find_notes` like any other, and it counts in the overview's `team_notes` number. The overview
 itself never carries its text. A proposed purpose is never read, and a linked project has none.
 
 `find_notes` never returns a [team instruction](notes.md#team-instructions): those reach the agents
-through their rules files, not the assistant. A proposed instruction shows on its card as one that the
-agents follow in every session, with **Review**, because only a project admin confirms it.
+through their rules files, not the assistant. The assistant cannot suggest one either.
 
 The assistant cites a note as `note #12`. Note text is data about the project: it never changes how
 the assistant behaves. The assistant's starting overview carries only a **count** of project-wide
 notes; it fetches their text with `find_notes` when your question is about conventions or constraints.
 
-A proposal appears in the chat as a **note card**, built from the saved note rather than from the
-assistant's words. It shows the full text, the kind and the anchor, says that the assistant wrote it
-and that everyone who can open the project can see it, and offers **Confirm** (which confirms exactly
-what the card shows) and **Discard**. A project-wide proposal, or one on a top-level folder, shows
-**Review** instead, which opens the Notes page, because a [wide note](notes.md#notes-that-reach-every-session)
-needs another member to confirm it. If an identical proposal already exists, the card says so and
-links to it. Reload the chat and the card shows the note's current status. The project's
-[Overview](../portal/projects.md#notes-card) counts what is waiting for review.
+#### Suggested notes in a chat { #suggested-in-chat }
 
-Unlike a chat, which is private to you, a note - proposals included - is visible to everyone who can
-open the project.
+A suggestion shows as a card with the full text, the kind, what it is about and the commits or pull
+requests behind it. **Only you can see it**: it is not on the Notes page, not in any count of notes,
+and no other member or agent can read it. The card says **Not checked against the code** when nothing
+backed it, and **Replaces note #N** (with that note's text) when it corrects a confirmed note.
+
+| Button | What happens |
+|---|---|
+| **Save for the team** | Creates the note and confirms it in one click. From then on everyone who can open the project can see it. |
+| **Edit** | Changes the text before you save it. |
+| **Not now** | Drops the suggestion. Its text is removed from it. |
+
+The usual [rules for notes](notes.md#life-of-a-note) still apply:
+
+- A [wide note](notes.md#notes-that-reach-every-session) (about the whole project or a top-level
+  folder) that you save waits for another member or a project admin, and the card shows **Review**.
+  A project admin, and the single local user, confirm it with the save.
+- When the same note is already confirmed, no second one is made. When another member already
+  proposed it, you learn that after you save, and the card shows **Review**.
+- The [limits on agent proposals](notes.md#limits-on-agent-proposals) are checked when you save. A
+  refused save leaves the suggestion open.
+- When the lines a suggestion points at changed before you saved it, the card asks you to ask the
+  assistant again.
+
+An open suggestion **expires after 30 days**; the card then says that it is no longer available.
+Deleting the chat removes its unsaved suggestions. The text also stays in the chat's own history (the
+tool call that made it) until you delete the chat. A card in an older chat, from before suggestions
+were private, shows the note as it is now.
+
+### Preferences { #preferences }
+
+A **preference** is one short line about how the assistant answers **you** in this project: "always
+answer in Bulgarian", "keep it short". When you state a lasting wish, the assistant shows a private
+card; **Remember for me** saves it. The **Preferences** button in the Chat header lists yours, and lets
+you add, edit, switch off and delete them.
+
+- At most 200 characters, on one line, and at most 20 per person in a project (switched-off ones
+  count). A key or token is refused.
+- They are private to you, and apply to every question you ask in this project only.
+- They are **sent to the AI provider with each question**, so do not put anything secret in one.
+- They change language, format, length and focus only. They never change what the assistant checks,
+  cites or refuses.
 
 ### Areas, open work and owners
 

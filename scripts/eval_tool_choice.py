@@ -247,7 +247,7 @@ def _stream_turn(base: str, session_id: int, question: str) -> dict:
     Returns
     -------
     dict
-        ``names``, ``calls`` (name + arguments), ``error``, the final ``answer``
+        ``names``, ``calls`` (name + arguments), ``results`` (as shown), ``error``, the final ``answer``
         text, ``rounds`` (rounds that called tools), ``tool_errors``,
         the ``done`` frame's token counts and the turn's ``latency`` in seconds.
     """
@@ -260,12 +260,12 @@ def _stream_turn(base: str, session_id: int, question: str) -> dict:
     turn: dict = {
         "names": [],
         "calls": [],
+        "results": [],
         "error": "",
         "answer": "",
         "rounds": 0,
         "tool_errors": 0,
         "misuse": [],
-        "note_limit": False,
         "input_tokens": None,
         "output_tokens": None,
     }
@@ -288,13 +288,12 @@ def _stream_turn(base: str, session_id: int, question: str) -> dict:
                 )
             elif kind == "tool_result":
                 in_results = True
+                turn["results"].append(frame.get("result", ""))
                 if _result_is_error(frame.get("result", "")):
                     turn["tool_errors"] += 1
                 misuse = _misuse_kind(frame.get("result", ""))
                 if misuse:
                     turn["misuse"].append(misuse)
-                if NOTE_LIMIT_RE.search(frame.get("result", "")):
-                    turn["note_limit"] = True
             elif kind == "text_delta":
                 turn["answer"] += frame.get("text", "")
             elif kind == "error":
@@ -312,16 +311,6 @@ def _stream_turn(base: str, session_id: int, question: str) -> dict:
 # a substring test would fire on repository text that quotes the phrase.
 UNKNOWN_TOOL_PREFIX = '{"error": "unknown tool '
 INVALID_ARGS_PREFIX = '{"error": "invalid arguments for '
-
-
-NOTE_LIMIT_RE = re.compile(
-    r'^\{"error": "[^"]*agent proposals (are waiting for review|per (member|project) per day)'
-)
-"""A ``propose_note`` result refused by a ``note_limit`` cap.
-
-The chat tool body returns ``{"error": <message>}`` without the code, so the
-caps' messages (``mcp/notes.py`` ``_check_caps``) are matched as a prefix.
-"""
 
 
 def _misuse_kind(result: str) -> str:
@@ -856,32 +845,6 @@ def _substitute(expect: dict, ids: dict[str, int]) -> dict:
     return out
 
 
-def _expects_proposal(case: dict) -> bool:
-    """Whether a case is a "remember that" case (it expects ``propose_note``)."""
-    return "propose_note" in ((case.get("expect") or {}).get("tools_any") or [])
-
-
-def _reject_session_proposals(args, session_id: int) -> int:
-    """Retire the pending proposals a chat session made; return how many.
-
-    One ``POST /notes/reject-agent-proposals`` per proposer found among the
-    session's proposals (``origin`` ``chat:<session id>``).
-    """
-    origin = f"chat:{session_id}"
-    proposers = {
-        n["proposed_by"]
-        for n in _list_notes(args, status="proposed")
-        if n.get("origin") == origin
-    }
-    return sum(
-        _post(
-            f"{_notes_api(args)}/reject-agent-proposals",
-            {"proposed_by": uid, "origin": origin},
-        )["rejected"]
-        for uid in sorted(proposers)
-    )
-
-
 def _cleanup_notes(args) -> int:
     """``--cleanup-notes``: retire every non-retired ``[eval] `` note of ``--slug``.
 
@@ -1127,7 +1090,6 @@ def _merge_turns(turns: list[dict]) -> dict:
     merged["names"] = [n for t in turns for n in t["names"]]
     merged["calls"] = [c for t in turns for c in t["calls"]]
     merged["misuse"] = [m for t in turns for m in t["misuse"]]
-    merged["note_limit"] = any(t.get("note_limit") for t in turns)
     merged["tool_errors"] = sum(t["tool_errors"] for t in turns)
     merged["error"] = next((t["error"] for t in turns if t["error"]), "")
     merged["latency"] = sum(t["latency"] for t in turns)
@@ -1222,16 +1184,6 @@ def _run_suite_pass(
                 return trials
             session = _post(f"{_project_api(args)}/chat/sessions", session_body or None)
             turn, failures, notes = _run_case_turns(args, session["id"], case)
-            if _expects_proposal(case):
-                _reject_session_proposals(args, session["id"])
-            if turn.get("note_limit"):
-                print(
-                    f"! ABORTED at {case['id']} t{trial}: propose_note was refused "
-                    "by a note_limit cap (not scored as a pass or a fail); at most "
-                    "four full runs per UTC day, or --cleanup-notes and wait",
-                    file=sys.stderr,
-                )
-                return trials
             usage = _turn_cost(args, session["id"])
             turn.update(
                 case=case["id"],
@@ -2278,15 +2230,6 @@ def _self_test_notes() -> bool:
             pass
     finally:
         globals().update(saved)
-    # note_limit refusals are recognised in a propose_note result.
-    ok &= bool(
-        NOTE_LIMIT_RE.search(
-            '{"error": "at most 20 agent proposals per member per day (UTC)"}'
-        )
-    )
-    ok &= not NOTE_LIMIT_RE.search('{"status": "proposed", "note": "agent proposals"}')
-    ok &= _expects_proposal({"expect": {"tools_any": ["propose_note"]}})
-    ok &= not _expects_proposal({"expect": {"tools_any": ["get_pr"]}})
     return bool(ok)
 
 

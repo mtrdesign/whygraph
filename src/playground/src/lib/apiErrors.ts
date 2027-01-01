@@ -461,6 +461,11 @@ export const MESSAGES: Record<string, Resolver> = {
 
   // Project notes (plan 40)
   note_not_found: "That note no longer exists.",
+  draft_closed: { tone: "warn", message: "You already answered this suggestion. Reload to see what happened to it." },
+  draft_stale: { tone: "warn", message: "The code this note points at changed since Chat suggested it. Ask Chat again." },
+  preference_exists: { tone: "warn", message: "You already have this preference." },
+  preference_invalid: "A preference is one short line of plain text, at most 200 characters, without keys or tokens.",
+  preference_limit: { tone: "warn", message: "You have 20 preferences, the most you can keep. Delete one first." },
   note_state: { tone: "warn", message: "This note changed in the meantime. Reload to see its current state." },
   note_invalid: "WhyGraph couldn't save that note. Check its text and what it is attached to; the details are below.",
   note_check_invalid: "WhyGraph couldn't save that check. Only a constraint can have one, and the text and the file pattern follow fixed rules; the details are below.",

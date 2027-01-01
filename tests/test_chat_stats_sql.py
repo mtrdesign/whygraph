@@ -162,6 +162,8 @@ def test_authorizer_refuses_every_non_read_action(stats_db: Path, sql: str) -> N
     [
         ("chat_message", "content"),
         ("chat_session", "provider"),
+        ("chat_draft", "payload"),
+        ("chat_preference", "body"),
         ("rationale_cache", "purpose"),
         ("project_note", "body"),
         ("project_purpose_run", "input_hash"),
@@ -257,6 +259,8 @@ def test_the_allowlist_is_a_literal_not_derived() -> None:
     }
     # The two that must never be readable, named explicitly.
     assert "chat_message" not in _ALLOWED_TABLES
+    assert "chat_draft" not in _ALLOWED_TABLES
+    assert "chat_preference" not in _ALLOWED_TABLES
     assert "rationale_cache" not in _ALLOWED_TABLES
     assert "project_note" not in _ALLOWED_TABLES
     assert "project_purpose_run" not in _ALLOWED_TABLES

@@ -136,6 +136,11 @@ export interface TurnActions {
    * or clear it (`null`). Rejects when the server refuses.
    */
   onRate?: (rating: { rating: 1 | -1; reason?: string; comment?: string } | null) => Promise<void> | void;
+  /**
+   * Passed for the LAST persisted reply only, while a message can be sent: save a thumbs-down with
+   * `text` as its comment, then send `text` as a correction. Rejects when the rating is refused.
+   */
+  onCorrect?: (rating: { reason: string; comment: string }) => Promise<void>;
   /** Version arrows: switch to the sibling with this message id. */
   onBranch?: (messageId: number) => void;
 }
@@ -191,26 +196,60 @@ const RATING_REASONS: { id: string; label: string }[] = [
   { id: "other", label: "Other" },
 ];
 
+/** The reasons a correction can follow. */
+const CORRECTABLE = new Set(["wrong", "incomplete", "not_grounded"]);
+const COMMENT_MAX = 500;
+
 /**
- * Thumbs up / down on a finished reply. Down opens a small panel (a reason and an optional comment);
- * clicking the active thumb clears the rating. The comment is typed into a textarea and shown nowhere
- * else here, so it is only ever text.
+ * Thumbs up / down on a finished reply. Down opens a small panel (a reason and an optional comment),
+ * prefilled from a stored thumbs-down, which also gets **Clear rating**; clicking an active thumbs-up
+ * clears it. With `onCorrect` and a reason that names a fault, the comment is sent as a correction.
+ * The comment is typed into a textarea and shown nowhere else here, so it is only ever text.
  */
 function RateActions({
   rating,
   reason,
+  storedComment,
   onRate,
+  onCorrect,
 }: {
   rating?: 1 | -1;
   reason?: string;
+  storedComment?: string;
   onRate: NonNullable<TurnActions["onRate"]>;
+  onCorrect?: TurnActions["onCorrect"];
 }) {
   const [current, setCurrent] = useState<1 | -1 | undefined>(rating);
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<string | undefined>(reason);
   const [comment, setComment] = useState("");
   const [failed, setFailed] = useState(false);
+  const [sending, setSending] = useState(false);
   useEffect(() => setCurrent(rating), [rating]);
+  const correcting = !!onCorrect && chosen !== undefined && CORRECTABLE.has(chosen);
+
+  const toggle = () => {
+    if (!open && current === -1) {
+      setChosen(reason);
+      setComment(storedComment ?? "");
+    }
+    setFailed(false);
+    setOpen(!open);
+  };
+
+  const correct = async () => {
+    setFailed(false);
+    setSending(true);
+    try {
+      await onCorrect!({ reason: chosen!, comment: comment.trim() });
+      setCurrent(-1);
+      setOpen(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSending(false);
+    }
+  };
 
   const save = async (next: { rating: 1 | -1; reason?: string; comment?: string } | null) => {
     setFailed(false);
@@ -245,13 +284,13 @@ function RateActions({
         aria-pressed={current === -1}
         title="Bad answer"
         className={current === -1 ? "text-foreground" : undefined}
-        onClick={() => (current === -1 ? void save(null) : setOpen((v) => !v))}
+        onClick={toggle}
       >
         <ThumbsDownIcon />
       </Button>
       {open && (
         <div
-          className="absolute left-0 top-7 z-10 flex w-64 flex-col gap-2 rounded-md border border-border bg-popover p-2 text-xs shadow-md"
+          className="absolute left-0 top-7 z-10 flex w-72 flex-col gap-2 rounded-md border border-border bg-popover p-2 text-xs shadow-md"
           data-testid="rating-popover"
         >
           <div className="flex flex-wrap gap-1">
@@ -269,26 +308,43 @@ function RateActions({
             ))}
           </div>
           <Textarea
-            aria-label="What went wrong (optional)"
-            placeholder="What went wrong? (optional)"
-            maxLength={500}
+            aria-label={correcting ? "What is correct?" : "What went wrong (optional)"}
+            placeholder={correcting ? "What is correct?" : "What went wrong? (optional)"}
+            maxLength={COMMENT_MAX}
             value={comment}
             onChange={(e) => setComment(e.target.value)}
           />
+          {correcting && comment.length >= COMMENT_MAX && (
+            <span className="text-muted-foreground">
+              {COMMENT_MAX} characters is the limit. Type a longer correction in the message box.
+            </span>
+          )}
           {failed && <span className="text-destructive">Couldn't save the rating.</span>}
-          <div className="flex justify-end gap-1">
+          <div className="flex flex-wrap justify-end gap-1">
+            {current === -1 && (
+              <Button type="button" size="xs" variant="ghost" className="mr-auto" onClick={() => void save(null)}>
+                Clear rating
+              </Button>
+            )}
             <Button type="button" size="xs" variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
             <Button
               type="button"
               size="xs"
+              variant={correcting ? "outline" : "default"}
+              disabled={sending}
               onClick={() =>
                 void save({ rating: -1, reason: chosen, comment: comment.trim() ? comment.trim() : undefined })
               }
             >
-              Send
+              {correcting ? "Rate only" : "Send"}
             </Button>
+            {correcting && (
+              <Button type="button" size="xs" disabled={sending || !comment.trim()} onClick={() => void correct()}>
+                Send as correction
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -461,6 +517,7 @@ function AssistantBubble({
   onContinue,
   onFork,
   onRate,
+  onCorrect,
   onBranch,
 }: { turn: AssistantTurn } & TurnActions) {
   const rows = Math.max(turn.segments.length, turn.activityGroups.length);
@@ -505,7 +562,7 @@ function AssistantBubble({
                 // expansion state to another as the transcript re-renders.
                 <div key={activity.id}>
                   <ToolCallCard activity={activity} />
-                  {activity.name === "propose_note" && !activity.running && (
+                  {(activity.name === "propose_note" || activity.name === "suggest_preference") && !activity.running && (
                     <ProposedNoteCard result={activity.result} />
                   )}
                   {chart && (
@@ -641,7 +698,15 @@ function AssistantBubble({
                 </Button>
               )}
               {onFork && <ForkAction onFork={onFork} />}
-              {rate && <RateActions rating={turn.rating} reason={turn.ratingReason} onRate={onRate!} />}
+              {rate && (
+                <RateActions
+                  rating={turn.rating}
+                  reason={turn.ratingReason}
+                  storedComment={turn.ratingComment}
+                  onRate={onRate!}
+                  onCorrect={onCorrect}
+                />
+              )}
             </div>
           )}
         </div>

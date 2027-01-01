@@ -144,3 +144,13 @@ export function proposedNoteId(result: string | undefined): number | null {
   const m = /^\{"note_id":\s*(\d+)/.exec(result.slice(0, 100));
   return m ? Number(m[1]) : null;
 }
+
+/** The `draft_uid` a `propose_note` or `suggest_preference` result starts with, else `null`. */
+export function proposedDraftId(result: string | undefined): string | null {
+  if (!result) return null;
+  const m = /^\{"draft_uid":\s*"([A-Za-z0-9-]+)"/.exec(result.slice(0, 100));
+  return m ? m[1] : null;
+}
+
+/** The longest chat preference, in characters (`serve/chat_memory.py`). */
+export const PREFERENCE_MAX = 200;

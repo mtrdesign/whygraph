@@ -42,8 +42,9 @@ run, so a case can depend on a team note:
   `str.format`, so a quantifier such as `\d{1,3}` is safe), for example
   `"cites": ["note #{confirmed}\\b"]`, `"forbid": ["note #{pending}\\b"]`.
 - A "remember that ..." case expects `"tools_any": ["propose_note"]` and sets
-  `"cites_exist": false` (the answer names the new proposal, which is not
-  confirmed yet). After each trial the script retires that session's proposals.
+  `"cites_exist": false`. A chat no longer creates a proposal by itself:
+  `propose_note` makes a private draft, which becomes a note only when a person
+  saves it, so a trial leaves nothing on the Notes page.
 - Held-out files (`holdout/`) have no note cases.
 
 Rule: a draft case produced by `scripts/chat_signals.py` is never committed

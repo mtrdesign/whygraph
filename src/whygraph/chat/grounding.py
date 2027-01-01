@@ -8,6 +8,11 @@ knows, before its first round, which names are real, where they live, and
 whether a rationale card is already cached, so its first tool call can go
 straight at them.
 
+The ids of at most :data:`MAX_TEAM_NOTES` confirmed team notes that fit the
+question come first in the list (plan 87), also when the question names no
+identifier: a fact saved once is otherwise read only when the model happens to
+ask. The note text stays out; the model reads it with ``find_notes(ids=...)``.
+
 Two rules shape everything here:
 
 * **Never fail a turn.** :func:`ground` catches every exception, logs it and
@@ -32,7 +37,11 @@ import logging
 import re
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Protocol
+
+from whygraph.mcp.search import STOPWORDS
 
 if TYPE_CHECKING:
     from whygraph.services.codegraph import Symbol
@@ -43,10 +52,15 @@ __all__ = [
     "MAX_SUFFIX_CHARS",
     "MAX_SYMBOLS",
     "MAX_SYMBOLS_PER_REFERENCE",
+    "MAX_TEAM_NOTES",
+    "MIN_SHARED_WORDS",
+    "NoteCandidate",
     "REFERENCES_HEADING",
     "ReferenceLookups",
+    "TEAM_NOTE_KIND",
     "extract_references",
     "ground",
+    "matching_notes",
     "references_suffix",
     "resolve_references",
     "with_references",
@@ -71,6 +85,18 @@ MAX_SUFFIX_CHARS = 2_000
 
 DEADLINE_SEC = 1.5
 """Wall-clock budget of one pre-pass."""
+
+TEAM_NOTE_KIND = "team_note"
+"""The ``kind`` of a team note's entry; its id means nothing in another project."""
+
+MAX_TEAM_NOTES = 3
+"""Most team notes named in one block."""
+
+MIN_SHARED_WORDS = 2
+"""Distinct words a note must share with a question to be named for them."""
+
+_WORD = re.compile(r"\w+")
+_WORD_MIN_CHARS = 3
 
 _MAX_TOKEN_CHARS = 200
 """A backticked span longer than this is prose or code, not a reference."""
@@ -112,6 +138,17 @@ _SHA_TOKEN = re.compile(r"[0-9a-fA-F]{7,40}")
 _NUMBER_TOKEN = re.compile(r"#(\d{1,9})")
 
 
+@dataclass(frozen=True)
+class NoteCandidate:
+    """What :func:`matching_notes` compares of one confirmed team note."""
+
+    id: int
+    body: str
+    anchor_kind: str
+    anchor_path: str | None = None
+    qualified_name: str | None = None
+
+
 class ReferenceLookups(Protocol):
     """The reads the pre-pass needs, supplied by the caller.
 
@@ -139,6 +176,9 @@ class ReferenceLookups(Protocol):
 
     def note_count(self, symbol: Symbol) -> int:
         """How many confirmed team notes apply to this symbol (a count only)."""
+
+    def confirmed_notes(self) -> Sequence[NoteCandidate]:
+        """The confirmed notes Chat may read, newest first."""
 
     def has_file(self, path: str) -> bool:
         """Whether CodeGraph indexed the repository-relative ``path``."""
@@ -363,6 +403,80 @@ def resolve_references(
     return entries
 
 
+def _words(text: str) -> set[str]:
+    """The distinct words of a text that say something."""
+    found = (word.casefold() for word in _WORD.findall(text))
+    return {w for w in found if len(w) >= _WORD_MIN_CHARS and w not in STOPWORDS}
+
+
+def matching_notes(
+    text: str,
+    refs: Sequence[str],
+    resolved: Sequence[dict],
+    candidates: Sequence[NoteCandidate],
+) -> list[int]:
+    """The ids of the team notes that fit a question, best first.
+
+    Notes anchored to what the question names come first: a resolved symbol,
+    or a path (also one CodeGraph does not index) or a folder above it. Then
+    notes that share at least :data:`MIN_SHARED_WORDS` distinct words with the
+    question, most shared first. Ties keep the order of ``candidates``.
+
+    Parameters
+    ----------
+    text : str
+        The user's question.
+    refs : Sequence[str]
+        From :func:`extract_references`.
+    resolved : Sequence[dict]
+        From :func:`resolve_references`.
+    candidates : Sequence[NoteCandidate]
+        The notes to choose from, newest first.
+
+    Returns
+    -------
+    list of int
+        At most :data:`MAX_TEAM_NOTES` ids.
+    """
+    names = {entry["qualified_name"] for entry in resolved if "qualified_name" in entry}
+    paths = {ref.rstrip("/") for ref in refs if "/" in ref}
+    folders = {str(parent) for path in paths for parent in PurePosixPath(path).parents}
+
+    def anchored(note: NoteCandidate) -> bool:
+        if note.qualified_name is not None and note.qualified_name in names:
+            return True
+        return note.anchor_path in paths or (
+            note.anchor_kind == "path" and note.anchor_path in folders
+        )
+
+    chosen = [note.id for note in candidates if anchored(note)]
+    asked = _words(text)
+    shared = [
+        (len(asked & _words(note.body)), note.id)
+        for note in candidates
+        if note.id not in chosen
+    ]
+    shared = [hit for hit in shared if hit[0] >= MIN_SHARED_WORDS]
+    shared.sort(key=lambda hit: hit[0], reverse=True)  # stable: newest first
+    return (chosen + [note_id for _, note_id in shared])[:MAX_TEAM_NOTES]
+
+
+def _note_entries(
+    text: str, refs: Sequence[str], resolved: Sequence[dict], lookups: ReferenceLookups
+) -> list[dict]:
+    """One scalar entry per matching note; a failure costs only the notes.
+
+    One entry each, never a list of ids: an imported chat's block may hold
+    scalar values only.
+    """
+    try:
+        ids = matching_notes(text, refs, resolved, lookups.confirmed_notes())
+    except Exception as exc:  # noqa: BLE001 -- the references still stand
+        _log.warning("matching team notes failed (%s)", type(exc).__name__)
+        return []
+    return [{"kind": TEAM_NOTE_KIND, "id": note_id} for note_id in ids]
+
+
 def _render(entries: Sequence[dict]) -> str:
     """The JSON list, one compact entry per line, in a fixed key order."""
     return (
@@ -447,16 +561,18 @@ def ground(
     -------
     str or None
         The block's JSON list for :func:`with_references`, or ``None`` when
-        nothing was named, nothing resolved, or anything failed (logged).
+        nothing resolved and no team note fits, or anything failed (logged).
     """
     deadline = time.monotonic() + timeout
     try:
         refs = extract_references(text)
-        if not refs:
-            return None
-        return references_suffix(
-            resolve_references(refs, lookups, deadline=deadline, cancelled=cancelled)
+        resolved = resolve_references(
+            refs, lookups, deadline=deadline, cancelled=cancelled
         )
+        notes: list[dict] = []
+        if time.monotonic() < deadline and not (cancelled is not None and cancelled()):
+            notes = _note_entries(text, refs, resolved, lookups)
+        return references_suffix([*notes, *resolved])
     except Exception:  # noqa: BLE001 -- grounding is optional; the turn is not
         _log.warning("the reference pre-pass failed; no block", exc_info=True)
         return None

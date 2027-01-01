@@ -260,7 +260,14 @@ export function MessageThread({
   }, [sessionId]);
 
   // Abort an in-flight stream if the view unmounts mid-turn.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const persisted = (
     transcript.data ? turnsFromMessages(transcript.data.messages, transcript.data.versions) : []
@@ -660,6 +667,17 @@ export function MessageThread({
     void queryClient.invalidateQueries({ queryKey: key("chat", "transcript", currentId) });
   };
 
+  // A thumbs-down with a correction: the rating first (the text survives there), then the transcript
+  // that carries it, then the message. A refused rating rejects and nothing is sent.
+  const correct = async (messageId: number, rating: { reason: string; comment: string }) => {
+    if (currentId === null) return;
+    await api.rateMessage(currentId, messageId, { rating: -1, ...rating });
+    await queryClient.invalidateQueries({ queryKey: key("chat", "transcript", currentId) });
+    // Left the chat, or started another turn meanwhile: the text stays in the rating.
+    if (!mountedRef.current || abortRef.current !== null) return;
+    void send(`Correction to your last answer: ${rating.comment}`);
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
@@ -723,6 +741,16 @@ export function MessageThread({
             onRate={
               turn.kind === "assistant" && turn.ratingId !== undefined && currentId !== null
                 ? (next) => rate(turn.ratingId as number, next)
+                : undefined
+            }
+            onCorrect={
+              i === turns.length - 1 &&
+              liveTurns.length === 0 &&
+              !cannotSend &&
+              turn.kind === "assistant" &&
+              turn.ratingId !== undefined &&
+              currentId !== null
+                ? (rating) => correct(turn.ratingId as number, rating)
                 : undefined
             }
             onBranch={(id) => void branchTo(id)}

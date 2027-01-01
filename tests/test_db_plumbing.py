@@ -21,7 +21,9 @@ from whygraph.db.bootstrap import alembic_config
 
 SQLMODEL_TABLES = {
     "author",
+    "chat_draft",
     "chat_message",
+    "chat_preference",
     "chat_session",
     "commit",
     "commit_embedding",
@@ -955,3 +957,139 @@ def test_rationale_ring0_shas_column_keeps_old_rows(
     command.downgrade(alembic_config(), "d8b4f17a2c63")
     assert "ring0_shas" not in _column_names(db_path, "rationale_cache")
     assert "built_head" not in _column_names(db_path, "rationale_cache")
+
+
+# ---------- chat drafts and preferences (plan 87) ---------------------------
+
+
+def _draft_session() -> int:
+    """One chat session for drafts to hang off; its id."""
+    from whygraph.db import get_session
+    from whygraph.db.models import ChatSession
+
+    with get_session() as session:
+        row = ChatSession(
+            title="t", provider="p", model="m", created_at="x", updated_at="x"
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+
+
+def _draft(session_id: int, **overrides: object):
+    from whygraph.db.models import ChatDraft
+
+    fields: dict[str, object] = dict(
+        uid="d1",
+        session_id=session_id,
+        owner_uid="u",
+        kind="note",
+        created_at="x",
+        updated_at="x",
+    )
+    fields.update(overrides)
+    return ChatDraft(**fields)
+
+
+def test_chat_memory_tables_round_trip(_isolate_config_and_engine: Path) -> None:
+    """Both tables land at head with their indexes and downgrade cleanly."""
+    from sqlmodel import select
+
+    from whygraph.db import get_session
+    from whygraph.db.models import ChatDraft, ChatPreference
+
+    db_path = _isolate_config_and_engine
+    command.upgrade(alembic_config(), "head")
+    session_id = _draft_session()
+    with get_session() as session:
+        session.add(_draft(session_id))
+        session.add(
+            ChatPreference(owner_uid="u", body="b", created_at="x", updated_at="x")
+        )
+
+    with get_session() as session:
+        draft = session.exec(select(ChatDraft)).one()
+        assert (draft.payload, draft.status) == ("{}", "open")
+        assert (draft.note_id, draft.preference_id) == (None, None)
+        assert session.exec(select(ChatPreference)).one().enabled is True
+
+    conn = sqlite3.connect(db_path)
+    try:
+        indexes = {
+            r[1]
+            for table in ("chat_draft", "chat_preference")
+            for r in conn.execute(f"PRAGMA index_list({table})")
+        }
+    finally:
+        conn.close()
+    assert {
+        "ix_chat_draft_session_id",
+        "ix_chat_draft_owner_uid",
+        "ix_chat_preference_owner_uid",
+    } <= indexes
+
+    db_engine._reset_engine()
+    command.downgrade(alembic_config(), "a9c3e7f1b5d4")
+    assert not {"chat_draft", "chat_preference"} & _table_names(db_path)
+    assert "chat_session" in _table_names(db_path)
+
+
+def test_chat_memory_models_match_the_migration(
+    _isolate_config_and_engine: Path,
+) -> None:
+    """Alembic autogenerate sees no difference for the two tables."""
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    from whygraph.db.base import metadata
+
+    names = {"chat_draft", "chat_preference"}
+
+    def ours(obj, name, type_, reflected, compare_to) -> bool:  # noqa: ANN001
+        table = name if type_ == "table" else obj.table.name
+        return table in names
+
+    command.upgrade(alembic_config(), "head")
+    with db_engine.get_engine().connect() as conn:
+        context = MigrationContext.configure(
+            conn,
+            opts={"include_object": ours, "compare_server_default": True},
+        )
+        assert compare_metadata(context, metadata) == []
+
+
+@pytest.mark.parametrize("column", ["kind", "status"])
+def test_chat_draft_refuses_an_unknown_value(
+    _isolate_config_and_engine: Path, column: str
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from whygraph.db import get_session
+
+    command.upgrade(alembic_config(), "head")
+    session_id = _draft_session()
+    with pytest.raises(IntegrityError, match=f"ck_chat_draft_{column}"):
+        with get_session() as session:
+            session.add(_draft(session_id, **{column: "other"}))
+
+
+def test_chat_memory_uniqueness(_isolate_config_and_engine: Path) -> None:
+    """A draft uid is unique; a preference is unique for each owner."""
+    from sqlalchemy.exc import IntegrityError
+
+    from whygraph.db import get_session
+    from whygraph.db.models import ChatPreference
+
+    def preference(owner: str) -> ChatPreference:
+        return ChatPreference(owner_uid=owner, body="b", created_at="x", updated_at="x")
+
+    command.upgrade(alembic_config(), "head")
+    session_id = _draft_session()
+    with get_session() as session:
+        session.add(_draft(session_id))
+        session.add(preference("u"))
+        session.add(preference("other"))
+    for duplicate in (_draft(session_id), preference("u")):
+        with pytest.raises(IntegrityError, match="UNIQUE"):
+            with get_session() as session:
+                session.add(duplicate)

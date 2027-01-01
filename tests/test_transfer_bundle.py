@@ -1166,6 +1166,8 @@ NOT_EXPORTED: dict[str, dict[str, str]] = {
 NOT_TRANSFERRED: dict[str, str] = {
     "author": _SCAN,
     "tag": _SCAN,
+    "chat_draft": "private, short-lived suggestions; the source's notes travel on their own (plan 87)",
+    "chat_preference": "one person's settings on this portal, not project data (plan 87)",
     "pull_request": "rebuilt by the target's forge crawl",
     "issue": "rebuilt by the target's forge crawl",
     "milestone": "rebuilt by the target's forge crawl",

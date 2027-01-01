@@ -35,7 +35,13 @@ from whygraph.db import ensure_initialized, get_session
 from whygraph.db.models import Commit
 from whygraph.mcp import search
 
-NOT_SERVED = ("read_file", "list_dir", "render_chart", "propose_note")
+NOT_SERVED = (
+    "read_file",
+    "list_dir",
+    "render_chart",
+    "propose_note",
+    "suggest_preference",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -425,3 +431,29 @@ def test_an_invalid_arguments_answer_is_cut_too() -> None:
     assert text.startswith('{"error": "invalid arguments for get_pr:')
     assert len(text) <= MAX_ENDPOINT_RESULT_CHARS
     assert json.loads(text)[RESULT_CUT_KEY]["path"] == "error"
+
+
+# ---------------------------------------------------------------------------
+# find_notes(ids=...) (plan 87)
+# ---------------------------------------------------------------------------
+
+from test_mcp_notes import (  # noqa: E402
+    PROJECT,
+    _confirmed,
+    _insert,
+    _propose,
+    project as notes_project,  # noqa: F401 -- a fixture
+)
+
+
+def test_note_ids_return_confirmed_notes_only(notes_project) -> None:  # noqa: F811
+    good = _confirmed(PROJECT, "Kept.")
+    hidden = [
+        _propose("Pending.")["id"],
+        _insert(kind="instruction", status="confirmed", confirmed_by="u2"),
+        _insert(status="retired"),
+    ]
+    result, outcome = _call("find_notes", {"ids": [*hidden, good]})
+    assert outcome == "ok" and [n["id"] for n in result["notes"]] == [good]
+    result, _ = _call("find_notes", {"ids": hidden})
+    assert result["notes"] == []

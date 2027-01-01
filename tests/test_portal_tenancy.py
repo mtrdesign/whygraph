@@ -64,7 +64,7 @@ from test_portal_mcp import MCP_HEADERS, _rpc, _sse_json
 from whygraph.core.context import use_project
 from whygraph.db import ensure_initialized
 from whygraph.db import get_session as project_session
-from whygraph.db.models import Commit, CommitFileChange
+from whygraph.db.models import ChatPreference, ChatSession, Commit, CommitFileChange
 from whygraph.mcp import rationale as mcp_rationale
 from whygraph.mcp.targets import repo_root
 from whygraph.portal import db as portal_db
@@ -87,6 +87,7 @@ from whygraph.portal.models import (
 from whygraph.portal.orgs import add_member, create_org
 from whygraph.portal.usage_store import reload_org_prices
 from whygraph.serve import chat as serve_chat
+from whygraph.serve.chat_memory import save_draft
 from whygraph.services.llm import LlmError
 from whygraph.services.llm.chat import TextDelta, TurnDone
 
@@ -117,6 +118,8 @@ class OrgWorld:
     session_id: int = 0
     message_id: int = 0  # the session's first user row
     note_id: int = 0  # the org-marked confirmed note
+    draft_uid: str = ""  # an org-marked open draft in the session (plan 87)
+    preference_id: int = 0  # an org-marked preference of the session's owner
     secrets: dict[str, str] = field(default_factory=dict)  # label -> value
     owner_uid: str = ""  # the owner's users.uid (production's members routes)
 
@@ -420,6 +423,51 @@ def seed_question(
     )
     assert asked.status_code == 200, asked.text  # an SSE body, not JSON
     org.message_id = _ok(client.get(chat, headers=headers))["messages"][0]["id"]
+    seed_draft(org)
+    seed_preference(org)
+
+
+def seed_preference(org: OrgWorld) -> None:
+    """One org-marked preference of the session's owner (plan 87)."""
+    now = "2026-10-03T00:00:00+00:00"
+    with use_project(manual_ctx(org.root, "api", org.slug)):
+        with project_session() as session:
+            owner_uid = session.get(ChatSession, org.session_id).owner_uid
+            body = f"{org.mark} preference: answer briefly"
+            row = session.exec(
+                select(ChatPreference).where(
+                    ChatPreference.owner_uid == owner_uid, ChatPreference.body == body
+                )
+            ).first()
+            if row is None:
+                row = ChatPreference(
+                    owner_uid=owner_uid, body=body, created_at=now, updated_at=now
+                )
+                session.add(row)
+                session.flush()
+            org.preference_id = row.id
+
+
+def seed_draft(org: OrgWorld) -> None:
+    """One org-marked note draft of the session's owner (plan 87)."""
+    with use_project(manual_ctx(org.root, "api", org.slug)):
+        with project_session() as session:
+            owner_uid = session.get(ChatSession, org.session_id).owner_uid
+        org.draft_uid = save_draft(
+            org.session_id,
+            owner_uid,
+            "note",
+            {
+                "body": f"{org.mark} draft: this call is retried",
+                "kind": "gotcha",
+                "anchor": {"kind": "project"},
+                "shown_anchor": {"kind": "project"},
+                "refs": [],
+                "basis": "not_checked",
+                "supersedes_id": None,
+                "content_hash": None,
+            },
+        )
 
 
 def seed_note(
@@ -689,6 +737,8 @@ PATH_PARAMS: dict[str, Callable[[OrgWorld], str]] = {
     "{session_id}": lambda o: str(o.session_id),
     "{message_id}": lambda o: str(o.message_id),
     "{note_id}": lambda o: str(o.note_id),
+    "{draft_uid}": lambda o: o.draft_uid,
+    "{preference_id}": lambda o: str(o.preference_id),
     "{stem}": lambda o: "no-such-plan",  # not indexed: 404 plan_not_found
     "{uid}": lambda o: o.owner_uid,
     "{user_uid}": lambda o: o.owner_uid,  # an owner: 409 org_admin
@@ -1411,6 +1461,31 @@ ROUTE_REQUESTS: dict[tuple[str, str], Call] = {
         "DELETE",
         "/api/projects/{slug}/chat/sessions/{session_id}/messages/{message_id}/feedback",
     ): Call(422, shows=lambda o: ["feedback_target_invalid"]),
+    # Chat's private drafts (plan 87)
+    ("GET", "/api/projects/{slug}/chat/drafts/{draft_uid}"): Call(
+        200, shows=lambda o: [f"{o.mark} draft"]
+    ),
+    ("POST", "/api/projects/{slug}/chat/drafts/{draft_uid}/save"): Call(
+        200, body=lambda w, o: {}, shows=lambda o: ["created"]
+    ),
+    ("POST", "/api/projects/{slug}/chat/drafts/{draft_uid}/dismiss"): Call(
+        200, shows=lambda o: ["dismissed"]
+    ),
+    # ... and each user's preferences (plan 87)
+    ("GET", "/api/projects/{slug}/chat/preferences"): Call(
+        200, shows=lambda o: [f"{o.mark} preference"]
+    ),
+    ("POST", "/api/projects/{slug}/chat/preferences"): Call(
+        201,
+        body=lambda w, o: {"body": f"{o.mark} prefers tables"},
+        shows=lambda o: [f"{o.mark} prefers"],
+    ),
+    ("PATCH", "/api/projects/{slug}/chat/preferences/{preference_id}"): Call(
+        200,
+        body=lambda w, o: {"enabled": False},
+        shows=lambda o: [f"{o.mark} preference"],
+    ),
+    ("DELETE", "/api/projects/{slug}/chat/preferences/{preference_id}"): Call(204),
 }
 """How the sweep calls each route in its own org (plan section 5.2 item 2).
 
@@ -1938,6 +2013,10 @@ def test_members_and_admins_can_read_chat_scan_and_use_mcp(
         seed_question(w.client, w.local, headers=headers)
         for method, path in MEMBER_ROUTES:
             spec = ROUTE_REQUESTS[(method, path)]
+            if "{draft_uid}" in path:
+                seed_draft(w.local)  # an earlier route of this loop closed it
+            if "{preference_id}" in path:
+                seed_preference(w.local)  # ... or deleted it
             response = w.client.request(
                 method,
                 _url(path, w.local),
@@ -2446,6 +2525,8 @@ def test_nothing_answers_signed_out_in_production(
                 session_id=1,
                 message_id=1,
                 note_id=1,
+                draft_uid="x",
+                preference_id=1,
                 owner_uid="x",
             )
             url = _url(path, org)

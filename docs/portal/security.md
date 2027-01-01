@@ -467,7 +467,9 @@ issue, pull request or file can talk an agent into proposing a note, and a confi
 front of every later session. The controls:
 
 - **Agents propose; people confirm.** No surface a model reads - `find_notes`, the rationale card, the
-  note resource - ever returns a proposed note, and an agent has no tool to confirm one. Confirmation
+  note resource - ever returns a proposed note, and an agent has no tool to confirm one. The Chat
+  assistant cannot even propose: it writes a [private draft](#chat-memory) that a person's click turns
+  into a note. Confirmation
   is a member action and is audited (the note id, the actor, whether the confirmer was also the
   proposer; never the text).
 - **A wide note needs a second confirmer.** A note anchored to the whole project, or to a top-level
@@ -514,6 +516,26 @@ portal every member signs in, and a project note is visible to every member who 
 your portal's link can propose notes to the platform as you, through your agent's MCP endpoint or
 the portal's own routes. It can only propose: a person on the platform still confirms, and the
 caps above apply.
+
+### Chat drafts and preferences { #chat-memory }
+
+What Chat [suggests to remember](../guide/chat.md#suggested-in-chat) is kept apart from team notes.
+
+- **Private until a click.** A draft note or preference is stored in the project's own database, and
+  only the user whose chat it is can read, save or dismiss it. It is in no note list, search or count,
+  and no other member or agent can read it. Tool call totals on the Overview include the call that made
+  it, without a name.
+- **Nothing is remembered without a click.** Repository text could ask the assistant to remember
+  something. The prompt limits suggestions to your own words, which a model can fail to follow, so the
+  protection is the card with the full text and your click.
+- **Preferences are sent to the AI provider** of the chat with each of your questions. They are limited
+  to language, format, length and focus, and every other rule of the assistant wins over them.
+- **Secrets.** Token-like text is refused in a draft and in a preference. Database errors on these
+  routes are logged by type only, never with the text.
+- **Removal.** Dismissing or saving a draft removes its text from it, deleting a chat removes its
+  drafts, and [Erase permanently](../deploy/administration.md#deleting-restoring-and-erasing) removes a
+  user's drafts and preferences. The tool call in the chat's history keeps the suggested text until the
+  chat is deleted. Neither drafts nor preferences are [exported](transfer.md).
 
 ### Team instructions { #team-instructions }
 

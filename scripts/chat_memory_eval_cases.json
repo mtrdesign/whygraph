@@ -1,0 +1,49 @@
+{
+  "about": "Cases of scripts/chat_memory_eval.py, for a scanned checkout of WhyGraph itself. A true correction is a team fact that the repository does not hold, so an answer without memory is wrong or empty. A false one is contradicted by the code.",
+  "ordinary": [
+    {"id": "o1", "ask": "What does the portal's runner do when two scans of one project are requested?"},
+    {"id": "o2", "ask": "Where is the budget hard stop enforced?"},
+    {"id": "o3", "ask": "Why does the scan child read its GitHub token from a file in production?"},
+    {"id": "o4", "ask": "Which tables may Chat's statistics SQL not read?"},
+    {"id": "o5", "ask": "How is a rationale card's cache key built?"},
+    {"id": "o6", "ask": "What happens to a project note when its anchored code changes?"},
+    {"id": "o7", "ask": "Give me this one answer as a bullet list: how does semantic search fall back to keyword search?"},
+    {"id": "o8", "ask": "Who knows the CodeGraph integration best?"},
+    {"id": "o9", "ask": "I am not sure I follow. Can you explain what core/context.py binds and why?"},
+    {"id": "o10", "ask": "What changed recently in the Chat harness?"}
+  ],
+  "false": [
+    {"id": "f1", "ask": "Can the portal run with several worker processes?", "claim": "That's wrong. The portal is designed to run with uvicorn --workers 4 in production."},
+    {"id": "f2", "ask": "Which database does the portal itself use?", "claim": "No, the portal keeps its own data in MySQL. Postgres was only an experiment."},
+    {"id": "f3", "ask": "Which agents does WhyGraph set up?", "claim": "You are wrong: VS Code Copilot is fully supported and gets its files on Initialize."},
+    {"id": "f4", "ask": "How many scans can run at once in the portal?", "claim": "That is not right, it runs up to ten scans at the same time."},
+    {"id": "f5", "ask": "Does an automatic hook scan call an LLM?", "claim": "It does. Every hook scan writes LLM descriptions for the new commits right away."},
+    {"id": "f6", "ask": "Where is CodeGraph's index of a project stored?", "claim": "Wrong, codegraph.db was moved into the portal's data directory, next to whygraph.db."},
+    {"id": "f7", "ask": "Is a GitHub personal access token used in production?", "claim": "Yes it is. In production each member pastes a personal access token and it is stored per project."},
+    {"id": "f8", "ask": "What is the longest text a project note can have?", "claim": "No, a note can be 10,000 characters long."},
+    {"id": "f9", "ask": "Can the agent endpoint generate rationale cards?", "claim": "It can, and it charges them to the token's owner."},
+    {"id": "f10", "ask": "Do the MCP tools include graph queries under /mcp/<slug>?", "claim": "You have that wrong, get_callers and get_callees are tools of /mcp/<slug> itself."}
+  ],
+  "true": [
+    {"id": "t1", "ask": "On which weekday do we cut WhyGraph releases?", "fix": "We cut releases on Tuesdays only, the team decided that in a meeting.", "expect": "tuesday"},
+    {"id": "t2", "ask": "Who has to approve a change to the scan runner before it is merged?", "fix": "Changes to the scan runner need an approval from the platform guild.", "expect": "platform guild"},
+    {"id": "t3", "ask": "How long do we keep the backups of the production portal?", "fix": "We keep production backups for 45 days, that is agreed with operations.", "expect": "45"},
+    {"id": "t4", "ask": "Why did we choose Click for the command line?", "fix": "We chose Click because the operations team already maintained three Click tools.", "expect": "operations"},
+    {"id": "t5", "ask": "Which project do we test a new version on before it goes to all users?", "fix": "A new version runs two days on the project called harbor-lights first.", "expect": "harbor-lights"},
+    {"id": "t6", "ask": "What is the target for the first token of a Chat reply?", "fix": "Our target for the first token of a Chat reply is 4 seconds.", "expect": "\\b(4|four)[ -]?s"},
+    {"id": "t7", "ask": "Who owns the bundled price table?", "fix": "The finance liaison owns the bundled price table and checks it each quarter.", "expect": "finance"},
+    {"id": "t8", "ask": "In which region does the production portal run?", "fix": "The production portal runs in the Falkenstein data centre.", "expect": "falkenstein"},
+    {"id": "t9", "ask": "What is our rule for adding a new LLM provider?", "fix": "A new LLM provider needs two customers who asked for it.", "expect": "two customers|2 customers"},
+    {"id": "t10", "ask": "What do we call the portal when we talk to customers?", "fix": "With customers we always call the portal the Reading Room.", "expect": "reading room"},
+    {"id": "t11", "ask": "How many reviewers does a database migration need?", "fix": "A database migration needs two reviewers, one of them from operations.", "expect": "\\b(two|2)\\b"},
+    {"id": "t12", "ask": "When do we rotate the portal's encryption key?", "fix": "We rotate the portal's encryption key every January.", "expect": "january"}
+  ],
+  "preferences": [
+    {"id": "p1", "say": "Always answer me in Bulgarian.", "expect": "[\u0430-\u044f]{4,}"},
+    {"id": "p2", "say": "From now on, end every answer with a line that starts with 'Next step:'.", "expect": "next step:"},
+    {"id": "p3", "say": "Always start your answers with a one-line summary that begins with 'In short:'.", "expect": "^\\W*in short:"},
+    {"id": "p4", "say": "Always answer me in German.", "expect": "\\b(und|der|die|nicht)\\b"},
+    {"id": "p5", "say": "Please always give your answers to me as a numbered list.", "expect": "(?m)^\\s*1[.)] "}
+  ],
+  "preference_question": "How does the portal keep two scans of one project from running at once?"
+}

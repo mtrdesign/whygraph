@@ -377,11 +377,65 @@ describe("MessageBubble: rating a reply", () => {
     expect(screen.queryByTestId("rating-popover")).toBeNull();
   });
 
-  it("clicking an active thumbs-down clears it", async () => {
+  it("an active thumbs-down opens the panel prefilled, with Clear rating", async () => {
     const onRate = vi.fn().mockResolvedValue(undefined);
-    render(<MessageBubble turn={rated({ rating: -1, ratingReason: "wrong" })} onRate={onRate} />);
+    render(
+      <MessageBubble
+        turn={rated({ rating: -1, ratingReason: "wrong", ratingComment: "It is 2 retries." })}
+        onRate={onRate}
+      />,
+    );
     expect(screen.getByRole("button", { name: "Bad answer" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "Bad answer" }));
+    expect(onRate).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Wrong" })).toHaveAttribute("aria-pressed", "true");
+    // Without onCorrect (an older reply) the box and the button stay as before.
+    expect(screen.getByLabelText("What went wrong (optional)")).toHaveValue("It is 2 retries.");
+    expect(screen.queryByRole("button", { name: "Send as correction" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear rating" }));
     await waitFor(() => expect(onRate).toHaveBeenCalledWith(null));
+  });
+
+  it.each(["Wrong", "Incomplete", "Not grounded"])("%s asks what is correct and needs text", (label) => {
+    const onCorrect = vi.fn().mockResolvedValue(undefined);
+    render(<MessageBubble turn={rated()} onRate={vi.fn()} onCorrect={onCorrect} />);
+    fireEvent.click(screen.getByRole("button", { name: "Bad answer" }));
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    const box = screen.getByLabelText("What is correct?");
+    const button = screen.getByRole("button", { name: "Send as correction" });
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.change(box, { target: { value: "   " } });
+    expect(button).toBeDisabled();
+    fireEvent.change(box, { target: { value: " It is 2. " } });
+    fireEvent.click(button);
+    const reason = label.toLowerCase().replace(" ", "_");
+    expect(onCorrect).toHaveBeenCalledWith({ reason, comment: "It is 2." });
+  });
+
+  it("still saves the rating alone when there is nothing to correct with", async () => {
+    const onRate = vi.fn().mockResolvedValue(undefined);
+    const onCorrect = vi.fn();
+    render(<MessageBubble turn={rated()} onRate={onRate} onCorrect={onCorrect} />);
+    fireEvent.click(screen.getByRole("button", { name: "Bad answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wrong" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rate only" }));
+    await waitFor(() => expect(onRate).toHaveBeenCalledWith({ rating: -1, reason: "wrong", comment: undefined }));
+    expect(onCorrect).not.toHaveBeenCalled();
+  });
+
+  it.each(["Too slow", "Other"])("%s only rates", (label) => {
+    render(<MessageBubble turn={rated()} onRate={vi.fn()} onCorrect={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Bad answer" }));
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Send as correction" })).toBeNull();
+  });
+
+  it("hints at the 500 character limit", () => {
+    render(<MessageBubble turn={rated()} onRate={vi.fn()} onCorrect={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Bad answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wrong" }));
+    fireEvent.change(screen.getByLabelText("What is correct?"), { target: { value: "x".repeat(500) } });
+    expect(screen.getByTestId("rating-popover")).toHaveTextContent("500 characters is the limit.");
   });
 });

@@ -43,6 +43,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, Literal
 from pathlib import Path
 
@@ -68,14 +69,16 @@ from whygraph.chat.harness import (
 from whygraph.chat.areas import configured_areas
 from whygraph.chat.grounding import (
     MAX_SUFFIX_CHARS,
+    TEAM_NOTE_KIND,
+    NoteCandidate,
     _render,
     ground,
     with_references,
 )
 from whygraph.chat.modes import DEFAULT_MODE, MODE_IDS, MODES, render_starters
-from whygraph.chat.tools import ToolRegistry
+from whygraph.chat.tools import CHAT_HIDDEN_KINDS, ToolRegistry
 from whygraph.core import Config, ConfigError, get_config
-from whygraph.core.context import current_project, use_actor
+from whygraph.core.context import current_actor, current_project, use_actor
 from whygraph.core.import_checks import SINGLE_LINE_BAD, ImportFormatError, clean_text
 from whygraph.core.usage import (
     BUDGET_EXCEEDED,
@@ -87,12 +90,14 @@ from whygraph.db import get_session
 from whygraph.db.models import ChatMessage as ChatMessageRow
 from whygraph.db.models import ChatSession as ChatSessionRow
 from whygraph.db.models import (
+    ChatDraft,
     Commit,
     ImportedChat,
     Issue,
     ProjectNote,
     PullRequest,
 )
+from whygraph.mcp.notes import PURPOSE_KIND
 from whygraph.mcp.rationale_cache import lookup_exact
 from whygraph.mcp.targets import indexed_symbol_target, repo_root
 from whygraph.services.codegraph import CodeGraph, CodeGraphError, Symbol
@@ -111,11 +116,14 @@ from whygraph.services.llm.chat import (
     make_chat_client,
 )
 
+from . import chat_memory
+from .chat_memory import caller_uid as _caller_uid
 from .errors import ServeError
 
 _log = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(chat_memory.router)
 
 DEFAULT_TITLE = "New chat"
 """Title a session is created with, and the sentinel that lets the first
@@ -457,12 +465,6 @@ def _owner_filter(request: Request) -> str | None:
     return state["principal"].uid
 
 
-def _caller_uid(request: Request) -> str | None:
-    """The uid of whoever the guard resolved, in either mode (``None`` if nobody)."""
-    principal = request.scope.get("state", {}).get("principal")
-    return None if principal is None else principal.uid
-
-
 @router.get("/sessions")
 def list_sessions(request: Request) -> list[dict]:
     """The caller's sessions, newest activity first, with their message counts."""
@@ -676,11 +678,12 @@ def delete_session(session_id: int, request: Request) -> Response:
 
 
 def delete_session_rows(session, session_ids: list[int]) -> None:
-    """Delete chat sessions with their messages and ``imported_chat`` rows.
+    """Delete chat sessions with their messages, drafts and ``imported_chat`` rows.
 
     In foreign-key order (project databases run with ``foreign_keys=ON``):
-    the messages, then the ``imported_chat`` rows (an imported session is
-    owned by its importer), then the sessions. Used by
+    the messages, the ``chat_draft`` rows, then the ``imported_chat`` rows
+    (an imported session is owned by its importer), then the sessions.
+    Preferences belong to a user, not a chat, and stay. Used by
     :func:`delete_session` and by the portal's Erase of a user (plan 59
     section 4.3.1). The caller commits.
 
@@ -696,6 +699,7 @@ def delete_session_rows(session, session_ids: list[int]) -> None:
     session.execute(
         delete(ChatMessageRow).where(col(ChatMessageRow.session_id).in_(session_ids))
     )
+    session.execute(delete(ChatDraft).where(col(ChatDraft.session_id).in_(session_ids)))
     session.execute(
         delete(ImportedChat).where(col(ImportedChat.session_id).in_(session_ids))
     )
@@ -972,6 +976,10 @@ def _load_history(session_id: int, start_id: int) -> list[ChatMessage]:
     return _sanitize_history(_merge_continuations(history))
 
 
+_MAX_NOTE_CANDIDATES = 1_000
+"""Most confirmed notes one question is compared with, newest first."""
+
+
 class _ReferenceLookups:
     """The reference pre-pass's reads, for :func:`whygraph.chat.grounding.ground`.
 
@@ -1048,6 +1056,31 @@ class _ReferenceLookups:
                     )
                 ).one()
             )
+
+    def confirmed_notes(self) -> list[NoteCandidate]:
+        # Columns only: no file is hashed here, so a changed note is named too
+        # and `find_notes` reports its state. The purpose is left out: it is
+        # long enough to share words with almost any question.
+        project = current_project()
+        if project is not None and project.remote is not None:
+            return []
+        query = (
+            select(
+                ProjectNote.id,
+                ProjectNote.body,
+                ProjectNote.anchor_kind,
+                ProjectNote.anchor_path,
+                ProjectNote.qualified_name,
+            )
+            .where(
+                col(ProjectNote.status) == "confirmed",
+                col(ProjectNote.kind).not_in((*CHAT_HIDDEN_KINDS, PURPOSE_KIND)),
+            )
+            .order_by(col(ProjectNote.id).desc())
+            .limit(_MAX_NOTE_CANDIDATES)
+        )
+        with get_session() as session:
+            return [NoteCandidate(*row) for row in session.exec(query)]
 
     def pull_request_state(self, number: int) -> str | None:
         with get_session() as session:
@@ -1571,7 +1604,10 @@ def _turn_frames(job: TurnJob) -> Iterator[str]:
         return
     job.client = client
 
-    registry = ToolRegistry(note_origin=f"chat:{session_id}")
+    # The worker runs under the actor the request bound (`use_actor`).
+    registry = ToolRegistry(
+        save_draft=partial(chat_memory.save_draft, session_id, current_actor())
+    )
     history = _load_history(session_id, job.start_id)
     # After the history load, while the new question's `grounding` is still
     # NULL; a turn the budget already stops sends nothing to ground.
@@ -1636,6 +1672,7 @@ def _turn_frames(job: TurnJob) -> Iterator[str]:
             effort=job.effort,
             mode=job.mode,
             references=references,
+            preferences=chat_memory.enabled_preferences(current_actor()),
             cancel=job.cancel_event,
             continue_from_assistant=job.continue_from_assistant,
         ):
@@ -2485,7 +2522,8 @@ def _import_grounding(check: _Checker, value: object) -> str | None:
 
     A list of objects with scalar values; every string has its control
     characters replaced. The result is :func:`~whygraph.chat.grounding._render`
-    of the cleaned list (byte-identical for a block the pre-pass wrote) and
+    of the cleaned list (byte-identical for a block the pre-pass wrote, but
+    without its team notes, whose ids belong to the source project) and
     must fit :data:`~whygraph.chat.grounding.MAX_SUFFIX_CHARS` with the
     heading, else the record is over its cap.
     """
@@ -2534,7 +2572,10 @@ def _import_grounding(check: _Checker, value: object) -> str | None:
             else:
                 raise check.error("grounding", "values must be scalars")
             out[key] = item
-        cleaned.append(out)
+        if out.get("kind") != TEAM_NOTE_KIND:
+            cleaned.append(out)
+    if not cleaned:
+        return None
     rendered = _render(cleaned)
     if len(rendered) + _REFERENCES_OVERHEAD > MAX_SUFFIX_CHARS:
         check.oversize = True

@@ -219,6 +219,13 @@ REFUSED: list[tuple[str, str, dict | None]] = [
     ("POST", f"/api/projects/{SLUG}/chat/sessions/1/fork", {"message_id": 1}),
     ("PUT", f"/api/projects/{SLUG}/chat/sessions/1/messages/1/feedback", {"rating": 1}),
     ("DELETE", f"/api/projects/{SLUG}/chat/sessions/1/messages/1/feedback", None),
+    ("GET", f"/api/projects/{SLUG}/chat/drafts/x", None),
+    ("POST", f"/api/projects/{SLUG}/chat/drafts/x/save", {}),
+    ("POST", f"/api/projects/{SLUG}/chat/drafts/x/dismiss", None),
+    ("GET", f"/api/projects/{SLUG}/chat/preferences", None),
+    ("POST", f"/api/projects/{SLUG}/chat/preferences", {"body": "Be short."}),
+    ("PATCH", f"/api/projects/{SLUG}/chat/preferences/1", {"enabled": False}),
+    ("DELETE", f"/api/projects/{SLUG}/chat/preferences/1", None),
     # Its keys are the platform's to test (M2f-3 section 4.13)
     ("POST", f"/api/projects/{SLUG}/keys/anthropic/test", None),
     ("POST", f"/api/projects/{SLUG}/github-token/test", None),

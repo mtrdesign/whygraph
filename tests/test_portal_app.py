@@ -1776,6 +1776,15 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
         f"{_P}/chat/sessions/{{session_id}}/messages/{{message_id}}/feedback",
         "DELETE",
     ): _CHAT,
+    # Chat's private drafts (plan 87): the owner filter is in the route
+    (f"{_P}/chat/drafts/{{draft_uid}}", "GET"): _CHAT,
+    (f"{_P}/chat/drafts/{{draft_uid}}/save", "POST"): _CHAT,
+    (f"{_P}/chat/drafts/{{draft_uid}}/dismiss", "POST"): _CHAT,
+    # ... and each user's preferences, the same way
+    (f"{_P}/chat/preferences", "GET"): _CHAT,
+    (f"{_P}/chat/preferences", "POST"): _CHAT,
+    (f"{_P}/chat/preferences/{{preference_id}}", "PATCH"): _CHAT,
+    (f"{_P}/chat/preferences/{{preference_id}}", "DELETE"): _CHAT,
     # Production's account and org creation: user_access(...) (M2c section 4.7)
     ("/api/account", "GET"): "user.self",
     ("/api/account", "PATCH"): "user.self",
@@ -1958,6 +1967,8 @@ _FILL = {
     "{rest:path}": "x/y",
     "{session_id}": "1",
     "{message_id}": "1",
+    "{draft_uid}": "x",
+    "{preference_id}": "1",
     "{note_id}": "1",
     "{sha}": "abc",
     "{number}": "1",

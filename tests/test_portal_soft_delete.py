@@ -105,7 +105,14 @@ from test_portal_members import team  # noqa: F401 -- fixture
 from test_portal_tenancy import ROUTE_REQUESTS, TERMINAL, _ok, _url, wait_for
 from whygraph.core.context import use_project
 from whygraph.db import get_session as project_session
-from whygraph.db.models import ChatMessage, ChatSession, ImportedChat, ProjectImport
+from whygraph.db.models import (
+    ChatDraft,
+    ChatMessage,
+    ChatPreference,
+    ChatSession,
+    ImportedChat,
+    ProjectImport,
+)
 from whygraph.portal import audit as audit_mod
 from whygraph.portal import agent_tokens
 from whygraph.portal import audit_store, auth_routes, connections, notes_routes
@@ -1853,6 +1860,41 @@ def _chat_ids(n: SimpleNamespace, project: str) -> set[int]:
         return set(session.exec(select(ChatSession.id)).all())
 
 
+def _memory(
+    n: SimpleNamespace, project: str, owner_uid: str, *, chat: int | None = None
+) -> None:
+    """A preference of ``owner_uid`` in ``project``, and a draft on ``chat``."""
+    ctx = n.state.contexts.get(n.projects[project])
+    now = "2026-11-18T00:00:00+00:00"
+    with use_project(ctx), project_session() as session:
+        session.add(
+            ChatPreference(
+                owner_uid=owner_uid, body=owner_uid, created_at=now, updated_at=now
+            )
+        )
+        if chat is not None:
+            session.add(
+                ChatDraft(
+                    uid=f"draft-{chat}-{owner_uid}",
+                    session_id=chat,
+                    owner_uid=owner_uid,
+                    kind="note",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+
+
+def _memory_owners(n: SimpleNamespace, project: str) -> tuple[list[str], list[str]]:
+    """The owners of ``project``'s drafts and of its preferences."""
+    ctx = n.state.contexts.get(n.projects[project])
+    with use_project(ctx), project_session() as session:
+        return (
+            sorted(session.exec(select(ChatDraft.owner_uid)).all()),
+            sorted(session.exec(select(ChatPreference.owner_uid)).all()),
+        )
+
+
 def _audit(**fields) -> int:  # noqa: ANN003
     with portal_db.get_session() as session:
         row = AuditEvent(created_at=DELETED_AT, **fields)
@@ -1985,6 +2027,18 @@ def test_user_erase_wipes_every_store(cn: SimpleNamespace) -> None:
         _chat(n, "lib", cy_uid, imported=True),  # bravo: an org Cy never joined
     }
     ben_chat = _chat(n, "api", n.uids["ben"], imported=False)
+    ben_uid = n.uids["ben"]
+    cy_api_chat, cy_lib_chat = (
+        next(iter(cy_chats & _chat_ids(n, p))) for p in ("api", "lib")
+    )
+    _memory(n, "api", cy_uid, chat=cy_api_chat)
+    _memory(n, "api", ben_uid, chat=ben_chat)
+    _memory(n, "lib", cy_uid, chat=cy_lib_chat)
+    # A preference in a project where Cy has no chat at all.
+    _memory(n, "web", cy_uid)
+    _memory(n, "web", ben_uid)
+    assert _chat_ids(n, "web") == set()
+    assert _memory_owners(n, "web")[1] == sorted([cy_uid, ben_uid])
     # A project without Initialize, and one whose database file is gone.
     root = n.state.data_dir / "never"
     with portal_db.get_session() as session:
@@ -2079,6 +2133,10 @@ def test_user_erase_wipes_every_store(cn: SimpleNamespace) -> None:
         )
     assert _chat_ids(n, "api") == {ben_chat}
     assert not cy_chats & (_chat_ids(n, "api") | _chat_ids(n, "lib"))
+    # Drafts and preferences go by owner; another user's rows stay.
+    assert _memory_owners(n, "api") == ([ben_uid], [ben_uid])
+    assert _memory_owners(n, "lib") == ([], [])
+    assert _memory_owners(n, "web") == ([], [ben_uid])
     # No database was created for a project without one.
     assert not project_db_path(data, "acme", "never").exists()
     assert not project_db_path(data, "acme", "gone").exists()

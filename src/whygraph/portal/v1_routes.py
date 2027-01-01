@@ -144,6 +144,7 @@ from whygraph.mcp.resources import (
     _repo_overview_resource,
 )
 from whygraph.mcp.targets import Target, indexed_symbol_target
+from whygraph.serve.errors import NOTE_ERROR_STATUS
 from whygraph.services.git import GitError, Repository
 from whygraph.services.git.credentials import redact_tokens
 from whygraph.services.llm import LlmError
@@ -161,7 +162,6 @@ from .deps import (
     v1_user,
 )
 from .models import Membership, ProjectGrant, User
-from .notes_routes import NOTE_ERROR_STATUS
 from .routes import _missing_key
 from .security import Principal
 from .v1_status import load_status

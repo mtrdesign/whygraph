@@ -1617,7 +1617,12 @@ def get_note(note_id: int) -> NoteView:
 
 
 def _find_duplicate(
-    session: Session, body: str, fields: Mapping[str, Any], kind: str | None = None
+    session: Session,
+    body: str,
+    fields: Mapping[str, Any],
+    kind: str | None = None,
+    *,
+    confirmed_only: bool = False,
 ) -> ProjectNote | None:
     """A non-retired note with the same anchor, check and whitespace-normalised body.
 
@@ -1627,11 +1632,14 @@ def _find_duplicate(
     one (plan 74 P11): a revision that turns a note into an instruction is
     new, and a proposal of another kind never gets an instruction back.
     ``kind`` defaults to ``fields["kind"]`` when that is set.
+    ``confirmed_only`` leaves pending proposals out: a dry run must not tell a
+    model that another member's proposal exists.
     """
     note_kind = kind if kind is not None else fields.get("kind")
     kind = fields["anchor_kind"]
+    status = col(ProjectNote.status)
     conditions = [
-        col(ProjectNote.status) != "retired",
+        status == "confirmed" if confirmed_only else status != "retired",
         col(ProjectNote.anchor_kind) == kind,
     ]
     if note_kind == INSTRUCTION_KIND:
@@ -1697,6 +1705,7 @@ def propose(
     supersedes_id: int | None = None,
     check: Mapping[str, Any] | None = None,
     symbol_sync: bool = True,
+    before_commit: Callable[[Session, ProjectNote, bool], None] | None = None,
 ) -> NoteView:
     """Propose a note (or a revision of a confirmed one).
 
@@ -1734,6 +1743,11 @@ def propose(
     symbol_sync : bool, optional
         ``False`` resolves a symbol anchor from the index as it stands, with
         no re-sync (the platform's server clone); default ``True``.
+    before_commit : callable, optional
+        Called as ``before_commit(session, row, duplicate)`` inside the write
+        transaction, for a new note and for a dedupe hit. What it writes
+        through ``session`` commits with the note; what it raises rolls both
+        back. Chat closes the private draft a note came from here.
 
     Returns
     -------
@@ -1779,10 +1793,9 @@ def propose(
                 raise _state("a revision can only revise a confirmed note")
             if prior.kind == PURPOSE_KIND:
                 raise _invalid("the project purpose is revised only by generating it")
-        duplicate = _find_duplicate(session, clean, fields, kind)
-        if duplicate is not None:
-            note_id, is_duplicate = int(duplicate.id or 0), True
-        else:
+        row = _find_duplicate(session, clean, fields, kind)
+        is_duplicate = row is not None
+        if row is None:
             if source in AGENT_SOURCES:
                 _check_caps(session, actor)
             row = ProjectNote(
@@ -1799,9 +1812,184 @@ def propose(
             )
             session.add(row)
             session.flush()
-            note_id, is_duplicate = int(row.id or 0), False
+        note_id = int(row.id or 0)
+        if before_commit is not None:
+            before_commit(session, row, is_duplicate)
         session.commit()
     return _view_by_id(note_id, duplicate=is_duplicate)
+
+
+@dataclass(frozen=True)
+class CheckedProposal:
+    """What :func:`check_proposal` accepted; nothing of it is stored.
+
+    Attributes
+    ----------
+    body, kind : str
+        The cleaned text and the kind.
+    anchor : dict
+        The anchor as :func:`propose` takes it.
+    shown_anchor : dict
+        The same anchor as a :class:`NoteView` shows it, with a symbol's
+        file and lines.
+    refs : list of str
+        The validated refs, commit SHAs in full.
+    supersedes_id : int or None
+        The confirmed note this one replaces.
+    content_hash : str or None
+        The hash of a range or symbol anchor's lines now.
+    duplicate_id : int or None
+        A **confirmed** note that already says this. A pending one is never
+        reported.
+    """
+
+    body: str
+    kind: str
+    anchor: dict[str, Any]
+    shown_anchor: dict[str, Any]
+    refs: list[str]
+    supersedes_id: int | None
+    content_hash: str | None
+    duplicate_id: int | None
+
+
+def _input_anchor(row: ProjectNote) -> dict[str, Any]:
+    """A stored anchor in the shape :func:`propose` takes."""
+    values = {
+        "area": row.area,
+        "path": row.anchor_path,
+        "qualified_name": row.qualified_name,
+        "line_start": row.line_start,
+        "line_end": row.line_end,
+    }
+    keys = _ANCHOR_KEYS[row.anchor_kind]
+    return {"kind": row.anchor_kind, **{k: v for k, v in values.items() if k in keys}}
+
+
+def _replaced_anchor(session: Session, note_id: object, anchor: object) -> dict:
+    """The anchor a replacement of ``note_id`` takes: the old note's own.
+
+    Taking it over keeps :func:`_check_second_confirmer` meaningful: that rule
+    looks at the new note's anchor only, so a narrow note must not be able to
+    retire a project-wide one. A range whose lines changed needs new lines in
+    the same file, as :func:`reconfirm` does, or the new note would be hashed
+    on unrelated code.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_invalid``, with one message for every note that may not be
+        replaced (unknown, not confirmed, an instruction, the purpose).
+    """
+    prior = session.get(ProjectNote, note_id) if _is_int(note_id) else None
+    if (
+        prior is None
+        or prior.status != "confirmed"
+        or prior.kind in (INSTRUCTION_KIND, PURPOSE_KIND)
+    ):
+        raise _invalid(
+            "replaces must be the id of a confirmed decision, constraint, gotcha "
+            "or convention note"
+        )
+    with _Evaluator(MAX_FILES_PER_CALL) as evaluator:
+        state = evaluator.evaluate(prior)[0]
+    if state == "missing":
+        raise _unresolved_replacement()
+    if prior.anchor_kind == "range" and state == "changed":
+        given = anchor if isinstance(anchor, Mapping) else {}
+        lines = (given.get("line_start"), given.get("line_end"))
+        if (
+            given.get("kind") != "range"
+            or given.get("path") != prior.anchor_path
+            or None in lines
+        ):
+            raise _invalid(
+                "the lines of the note you replace changed; give a range anchor "
+                "with its lines now, in the same file"
+            )
+        return {**_input_anchor(prior), "line_start": lines[0], "line_end": lines[1]}
+    return _input_anchor(prior)
+
+
+def _unresolved_replacement() -> WhyGraphError:
+    """A note whose anchor is gone cannot be replaced in place."""
+    return _invalid(
+        "the anchor of the note you replace no longer resolves; propose a new "
+        "note without replaces"
+    )
+
+
+def check_proposal(
+    body: object,
+    kind: object,
+    anchor: object = None,
+    *,
+    refs: Iterable[str] | None = (),
+    replaces: int | None = None,
+) -> CheckedProposal:
+    """Validate a note as :func:`propose` would, and write nothing.
+
+    The dry run behind Chat's private drafts. It takes no write lock and
+    checks no cap: both belong to the save.
+
+    Parameters
+    ----------
+    body, kind, anchor, refs
+        As :func:`propose` takes them. The kind is never ``instruction``.
+    replaces : int, optional
+        A confirmed note this one replaces. The proposal then takes over that
+        note's anchor and ``anchor`` is ignored, except for a range whose
+        lines changed: that one needs ``anchor`` with its new lines.
+
+    Returns
+    -------
+    CheckedProposal
+        The cleaned proposal.
+
+    Raises
+    ------
+    WhyGraphError
+        ``note_invalid``, also for token-like text; ``note_linked``.
+    """
+    _refuse_linked()
+    clean = _clean_body(body)
+    refuse_secret_text(clean)
+    kind = _check_kind(kind)
+    if kind == INSTRUCTION_KIND:
+        raise _invalid("the Chat assistant cannot propose a team instruction")
+    if replaces is not None:
+        with get_session() as session:
+            taken = _replaced_anchor(session, replaces, anchor)
+        try:
+            fields = _anchor_fields(taken)
+        except WhyGraphError:
+            if taken["kind"] == "range":
+                raise  # the caller's own new lines: its message names the fault
+            raise _unresolved_replacement() from None
+    else:
+        fields = _anchor_fields(anchor)
+        taken = {k: v for k, v in anchor.items() if v is not None}  # type: ignore[attr-defined]
+    with get_session() as session:
+        refs_json = _validate_refs(session, refs)
+        duplicate = _find_duplicate(
+            session,
+            clean,
+            {**fields, **dict.fromkeys(_CHECK_COLUMNS)},
+            kind,
+            confirmed_only=True,
+        )
+        duplicate_id = None if duplicate is None else int(duplicate.id or 0)
+    shown = _view(ProjectNote(kind=kind, body=clean, **fields), "unknown", None)
+    return CheckedProposal(
+        body=clean,
+        kind=kind,
+        anchor=taken,
+        shown_anchor=dict(shown["anchor"]),
+        refs=_refs_list(refs_json),
+        supersedes_id=replaces,
+        content_hash=fields.get("content_hash"),
+        duplicate_id=duplicate_id,
+    )
 
 
 def _purpose_rows(session: Session, *statuses: str) -> list[ProjectNote]:
@@ -2642,11 +2830,15 @@ def list_notes(
     include_missing: bool = True,
     attention: bool = False,
     exclude_kinds: Iterable[str] = (),
+    ids: Iterable[int] | None = None,
 ) -> list[NoteView]:
     """List notes, newest first, each with its ``anchor_state``.
 
     Parameters
     ----------
+    ids : iterable of int, optional
+        Only these notes, **under every other filter**: an id the filters
+        leave out is not returned, and nothing says why.
     status, anchor_kind : str, optional
         Exact filters.
     path : str, optional
@@ -2688,6 +2880,8 @@ def list_notes(
     """
     _refuse_linked()
     conditions: list[Any] = []
+    if ids is not None:
+        conditions.append(col(ProjectNote.id).in_(list(ids)))
     excluded = list(exclude_kinds)
     if excluded:
         conditions.append(col(ProjectNote.kind).not_in(excluded))
@@ -4200,6 +4394,7 @@ __all__ = [
     "NoteView",
     "NotesImportResult",
     "AnchorNotFound",
+    "CheckedProposal",
     "ProposeNoteResult",
     "RefNotFound",
     "link_trusted",
@@ -4222,6 +4417,7 @@ __all__ = [
     "Suggestion",
     "SuggestionRun",
     "check_import_notes",
+    "check_proposal",
     "confirm",
     "get_note",
     "import_notes",

@@ -240,7 +240,8 @@ them, in member lists, scan histories and audit entries, so a deleted person's n
 The admin panel shows the real name until the account is erased.
 
 **Erase permanently** is for an account that is already deleted, and cannot be undone. It removes the
-person's name, GitHub login, email, avatar, IP addresses, machine names, invitations and chats; the
+person's name, GitHub login, email, avatar, IP addresses, machine names, invitations, chats, and their
+unsaved Chat suggestions and preferences in every project; notes that they saved stay. The
 history keeps an entry named `[Deleted User]`. It cannot reach log lines, backups or files already
 exported. The same GitHub account can sign up again as a new account. If WhyGraph cannot open a
 project's chat history, nothing is erased and the error names the project: fix or permanently delete

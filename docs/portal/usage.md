@@ -304,9 +304,11 @@ count calls, never money. Three rules about the note tools:
   answering `not_found`) is counted as a failed call too, like the other resources.
 - A `whygraph_rationale_brief` call that finds no evidence for new code but returns the notes written
   about it counts as **successful**.
-- The Chat assistant's per-turn limit of two proposals is **not** a failure: the third `propose_note`
-  of a turn is declined with a plain answer and counts as a successful tool call. A `note_limit` or
-  `note_invalid` refusal in Chat is a failed call like any other.
+- The Chat assistant's per-turn limit of two suggestions is **not** a failure: the third
+  `propose_note` or `suggest_preference` of a turn is declined with a plain answer and counts as a
+  successful tool call. A `note_invalid` refusal in Chat is a failed call like any other. Chat never
+  gets `note_limit` as a tool result: the caps are checked when the user clicks **Save for the team**,
+  which is not a tool call.
 
 Neither tool records a usage row: proposing and reading notes never call a model.
 

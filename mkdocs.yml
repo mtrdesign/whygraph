@@ -128,6 +128,7 @@ nav:
       - LLM providers: reference/llm-providers.md
       - Source control providers: reference/providers.md
   - Releases:
+      - WhyGraph 2.19.1: releases/2.19.1.md
       - WhyGraph 2.19.0: releases/2.19.0.md
       - WhyGraph 2.18.0: releases/2.18.0.md
       - WhyGraph 2.17.2: releases/2.17.2.md

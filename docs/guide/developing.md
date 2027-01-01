@@ -254,6 +254,20 @@ horizontally (except an element marked `data-scroll-x`, an opted-in scroller) an
 - The Docker modes use two development-only shim settings, `WHYGRAPH_DEV_SRC` and
   `WHYGRAPH_PORTAL_NAME`. They are not part of the supported interface.
 
+## Logo files
+
+The logo files are in `docs/assets/brand/`. "light" in a name means for a light background, "dark" for a dark one.
+
+- `lockup-*` (SVG and PNG): the mark with the name. Use it when there is room for both.
+- `mark-light`, `mark-dark`: the full mark alone, above 32px.
+- `mark-small-*`: the simpler mark, at 32px and below.
+- `mark-mono-black`, `mark-mono-white`: the simpler mark for one colour.
+- `app-icon*`: the mark on a tile, for app icons.
+
+Never stretch or recolour a mark. In the portal, keep the name beside it where there is room. The portal draws it with
+`components/layout/BrandMark.tsx` (in `src/playground/src/`). Its favicon and touch icon are in
+`src/playground/public/`. `docs/assets/brand/` has copies of `favicon.svg` and `favicon.ico`, so change both.
+
 ## Writing harness prompts
 
 The files under `src/whygraph/assets/` are texts that a model reads and follows: the always-on block (`claude-code/CLAUDE.md`, `cursor/rules/whygraph.mdc`) the two skills `wg-why` and `wg-note` in each tree, and the Claude Code plan skills `wg-plan` (`SKILL.md`, `plan-format.md`) and `wg-plan-deep` (those two and `planning.md`) with their four agents in `claude-code/agents/`, `wg-claude-md` (`SKILL.md`, `rules.md`), and the beta `wg-describe` (`SKILL.md`) with its agent `wg-describer`. The three scripts of the plan and `CLAUDE.md` skills, `plan_check.py`, `plan_hook.py` and `wg-claude-md`'s `claude_md_tool.py`, are Python standard library only (`claude_md_tool.py` also runs on Python 3.9) and are tested by `tests/test_plan_check.py`, `tests/test_plan_hook.py`, `tests/test_plan_deep.py` and `tests/test_claude_md_tool.py`. Each skill ships its own copy of `plan_check.py`: change both, a test compares them. `plan_hook.py` exists one time, in `wg-plan`, and serves both skills. `wg-describe`'s `describe_tool.py` (standard library, Python 3.9, also the guard hook of its agent) is tested by `tests/test_describe_tool.py`. The `wg-describer` text holds the two system prompts of `analyze/prompts/llm_descriptor/default/`, and the script holds the two task lines; a test compares both, so change them together. The texts follow a small subset of ASD-STE100 (Simplified Technical English), so that a model has one way to read each instruction, and `tests/test_assets_text.py` enforces it. Each failure prints the rule, the file and the line (`STE-n <file>:<line>: <text>`).

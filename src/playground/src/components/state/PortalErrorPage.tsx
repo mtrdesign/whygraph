@@ -1,4 +1,4 @@
-import { NetworkIcon } from "lucide-react";
+import { BrandMark } from "../layout/BrandMark";
 import { getErrorMode } from "../../api";
 import { errorInfo } from "../../lib/apiErrors";
 import { hardNavigate } from "../../lib/navigation";
@@ -27,9 +27,7 @@ export function PortalErrorPage({ error, reset }: { error: unknown; reset?: () =
     <div className="flex min-h-[70vh] items-center justify-center bg-background p-6" data-testid="portal-error">
       <div className="flex w-full max-w-md flex-col gap-4">
         <div className="flex items-center gap-2">
-          <div className="flex size-[22px] items-center justify-center rounded-md bg-primary">
-            <NetworkIcon className="size-3.5 text-primary-foreground" aria-hidden />
-          </div>
+          <BrandMark />
           <span className="font-semibold tracking-tight">WhyGraph</span>
         </div>
         <h1 className="text-2xl font-semibold tracking-tight">WhyGraph hit an unexpected error</h1>

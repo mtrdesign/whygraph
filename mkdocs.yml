@@ -9,9 +9,10 @@ copyright: Copyright &copy; MTR Design
 theme:
   name: material
   language: en
+  logo: assets/brand/mark-mono-white.svg   # white mark: the header is indigo
+  favicon: assets/brand/favicon.ico        # the mark on an indigo tile
   icon:
     repo: fontawesome/brands/github
-    logo: material/graph-outline      # built-in icon as logo until a brand asset exists
   features:
     - navigation.tabs                 # top-level sections as tabs
     - navigation.tabs.sticky          # tabs stay pinned on scroll

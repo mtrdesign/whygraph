@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { NetworkIcon } from "lucide-react";
+import { BrandMark } from "../layout/BrandMark";
 
 /** True inside the base host's chrome, which already shows the logo (so the card does not repeat it). */
 export const InBaseChrome = createContext(false);
@@ -23,9 +23,7 @@ export function AuthLayout({
         <div className="flex flex-col gap-1.5">
           {!inChrome && (
             <div className="mb-2 flex items-center gap-2">
-              <div className="flex size-[22px] items-center justify-center rounded-md bg-primary">
-                <NetworkIcon className="size-3.5 text-primary-foreground" aria-hidden />
-              </div>
+              <BrandMark />
               <span className="font-semibold tracking-tight">WhyGraph</span>
             </div>
           )}

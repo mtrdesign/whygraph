@@ -16,8 +16,9 @@ deliberately paranoid:
   which is a place secrets would then be *persisted*.
 * **Binary refusal.** A null byte in the first block means "not source",
   and dumping a binary into the context window is pure waste.
-* **Size caps.** 400 lines / 100 KB per call, so one ``read_file`` on a
-  generated file cannot swamp the context window.
+* **Size caps.** 400 lines / 100 KB returned per call, so one ``read_file``
+  on a generated file cannot swamp the context window. The caps never limit
+  how far into a file a later call can read.
 
 Every refusal is a *returned value*, never an exception — the model reads
 the reason and adjusts. Only genuinely unexpected failures propagate.
@@ -33,7 +34,7 @@ MAX_LINES = 400
 """Cap on lines returned by one :func:`read_file` call."""
 
 MAX_BYTES = 100_000
-"""Cap on bytes read by one :func:`read_file` call."""
+"""Cap on file bytes returned by one :func:`read_file` call."""
 
 MAX_ENTRIES = 200
 """Cap on entries returned by one :func:`list_dir` call."""
@@ -103,13 +104,16 @@ def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> di
     end_line : int or None, optional
         Last line to return, 1-based inclusive. ``None`` (default) reads
         :data:`MAX_LINES` lines from ``start_line``. A range wider than
-        :data:`MAX_LINES` is truncated, not refused.
+        :data:`MAX_LINES` is truncated, not refused, and so is one that
+        holds more than :data:`MAX_BYTES`.
 
     Returns
     -------
     dict
         ``{path, start_line, end_line, total_lines, truncated, content}``
-        where ``content`` is newline-joined ``"<n>→<text>"`` rows — or
+        where ``content`` is newline-joined ``"<n>→<text>"`` rows,
+        ``end_line`` is the last line returned and ``total_lines`` counts the
+        whole file — or
         ``{"error": "<reason>"}`` for any refusal (outside the root,
         deny-listed, missing, a directory, or binary).
     """
@@ -124,7 +128,7 @@ def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> di
         return {"error": f"{path!r} is a directory — use list_dir"}
 
     try:
-        raw = absolute.read_bytes()[:MAX_BYTES]
+        raw = absolute.read_bytes()
     except OSError as exc:
         return {"error": f"cannot read {path!r}: {exc}"}
 
@@ -149,7 +153,19 @@ def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> di
             )
         }
 
-    numbered = "\n".join(f"{n}→{lines[n - 1]}" for n in range(first, last + 1))
+    rows: list[str] = []
+    room = MAX_BYTES
+    cut = False
+    for n in range(first, last + 1):
+        data = lines[n - 1].encode("utf-8")
+        if len(data) > room:
+            cut = True
+            if rows:
+                break
+            data = data[:room]  # one line over the cap: cut it, never skip it
+        rows.append(f"{n}→{data.decode('utf-8', errors='ignore')}")
+        room -= len(data)
+    last = first + len(rows) - 1
     return {
         "path": str(relative),
         "start_line": first,
@@ -157,8 +173,8 @@ def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> di
         "total_lines": len(lines),
         # True when the caller is not seeing the whole file, for either
         # reason (byte cap hit, or the requested range is a slice).
-        "truncated": len(raw) == MAX_BYTES or last < len(lines) or first > 1,
-        "content": numbered,
+        "truncated": cut or last < len(lines) or first > 1,
+        "content": "\n".join(rows),
     }
 
 

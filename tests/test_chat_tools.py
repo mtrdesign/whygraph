@@ -1422,6 +1422,48 @@ def test_read_file_respects_the_byte_cap(chat_repo: Path) -> None:
     assert result[RESULT_CUT_KEY]["path"] == "content"
 
 
+def test_read_file_pages_past_the_byte_cap(chat_repo: Path) -> None:
+    """The byte cap is on what one call returns, never on how far it can read:
+    the end of a long file is readable and ``total_lines`` is the real count."""
+    from whygraph.chat import files
+
+    rows = [f"row {n} " + "x" * 90 for n in range(1, 3_001)]
+    text = "\n".join(rows) + "\n"
+    assert len(text) > 2 * files.MAX_BYTES
+    (chat_repo / "long.py").write_text(text, encoding="utf-8")
+
+    result = files.read_file("long.py", start_line=2_990)
+    assert (result["end_line"], result["total_lines"]) == (3_000, 3_000)
+    assert result["content"].endswith(f"3000→{rows[-1]}")
+    assert files.read_file("long.py")["total_lines"] == 3_000
+    assert "(3000 lines)" in files.read_file("long.py", start_line=3_001)["error"]
+
+
+def test_read_file_byte_cap_ends_on_a_whole_line(chat_repo: Path) -> None:
+    """Wide lines fill the cap before the line cap: ``end_line`` names the last
+    line returned, so the next call goes on from there."""
+    from whygraph.chat import files
+
+    wide = "é" * (files.MAX_BYTES // 8)  # a quarter of the cap each, in bytes
+    (chat_repo / "wide.py").write_text(f"{wide}\n" * 10, encoding="utf-8")
+
+    result = files.read_file("wide.py")
+    assert (result["start_line"], result["end_line"]) == (1, 4)
+    assert result["truncated"] is True
+    assert result["content"].split("\n")[-1] == f"4→{wide}"
+    assert files.read_file("wide.py", start_line=5)["end_line"] == 8
+
+
+def test_read_file_cuts_a_single_line_over_the_byte_cap(chat_repo: Path) -> None:
+    """One line longer than the cap is cut, and said to be, never skipped."""
+    from whygraph.chat import files
+
+    (chat_repo / "min.js").write_text("é" * files.MAX_BYTES, encoding="utf-8")
+    result = files.read_file("min.js")
+    assert result["content"] == "1→" + "é" * (files.MAX_BYTES // 2)
+    assert result["truncated"] is True
+
+
 # ---------------------------------------------------------------------------
 # File tools: list_dir
 # ---------------------------------------------------------------------------
@@ -3397,6 +3439,26 @@ def notes_registry(note_project):
 def test_find_notes_is_concurrent_and_the_drafting_tools_are_serial() -> None:
     assert {"propose_note", "suggest_preference"} <= chat_tools.SERIAL_TOOLS
     assert "find_notes" not in chat_tools.SERIAL_TOOLS
+
+
+def test_the_model_names_the_buttons_that_the_cards_have(notes_registry) -> None:
+    """The prompt, the descriptions and the results name the cards' real labels."""
+    root = Path(chat_tools.__file__).parents[1]
+    card = root.parent / "playground/src/components/chat/ProposedNoteCard.tsx"
+    prompt = (root / "chat/prompts/system.md").read_text(encoding="utf-8")
+    specs = {spec.name: spec.description for spec in chat_tools.TOOL_SPECS}
+    note = _result(
+        notes_registry, "propose_note", body="A fact.", kind="decision", anchor=PROJECT
+    )
+    wish = _result(notes_registry, "suggest_preference", body="Answer in German.")
+    for label, tool, result in (
+        (chat_tools.SAVE_NOTE_BUTTON, "propose_note", note),
+        (chat_tools.SAVE_PREFERENCE_BUTTON, "suggest_preference", wish),
+    ):
+        assert f'"{label}"' in card.read_text(encoding="utf-8")
+        assert f"click **{label}**" in prompt
+        assert f"click **{label}**" in specs[tool]
+        assert result["visibility"].endswith(f"click {label}")
 
 
 def test_find_notes_each_argument_maps_to_its_function(

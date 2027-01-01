@@ -7,11 +7,12 @@ of dates.
 
 ## Recently shipped
 
-Each release has its own page in the [release notes](releases/2.18.0.md). The 2.0 portal is the base;
+Each release has its own page in the [release notes](releases/2.19.0.md). The 2.0 portal is the base;
 these are the releases since.
 
 | Release | What it added |
 |---|---|
+| [2.19](releases/2.19.0.md) | Chat remembers your [corrections](guide/chat.md#correcting-an-answer) as team notes and your [preferences](guide/chat.md#preferences) for yourself, each with one click, and reads long files to the end. |
 | [2.18](releases/2.18.0.md) | A beta, off by default: your own Claude Code session [writes the commit descriptions](guide/scanning.md#describe-with-claude-code). An export can hold [descriptions only](portal/transfer.md#descriptions-only). |
 | [2.17](releases/2.17.0.md) | Chat [searches the discussions](guide/chat.md#searching-the-discussions) of pull requests and issues, and [GitHub data](guide/scanning.md#github-data) refreshes about once an hour in local mode, with merge conflicts, CI state, releases and mentions. |
 | [2.16](releases/2.16.0.md) | Cursor gets the same agent rules as Claude Code, and [team instructions](guide/notes.md#team-instructions) reach Cursor too. |

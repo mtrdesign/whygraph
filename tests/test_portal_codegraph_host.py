@@ -1348,6 +1348,8 @@ def test_a_sync_past_the_wait_is_a_retryable_error_and_keeps_running(
             first = await _search(host, root)
             assert fake_cg.call_list() == []  # not forwarded
             await _until(lambda: len(_ends(fake_cg)) == 1)  # not killed
+            # The host records the sync after the child exits: wait for it.
+            await _until(lambda: host._fresh[1].synced_fp is not None)
             second = await _search(host, root)
         finally:
             await host.shutdown()

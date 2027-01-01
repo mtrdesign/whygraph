@@ -1,4 +1,9 @@
-# whygraph
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/lockup-dark.svg">
+    <img alt="WhyGraph" src="docs/assets/brand/lockup-light.svg" height="64">
+  </picture>
+</h1>
 
 Rationale layer over [CodeGraph](https://github.com/colbymchenry/codegraph): explains *why* code exists, not just what it does.
 

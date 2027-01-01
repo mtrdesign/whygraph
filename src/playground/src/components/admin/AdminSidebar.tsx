@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowLeftIcon, LogOutIcon, NetworkIcon, SearchIcon } from "lucide-react";
+import { ArrowLeftIcon, LogOutIcon, SearchIcon } from "lucide-react";
+import { BrandMark } from "../layout/BrandMark";
 import { adminApi, type AdminMe } from "../../api";
 import { formatDateTime } from "../../lib/format";
 import { hardNavigate } from "../../lib/navigation";
@@ -35,9 +36,7 @@ export function AdminSidebar({ me, inSheet = false }: { me: AdminMe; inSheet?: b
     >
       <div className="flex shrink-0 flex-col gap-3 px-3 pb-3 pt-4">
         <div className={cn("flex items-center gap-2 px-1.5", inSheet && "pr-9")}>
-          <div className="flex size-[22px] items-center justify-center rounded-md bg-primary">
-            <NetworkIcon className="size-3.5 text-primary-foreground" aria-hidden />
-          </div>
+          <BrandMark />
           <span className="font-semibold tracking-tight">WhyGraph</span>
         </div>
       </div>

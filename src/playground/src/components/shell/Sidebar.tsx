@@ -19,6 +19,7 @@ import {
   ScrollTextIcon,
   UsersIcon,
 } from "lucide-react";
+import { BrandMark } from "../layout/BrandMark";
 import { ApiError, portalApi, portalKey, projectApi, projectKey, type PortalState, type ProjectSummary } from "../../api";
 import { canAdmin, canOwn, isProduction, signedInAs, useRole, useSignOut } from "../../lib/identity";
 import { projectStatus, type StatusTone } from "../../lib/projectStatus";
@@ -302,9 +303,7 @@ export function Sidebar({
     >
       <div className="flex shrink-0 flex-col gap-3 px-3 pb-3 pt-4">
         <div className={cn("flex items-center gap-2 px-1.5", inSheet && "pr-9")}>
-          <div className="flex size-[22px] items-center justify-center rounded-md bg-primary">
-            <NetworkIcon className="size-3.5 text-primary-foreground" aria-hidden />
-          </div>
+          <BrandMark />
           <span className="font-semibold tracking-tight">WhyGraph</span>
           {!production && <OrgSwitcher state={state.data} />}
         </div>

@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftIcon, ChevronDownIcon, NetworkIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
+import { BrandMark } from "../layout/BrandMark";
 import { accountApi } from "../../api";
 import { usePortalState, useSignOut } from "../../lib/identity";
 import { useDocumentTitle } from "../../lib/useDocumentTitle";
@@ -82,9 +83,7 @@ export function BaseChrome({ children, title }: { children: ReactNode; title?: s
             aria-label="WhyGraph"
             className="mr-1 flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring sm:mr-3"
           >
-            <span className="flex size-[22px] items-center justify-center rounded-md bg-primary">
-              <NetworkIcon className="size-3.5 text-primary-foreground" aria-hidden />
-            </span>
+            <BrandMark />
             <span className="hidden font-semibold tracking-tight sm:inline">WhyGraph</span>
           </Link>
           <Link to="/orgs" search={{ stay: true, from }} className={NAV_LINK}>

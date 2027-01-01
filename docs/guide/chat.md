@@ -537,8 +537,10 @@ keyword index and the commit vectors, are not on it either, and neither are the 
 
 ### Reading files
 
-`read_file` returns at most **400 lines or 100 KB** per call, `list_dir` at most **200 entries**, and
-both refuse anything under `.git/`, `.whygraph/`, or `.codegraph/`, plus `whygraph.toml` itself - it may hold real API keys. WhyGraph's own storage is reachable only through the knowledge tools,
+`read_file` returns at most **400 lines or 100 KB** per call; a longer file is read in parts, to its last
+line. `list_dir` returns at most **200 entries**. Both refuse anything under `.git/`, `.whygraph/`, or
+`.codegraph/`, plus `whygraph.toml` itself - it may hold real API keys. WhyGraph's own storage is
+reachable only through the knowledge tools,
 which present it in a curated shape instead of as raw database rows.
 
 ## Charts
